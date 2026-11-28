@@ -399,14 +399,23 @@ route("PUT", "/api/voice/criteria", async (req) => json((await import("./voice-c
 route("POST", "/api/voice/check", async (req) => json(await (await import("./voice-check.ts")).checkVoice({ voice: req.body?.voice, rate: req.body?.rate, text: req.body?.text ? String(req.body.text) : undefined })));
 route("POST", "/api/voice/audition", async () => json(await (await import("./voice-check.ts")).audition()));
 // Reply Desk
-route("GET", "/api/replies", async (req) => json({ items: rd.listItems({ status: (req.query.get("status") as any) || "pending" }), pending: rd.pendingCount(), services: rd.SERVICES.map(({ id, label, accent, reply }) => ({ id, label, accent, reply })) }));
+route("GET", "/api/replies", (req) => {
+  const status = (req.query.get("status") as rd.ItemStatus | "all") || "pending";
+  const attention = req.query.get("attention");
+  const items = rd.listItems({ status, attention: attention === "needs" || attention === "other" ? attention : undefined });
+  return json({
+    items: items.map((item) => ({ ...item, cardPreview: rd.replyCardPreview(item), serviceInfo: rd.serviceById(item.service) })),
+    pending: rd.pendingCount(),
+    services: rd.SERVICES.map(({ id, label, accent, reply }) => ({ id, label, accent, reply })),
+  });
+});
 route("GET", "/api/replies/sources", async () => json(await rd.sources()));
 route("PUT", "/api/replies/sources/:service", async (req, [svc]) => json(await rd.setReading(svc, Boolean(req.body?.on))));
 route("POST", "/api/replies/refresh", async () => json(await rd.refreshEmail()));
 route("GET", "/api/replies/:id", (_r, [id]) => {
   const it = rd.getItem(id);
   if (!it) throw new HttpError(404, "No such message in Reply Desk.");
-  return json({ ...it, serviceInfo: rd.serviceById(it.service) });
+  return json({ ...it, cardAttention: rd.itemAttention(it), cardPreview: rd.replyCardPreview(it), serviceInfo: rd.serviceById(it.service) });
 });
 route("POST", "/api/replies/:id/draft", async (req, [id]) => {
   const botId = String(req.body?.botId || (await import("./playbook.ts")).getMainBotId() || "");

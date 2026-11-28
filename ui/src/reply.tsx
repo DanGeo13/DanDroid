@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { IconBack } from "./icons.tsx";
 import { ResponseActions, copyText, toast } from "./actions.tsx";
@@ -16,24 +16,35 @@ const when = (iso: string) => {
  * needs approving again); WhatsApp opens with the draft prefilled; other apps
  * get Copy reply + Open conversation. Opening or copying keeps it pending.
  */
-export function ReplyCard({ id, openBot, onChange }: { id: string; openBot?: (botId: string, text: string) => void; onChange?: () => void }) {
-  const [it, setIt] = useState<any | null>(null);
-  const [text, setText] = useState("");
-  const [to, setTo] = useState("");
+export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: string; item?: any; focus?: boolean; openBot?: (botId: string, text: string) => void; onChange?: () => void }) {
+  const [it, setIt] = useState<any | null>(item ?? null);
+  const [text, setText] = useState(item?.draft?.text ?? "");
+  const [to, setTo] = useState(item?.draft?.to ?? (item?.source?.kind === "email" ? item.source.from : ""));
+  const [expanded, setExpanded] = useState(focus);
+  const compact = Boolean(item);
+  const details = !compact || expanded;
   const [busy, setBusy] = useState("");
-  const [review, setReview] = useState<{ body: string; to: string } | null>(null);
+  const [review, setReview] = useState<{ body: string; to: string; text: string } | null>(null);
   const [approved, setApproved] = useState<string | null>(null);
   const [showCtx, setShowCtx] = useState(false);
   const [snooze, setSnooze] = useState(false);
-  const load = () =>
-    void api(`replies/${id}`)
-      .then((x) => {
-        setIt(x);
-        setText((t) => (t && t !== x.draft?.text && document.activeElement?.tagName === "TEXTAREA" ? t : x.draft?.text ?? ""));
-        setTo((t) => t || x.draft?.to || (x.source?.kind === "email" ? x.source.from : ""));
-      })
-      .catch(() => setIt(false));
-  useEffect(load, [id]);
+  const receive = (x: any) => {
+    setIt(x);
+    setText((t: string) => (t && t !== x.draft?.text && document.activeElement?.tagName === "TEXTAREA" ? t : x.draft?.text ?? ""));
+    setTo((t: string) => t || x.draft?.to || (x.source?.kind === "email" ? x.source.from : ""));
+  };
+  const load = () => void api(`replies/${id}`).then(receive).catch(() => setIt(false));
+  useEffect(() => {
+    if (item) receive(item);
+    else load();
+  }, [id, item]);
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focus) {
+      setExpanded(true);
+      card.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [focus]);
   if (it === false) return <div class="note">This Reply Desk message is gone.</div>;
   if (!it) return <div class="note">Loading…</div>;
   const svc = it.serviceInfo ?? { label: it.service, accent: "#777", reply: "copy" };
@@ -64,140 +75,158 @@ export function ReplyCard({ id, openBot, onChange }: { id: string; openBot?: (bo
   };
   const save = () => api(`replies/${id}/draft`, { method: "PUT", body: { text, to } });
   const statusLabel: Record<string, string> = { handled: "✓ Handled", "no-reply": "No reply needed", snoozed: `Snoozed${it.snoozeUntil ? ` until ${when(it.snoozeUntil)}` : ""}` };
+  const draft = () => {
+    setExpanded(true);
+    void act("draft", () => api(`replies/${id}/draft`, { body: {} }), "Draft ready — check it before sending.");
+  };
+  const handled = () => act("mark", () => api(`replies/${id}/mark`, { body: { status: "handled" } }), "Marked handled");
+  const preview = it.cardPreview ?? it.subject ?? it.text;
   return (
-    <div class="reply-card">
+    <div class={`reply-card${compact ? " reply-card-compact" : ""}`} ref={card}>
       <div class="reply-head">
         <span class="svc">
           {svc.label}
         </span>
-        <strong>{it.sender}</strong>
-        {it.conversation && it.conversation !== it.sender ? <span class="muted"> · {it.conversation}</span> : null}
+        <strong class="reply-sender">{it.sender}</strong>
+        {!compact && it.conversation && it.conversation !== it.sender ? <span class="muted"> · {it.conversation}</span> : null}
         <span class="muted" style={{ marginLeft: "auto", fontSize: ".8rem" }}>
           {when(it.at)}
         </span>
       </div>
-      {it.subject ? <div style={{ fontWeight: 600, marginTop: ".2rem" }}>{it.subject}</div> : null}
-      <div class="reply-text">{it.text}</div>
-      <div class="muted" style={{ fontSize: ".78rem" }}>
-        {it.preview ? <span class="pill">Preview</span> : null} {it.likely ? `May need a reply — ${it.reason}` : it.reason}
-        {it.openedAt && !done ? " · opened, still pending" : ""}
-        {it.copiedAt && !done ? " · copied, still pending" : ""}
-        {done ? ` · ${statusLabel[it.status] ?? it.status}` : ""}
-        {it.sent ? ` · sent via ${it.sent.via}` : ""}
-      </div>
-      {it.context?.length ? (
-        <div style={{ marginTop: ".3rem" }}>
-          <button class="btn secondary small" onClick={() => setShowCtx(!showCtx)}>
-            {showCtx ? "Hide conversation" : `Conversation (${it.context.length})`}
-          </button>
-          {showCtx ? (
-            <div class="reply-ctx">
-              {it.context.map((m: any) => (
-                <div>
-                  <strong>{m.who || "?"}:</strong> {m.text}
+      {compact ? (
+        <>
+          <div class="reply-quick-actions">
+            <button class="btn secondary" disabled={Boolean(busy)} onClick={draft}>{busy === "draft" ? "Drafting…" : text ? "Redraft" : "Draft reply"}</button>
+            <button class="btn secondary" disabled={Boolean(busy) || it.status === "handled"} onClick={handled}>Handled</button>
+            <button class="btn secondary" disabled={Boolean(busy)} aria-expanded={snooze} onClick={() => setSnooze(!snooze)}>Snooze</button>
+            <button class="btn secondary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Details</button>
+          </div>
+          {!expanded ? <div class="reply-card-preview">{preview}</div> : null}
+        </>
+      ) : null}
+      {details ? (
+        <>
+          {compact && it.conversation && it.conversation !== it.sender ? <div class="muted">{it.conversation}</div> : null}
+          {it.subject ? <div style={{ fontWeight: 600, marginTop: ".2rem" }}>{it.subject}</div> : null}
+          <div class="reply-text">{it.text}</div>
+          <div class="muted" style={{ fontSize: ".78rem" }}>
+            {it.preview ? <span class="pill">Preview</span> : null} {it.likely ? `May need a reply — ${it.reason}` : it.reason}
+            {it.openedAt && !done ? " · opened, still pending" : ""}
+            {it.copiedAt && !done ? " · copied, still pending" : ""}
+            {done ? ` · ${statusLabel[it.status] ?? it.status}` : ""}
+            {it.sent ? ` · sent via ${it.sent.via}` : ""}
+          </div>
+          {it.context?.length ? (
+            <div style={{ marginTop: ".3rem" }}>
+              <button class="btn secondary small" onClick={() => setShowCtx(!showCtx)}>
+                {showCtx ? "Hide conversation" : `Conversation (${it.context.length})`}
+              </button>
+              {showCtx ? (
+                <div class="reply-ctx">
+                  {it.context.map((m: any) => (
+                    <div>
+                      <strong>{m.who || "?"}:</strong> {m.text}
+                    </div>
+                  ))}
                 </div>
-              ))}
+              ) : null}
             </div>
           ) : null}
-        </div>
-      ) : null}
-      {it.source?.kind === "email" ? (
-        <label class="field" style={{ marginTop: ".5rem" }}>
-          <span class="muted" style={{ fontSize: ".8rem" }}>
-            To
-          </span>
-          <input value={to} onInput={(e) => editTo((e.target as HTMLInputElement).value)} aria-label="Recipient" />
-        </label>
-      ) : null}
-      <textarea class="reply-draft" rows={Math.min(12, Math.max(3, text.split("\n").length + 1))} placeholder="Your reply…" value={text} onInput={(e) => edit((e.target as HTMLTextAreaElement).value)} onBlur={() => text !== (it.draft?.text ?? "") && void save()} aria-label="Reply draft" />
-      {text ? <ResponseActions id={`draft-${id}`} text={text} title={`Reply to ${it.sender}`} openBot={openBot} /> : null}
-      {review ? (
-        <div class="reply-review">
-          <div>
-            <strong>Send to:</strong> {review.to}
+          {it.source?.kind === "email" ? (
+            <label class="field" style={{ marginTop: ".5rem" }}>
+              <span class="muted" style={{ fontSize: ".8rem" }}>
+                To
+              </span>
+              <input value={to} onInput={(e) => editTo((e.target as HTMLInputElement).value)} aria-label="Recipient" />
+            </label>
+          ) : null}
+          <textarea class="reply-draft" rows={Math.min(12, Math.max(3, text.split("\n").length + 1))} placeholder="Your reply…" value={text} onInput={(e) => edit((e.target as HTMLTextAreaElement).value)} onBlur={() => text !== (it.draft?.text ?? "") && void save()} aria-label="Reply draft" />
+          {text ? <ResponseActions id={`draft-${id}`} text={text} title={`Reply to ${it.sender}`} openBot={openBot} /> : null}
+          {review ? (
+            <div class="reply-review">
+              <div>
+                <strong>Send to:</strong> {review.to}
+              </div>
+              <pre>{review.body}</pre>
+              <div class="inline" style={{ gap: ".4rem" }}>
+                <button
+                  class="btn small"
+                  disabled={Boolean(busy)}
+                  onClick={() =>
+                    act(
+                      "send",
+                      async () => {
+                        // Approval is for exactly this text and recipient.
+                        await api(`replies/${id}/approve`, { body: { text: review.text, to: review.to } });
+                        setApproved(review.body);
+                        await api(`replies/${id}/send`, { body: { text: review.text, to: review.to } });
+                        setReview(null);
+                      },
+                      "Sent ✓",
+                    )
+                  }
+                >
+                  Approve &amp; send
+                </button>
+                <button class="btn secondary small" onClick={() => setReview(null)}>
+                  Back to editing
+                </button>
+              </div>
+              {approved ? <p class="help">Approved this exact text.</p> : null}
+            </div>
+          ) : null}
+          <div class="reply-buttons">
+            {!compact ? <button class="btn secondary small" disabled={Boolean(busy)} onClick={draft}>
+              {busy === "draft" ? "Drafting…" : text ? "Redraft" : "Draft reply"}
+            </button> : null}
+            {svc.reply === "send" && it.source?.kind === "email" ? (
+              <button
+                class="btn small"
+                disabled={!text.trim() || !to.trim() || Boolean(busy)}
+                onClick={() => act("review", async () => setReview({ body: (await api<{ body: string }>(`replies/${id}/preview`, { body: { text } })).body, to, text }))}
+              >
+                Review &amp; send
+              </button>
+            ) : null}
+            {it.service === "whatsapp" ? (
+              <button class="btn small" disabled={!text.trim() || Boolean(busy)} onClick={() => act("wa", () => api(`replies/${id}/whatsapp`, { body: { text } }), "WhatsApp opened with your reply — pick the chat and send.")}>
+                Open in WhatsApp
+              </button>
+            ) : null}
+            {svc.reply === "copy" || (svc.reply === "send" && it.source?.kind !== "email") ? (
+              <button
+                class="btn small"
+                disabled={!text.trim() || Boolean(busy)}
+                onClick={() =>
+                  act("copy", async () => {
+                    await copyText(text);
+                    await api(`replies/${id}/copied`, { body: { text } });
+                  }, "Reply copied — paste it in the conversation.")
+                }
+              >
+                Copy reply
+              </button>
+            ) : null}
+            {it.service !== "whatsapp" || !text ? (
+              <button class="btn secondary small" disabled={Boolean(busy)} onClick={() => act("open", () => api(`replies/${id}/open`, { body: {} }))}>
+                Open conversation
+              </button>
+            ) : null}
           </div>
-          <pre>{review.body}</pre>
-          <div class="inline" style={{ gap: ".4rem" }}>
-            <button
-              class="btn small"
-              disabled={Boolean(busy)}
-              onClick={() =>
-                act(
-                  "send",
-                  async () => {
-                    // Approval is for exactly this text and recipient.
-                    await api(`replies/${id}/approve`, { body: { text, to } });
-                    setApproved(review.body);
-                    await api(`replies/${id}/send`, { body: { text, to } });
-                    setReview(null);
-                  },
-                  "Sent ✓",
-                )
-              }
-            >
-              Approve &amp; send
+          <div class="reply-buttons">
+            {!compact ? <button class="btn secondary small" onClick={handled}>Handled</button> : null}
+            <button class="btn secondary small" onClick={() => act("mark", () => api(`replies/${id}/mark`, { body: { status: "no-reply" } }), "No reply needed")}>
+              No reply needed
             </button>
-            <button class="btn secondary small" onClick={() => setReview(null)}>
-              Back to editing
-            </button>
+            {!compact ? <button class="btn secondary small" aria-expanded={snooze} onClick={() => setSnooze(!snooze)}>Snooze</button> : null}
+            {done ? (
+              <button class="btn secondary small" onClick={() => act("mark", () => api(`replies/${id}/mark`, { body: { status: "pending" } }))}>
+                Back to pending
+              </button>
+            ) : null}
           </div>
-          {approved ? <p class="help">Approved this exact text.</p> : null}
-        </div>
+        </>
       ) : null}
-      <div class="reply-buttons">
-        <button class="btn secondary small" disabled={Boolean(busy)} onClick={() => act("draft", () => api(`replies/${id}/draft`, { body: {} }), "Draft ready — check it before sending.")}>
-          {busy === "draft" ? "Drafting…" : text ? "Redraft" : "Draft reply"}
-        </button>
-        {svc.reply === "send" && it.source?.kind === "email" ? (
-          <button
-            class="btn small"
-            disabled={!text.trim() || !to.trim() || Boolean(busy)}
-            onClick={() => act("review", async () => setReview({ body: (await api<{ body: string }>(`replies/${id}/preview`, { body: { text } })).body, to }))}
-          >
-            Review &amp; send
-          </button>
-        ) : null}
-        {it.service === "whatsapp" ? (
-          <button class="btn small" disabled={!text.trim() || Boolean(busy)} onClick={() => act("wa", () => api(`replies/${id}/whatsapp`, { body: { text } }), "WhatsApp opened with your reply — pick the chat and send.")}>
-            Open in WhatsApp
-          </button>
-        ) : null}
-        {svc.reply === "copy" || (svc.reply === "send" && it.source?.kind !== "email") ? (
-          <button
-            class="btn small"
-            disabled={!text.trim() || Boolean(busy)}
-            onClick={() =>
-              act("copy", async () => {
-                await copyText(text);
-                await api(`replies/${id}/copied`, { body: { text } });
-              }, "Reply copied — paste it in the conversation.")
-            }
-          >
-            Copy reply
-          </button>
-        ) : null}
-        {it.service !== "whatsapp" || !text ? (
-          <button class="btn secondary small" disabled={Boolean(busy)} onClick={() => act("open", () => api(`replies/${id}/open`, { body: {} }))}>
-            Open conversation
-          </button>
-        ) : null}
-      </div>
-      <div class="reply-buttons">
-        <button class="btn secondary small" onClick={() => act("mark", () => api(`replies/${id}/mark`, { body: { status: "handled" } }), "Marked handled")}>
-          Handled
-        </button>
-        <button class="btn secondary small" onClick={() => act("mark", () => api(`replies/${id}/mark`, { body: { status: "no-reply" } }), "No reply needed")}>
-          No reply needed
-        </button>
-        <button class="btn secondary small" aria-expanded={snooze} onClick={() => setSnooze(!snooze)}>
-          Snooze
-        </button>
-        {done ? (
-          <button class="btn secondary small" onClick={() => act("mark", () => api(`replies/${id}/mark`, { body: { status: "pending" } }))}>
-            Back to pending
-          </button>
-        ) : null}
-      </div>
       {snooze ? (
         <div class="reply-buttons">
           {[
@@ -217,19 +246,42 @@ export function ReplyCard({ id, openBot, onChange }: { id: string; openBot?: (bo
 
 /** Reply Desk: everything that may need your reply, in one place. */
 export function ReplyDesk({ focusId, onBack, openBot }: { focusId?: string; onBack: () => void; openBot?: (botId: string, text: string) => void }) {
-  const [tab, setTab] = useState<"pending" | "snoozed" | "handled" | "no-reply">("pending");
+  const [tab, setTab] = useState<"pending" | "other" | "snoozed" | "handled" | "no-reply">("pending");
   const [items, setItems] = useState<any[] | null>(null);
   const [src, setSrc] = useState<any | null>(null);
   const [setup, setSetup] = useState(false);
-  const load = () => void api(`replies?status=${tab}`).then((r) => setItems(r.items)).catch(() => setItems([]));
-  useEffect(load, [tab]);
+  const request = useRef(0);
+  const [loadError, setLoadError] = useState(false);
+  const load = () => {
+    const current = ++request.current;
+    const query = tab === "other" ? "status=pending&attention=other" : tab === "pending" ? "status=pending&attention=needs" : `status=${tab}`;
+    void api(`replies?${query}`).then((r) => {
+      if (current !== request.current) return;
+      setItems(r.items);
+      setLoadError(false);
+    }).catch(() => {
+      if (current === request.current) setLoadError(true);
+    });
+  };
+  useEffect(() => {
+    setItems(null);
+    setLoadError(false);
+    load();
+  }, [tab]);
+  useEffect(() => {
+    if (!focusId) return;
+    let active = true;
+    void api(`replies/${focusId}`).then((item) => {
+      if (active) setTab(item.status === "pending" && item.cardAttention === 0 ? "other" : item.status);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [focusId]);
   useEffect(() => {
     void api("replies/sources").then(setSrc).catch(() => {});
     const t = setInterval(load, 15_000);
     return () => clearInterval(t);
   }, [tab]);
   const toggle = async (service: string, on: boolean) => setSrc(await api(`replies/sources/${service}`, { method: "PUT", body: { on } }).catch((e) => (toast(`⚠️ ${(e as Error).message}`), src)));
-  const sorted = focusId && items ? [...items.filter((x) => x.id === focusId), ...items.filter((x) => x.id !== focusId)] : items;
   return (
     <>
       <div class="topbar">
@@ -261,21 +313,25 @@ export function ReplyDesk({ focusId, onBack, openBot }: { focusId?: string; onBa
               ))}
           </div>
         ) : null}
-        <div class="seg" style={{ marginBottom: ".6rem" }}>
+        <div class="seg reply-tabs">
           {(
             [
-              ["pending", "Pending"],
+              ["pending", "Needs attention"],
+              ["other", "Other"],
               ["snoozed", "Snoozed"],
               ["handled", "Handled"],
               ["no-reply", "No reply"],
             ] as const
           ).map(([k, label]) => (
-            <button class={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+            <button key={k} class={tab === k ? "on" : ""} aria-pressed={tab === k} onClick={() => setTab(k)}>
               {label}
             </button>
           ))}
         </div>
-        {!sorted ? <p class="muted">Loading…</p> : !sorted.length ? <p class="muted">{tab === "pending" ? "Nothing waiting for a reply." : "Nothing here."}</p> : sorted.map((x) => <ReplyCard id={x.id} key={x.id} openBot={openBot} onChange={load} />)}
+        {loadError ? <p class="muted" role="status">Couldn’t load Reply Desk. Try Refresh.</p> : null}
+        {!items && !loadError ? <p class="muted">Loading…</p> : null}
+        {items?.length === 0 ? <p class="muted">{tab === "pending" ? "Nothing needs your reply or attention." : "Nothing here."}</p> : null}
+        {items?.map((item) => <ReplyCard id={item.id} key={item.id} item={item} focus={focusId === item.id} openBot={openBot} onChange={load} />)}
       </div>
     </>
   );
