@@ -232,9 +232,9 @@ test("Reply Desk drafts two choices, revises on request and reminds once at a ch
     const until = new Date(Date.now() + 1200).toISOString();
     assert.equal((await e.call(`${path}/mark`, "POST", { status: "snoozed", until })).data.snoozeUntil, until);
     assert.equal((await e.call("/api/replies?attention=needs")).data.items.length, 0);
-    await e.until(async () => (await e.call("/api/replies?attention=needs")).data.items.length === 1, "reminder returned");
     const reminders = () => e.call("/api/alerts").then((r) => r.data.filter((alert) => alert.title === "Reminder: reply to Morgan"));
-    await e.until(async () => (await reminders()).length === 1, "one scheduled reminder");
+    await e.until(async () => (await reminders()).length === 1, "one scheduled reminder without opening Reply Desk");
+    assert.equal((await e.call("/api/replies?attention=needs")).data.items.length, 1);
     await e.call("/api/replies?attention=needs");
     assert.equal((await reminders()).length, 1);
   } finally {

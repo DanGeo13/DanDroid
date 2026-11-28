@@ -103,17 +103,43 @@ function patch(id: string, p: Partial<ReplyItem>): ReplyItem {
   return out!;
 }
 
+let reminderTimer: ReturnType<typeof setTimeout> | undefined;
+let reminderAt = Infinity;
+
+/** Keep a timer for the next reminder even when the Reply Desk screen is closed. */
+function scheduleReminder() {
+  const at = store.get().items.reduce((soonest, item) => {
+    const due = item.status === "snoozed" && item.snoozeUntil ? Date.parse(item.snoozeUntil) : NaN;
+    return Number.isFinite(due) ? Math.min(soonest, due) : soonest;
+  }, Infinity);
+  if (at === reminderAt) return;
+  clearTimeout(reminderTimer);
+  reminderAt = at;
+  if (at === Infinity) return;
+  const delay = Math.min(2_147_483_647, Math.max(0, at - Date.now()));
+  reminderTimer = setTimeout(() => {
+    reminderAt = Infinity;
+    wake();
+  }, delay);
+  reminderTimer.unref();
+}
+
 /** Snoozed items whose time has come are pending again (and remind once). */
 function wake() {
-  const due: { id: string; at: string }[] = [];
-  store.update((s) => {
-    for (const it of s.items) if (it.status === "snoozed" && it.snoozeUntil && new Date(it.snoozeUntil).getTime() <= Date.now()) {
-      it.status = "pending";
-      due.push({ id: it.id, at: it.snoozeUntil });
-      it.snoozeUntil = undefined;
-      it.remindedAt = undefined;
+  const nowMs = Date.now();
+  const due = store.get().items.flatMap((item) => {
+    const at = item.snoozeUntil;
+    return item.status === "snoozed" && at && Date.parse(at) <= nowMs ? [{ id: item.id, at }] : [];
+  });
+  if (due.length) store.update((s) => {
+    for (const { id } of due) {
+      const item = s.items.find((entry) => entry.id === id)!;
+      item.status = "pending";
+      item.snoozeUntil = undefined;
+      item.remindedAt = undefined;
     }
   });
+  scheduleReminder();
   for (const { id, at } of due) void remind(getItem(id)!, at);
 }
 
@@ -214,12 +240,11 @@ async function remind(it: ReplyItem, scheduledFor?: string) {
   patch(it.id, { remindedAt: now() });
   const svc = serviceById(it.service);
   await notifyUser({
-    title: `${svc?.label ?? "Message"} from ${it.sender} may need a reply`,
+    title: scheduledFor ? `Reminder: reply to ${it.sender}` : `${svc?.label ?? "Message"} from ${it.sender} may need a reply`,
     body: clip(it.text, 200),
     type: "reply-desk",
     source: svc?.label,
-    eventId: `reply:${it.convKey}:${scheduledFor ?? it.at}`,
-    ...(scheduledFor ? { title: `Reminder: reply to ${it.sender}` } : {}),
+    eventId: scheduledFor ? `reply:${it.convKey}:reminder:${scheduledFor}` : `reply:${it.convKey}:${it.at}`,
     link: `replydesk:${it.id}`,
     priority: "normal",
   });
@@ -586,7 +611,8 @@ let timer: NodeJS.Timeout | null = null;
 export function startReplyDesk() {
   onPhoneNotification((n) => void fromNotification(n));
   if (timer) return;
-  // Email every 15 minutes; snoozes checked too.
+  wake();
+  // Email every 15 minutes, with a backup check for reminders after the phone sleeps.
   timer = setInterval(() => {
     wake();
     if (store.get().enabled) void refreshEmail().catch(() => {});
