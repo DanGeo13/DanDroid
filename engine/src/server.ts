@@ -405,7 +405,7 @@ route("GET", "/api/replies", (req) => {
   const attention = req.query.get("attention");
   const items = rd.listItems({ status, attention: attention === "needs" || attention === "other" ? attention : undefined });
   return json({
-    items: items.map((item) => ({ ...item, cardPreview: rd.replyCardPreview(item), serviceInfo: rd.serviceById(item.service) })),
+    items: items.map((item) => ({ ...item, cardAttention: rd.itemAttention(item), cardPreview: rd.replyCardPreview(item), serviceInfo: rd.serviceById(item.service) })),
     pending: rd.pendingCount(),
     services: rd.SERVICES.map(({ id, label, accent, reply }) => ({ id, label, accent, reply })),
   });
@@ -421,10 +421,16 @@ route("GET", "/api/replies/:id", (_r, [id]) => {
 route("POST", "/api/replies/:id/draft", async (req, [id]) => {
   const botId = String(req.body?.botId || (await import("./playbook.ts")).getMainBotId() || "");
   if (!botId) throw new HttpError(400, "No bot to draft with.");
-  return json(await rd.draftWithBot(id, botId));
+  return json(await rd.draftWithBot(id, botId, {
+    two: req.body?.two === true,
+    automatic: req.body?.automatic === true,
+    instruction: typeof req.body?.instruction === "string" ? req.body.instruction : undefined,
+    mode: req.body?.mode === "new" ? "new" : "revise",
+    current: typeof req.body?.current === "string" ? req.body.current : undefined,
+  }));
 });
 route("PUT", "/api/replies/:id/draft", (req, [id]) => json(rd.saveDraft(id, String(req.body?.text ?? ""), req.body?.to ? String(req.body.to) : undefined)));
-route("POST", "/api/replies/:id/mark", (req, [id]) => json(rd.mark(id, req.body?.status, req.body?.status === "snoozed" ? rd.snoozeTime(String(req.body?.snooze ?? "hour")) : undefined)));
+route("POST", "/api/replies/:id/mark", (req, [id]) => json(rd.mark(id, req.body?.status, req.body?.status === "snoozed" ? (typeof req.body?.until === "string" ? req.body.until : rd.snoozeTime(String(req.body?.snooze ?? "hour"))) : undefined)));
 route("POST", "/api/replies/:id/preview", async (req, [id]) => json(await rd.finalEmail(id, String(req.body?.text ?? ""))));
 route("POST", "/api/replies/:id/approve", async (req, [id]) => json(await rd.approveSend(id, String(req.body?.text ?? ""), String(req.body?.to ?? ""))));
 route("POST", "/api/replies/:id/send", async (req, [id]) => json(await rd.sendApproved(id, String(req.body?.text ?? ""), String(req.body?.to ?? ""))));

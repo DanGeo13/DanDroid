@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
+import { dictate } from "./dictate.ts";
 import { IconBack } from "./icons.tsx";
 import { ResponseActions, copyText, toast } from "./actions.tsx";
 
@@ -28,6 +29,31 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
   const [approved, setApproved] = useState<string | null>(null);
   const [showCtx, setShowCtx] = useState(false);
   const [snooze, setSnooze] = useState(false);
+  const [remindAt, setRemindAt] = useState("");
+  const [direction, setDirection] = useState("");
+  const [listening, setListening] = useState(false);
+  const [draftError, setDraftError] = useState("");
+  const tried = useRef<string>();
+  const requestDrafts = async (automatic = false, mode?: "revise" | "new") => {
+    setBusy("draft");
+    setDraftError("");
+    try {
+      const result = await api(`replies/${id}/draft`, {
+        body: { two: true, automatic, mode, instruction: mode ? direction : undefined, current: mode ? text : undefined },
+      });
+      setIt((previous: any) => previous?.at === result.at ? { ...previous, suggestions: result.suggestions } : previous);
+      onChange?.();
+    } catch (e) {
+      setDraftError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+  useEffect(() => {
+    if (!compact || !expanded || !it || it.status !== "pending" || !it.cardAttention || it.draft?.text || it.suggestions?.texts?.length || busy || tried.current === it.at) return;
+    tried.current = it.at;
+    void requestDrafts(true);
+  }, [compact, expanded, it, busy]);
   const receive = (x: any) => {
     setIt(x);
     setText((t: string) => (t && t !== x.draft?.text && document.activeElement?.tagName === "TEXTAREA" ? t : x.draft?.text ?? ""));
@@ -77,8 +103,26 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
   const statusLabel: Record<string, string> = { handled: "✓ Handled", "no-reply": "No reply needed", snoozed: `Snoozed${it.snoozeUntil ? ` until ${when(it.snoozeUntil)}` : ""}` };
   const draft = () => {
     setExpanded(true);
-    void act("draft", () => api(`replies/${id}/draft`, { body: {} }), "Draft ready — check it before sending.");
+    if (!it.suggestions?.texts?.length) {
+      tried.current = it.at;
+      void requestDrafts();
+    }
   };
+  const speakDirection = async () => {
+    setListening(true);
+    try {
+      const words = (await dictate()).trim();
+      if (words) setDirection((previous) => [previous, words].filter(Boolean).join(" "));
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setListening(false);
+    }
+  };
+  const setReminder = (body: { snooze: string } | { until: string }) => act("remind", async () => {
+    await api(`replies/${id}/mark`, { body: { status: "snoozed", ...body } });
+    setSnooze(false);
+  }, "Reminder set");
   const handled = () => act("mark", () => api(`replies/${id}/mark`, { body: { status: "handled" } }), "Marked handled");
   const preview = it.cardPreview ?? it.subject ?? it.text;
   return (
@@ -96,13 +140,35 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
       {compact ? (
         <>
           <div class="reply-quick-actions">
-            <button class="btn secondary" disabled={Boolean(busy)} onClick={draft}>{busy === "draft" ? "Drafting…" : text ? "Redraft" : "Draft reply"}</button>
+            <button class="btn secondary" disabled={Boolean(busy)} onClick={draft}>{busy === "draft" ? "Drafting…" : "Drafts"}</button>
             <button class="btn secondary" disabled={Boolean(busy) || it.status === "handled"} onClick={handled}>Handled</button>
-            <button class="btn secondary" disabled={Boolean(busy)} aria-expanded={snooze} onClick={() => setSnooze(!snooze)}>Snooze</button>
+            <button class="btn secondary" disabled={Boolean(busy)} aria-expanded={snooze} onClick={() => setSnooze(!snooze)}>Remind me</button>
             <button class="btn secondary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Details</button>
           </div>
           {!expanded ? <div class="reply-card-preview">{preview}</div> : null}
         </>
+      ) : null}
+      {snooze ? (
+        <div class="reply-ctx">
+          <div class="reply-buttons">
+            {([["hour", "In an hour"], ["later", "Later today"], ["evening", "This evening"], ["tomorrow", "Tomorrow morning"]] as const).map(([preset, label]) => (
+              <button key={preset} class="btn secondary small" disabled={Boolean(busy)} onClick={() => void setReminder({ snooze: preset })}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <form onSubmit={(e) => {
+            e.preventDefault();
+            const target = new Date(remindAt);
+            if (!Number.isFinite(target.getTime()) || target.getTime() <= Date.now()) return toast("Choose a future date and time.");
+            void setReminder({ until: target.toISOString() });
+          }}>
+            <label class="field">Choose a date and time
+              <input type="datetime-local" value={remindAt} required onInput={(e) => setRemindAt(e.currentTarget.value)} />
+            </label>
+            <button class="btn secondary small" disabled={Boolean(busy)}>Set reminder</button>
+          </form>
+        </div>
       ) : null}
       {details ? (
         <>
@@ -132,6 +198,29 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
               ) : null}
             </div>
           ) : null}
+          <div class="reply-ctx">
+            {busy === "draft" ? <p class="help" role="status">Preparing two drafts…</p> : null}
+            {draftError ? <p class="help" role="status">{draftError}</p> : null}
+            {it.suggestions?.texts?.map((suggestion: string, index: number) => (
+              <div class="toggle" key={suggestion}>
+                <span class="reply-text">{suggestion}</span>
+                <button class="btn secondary small" disabled={Boolean(busy)} onClick={() => {
+                  edit(suggestion);
+                  void act("choose", () => api(`replies/${id}/draft`, { method: "PUT", body: { text: suggestion, to } }));
+                }} style={{ flexShrink: 0 }}>Use draft {index + 1}</button>
+              </div>
+            ))}
+            <label class="field">How should the reply change?
+              <textarea rows={2} value={direction} placeholder="Make it shorter, or suggest a different time" onInput={(e) => setDirection(e.currentTarget.value)} />
+            </label>
+            <div class="reply-buttons">
+              <button class="btn secondary small" disabled={listening || Boolean(busy)} onClick={() => void speakDirection()}>
+                {listening ? "Listening…" : "Speak instructions"}
+              </button>
+              <button class="btn secondary small" disabled={!text.trim() || !direction.trim() || Boolean(busy)} onClick={() => void requestDrafts(false, "revise")}>Refine reply</button>
+              <button class="btn secondary small" disabled={Boolean(busy)} onClick={() => void requestDrafts(false, "new")}>Try a different reply</button>
+            </div>
+          </div>
           {it.source?.kind === "email" ? (
             <label class="field" style={{ marginTop: ".5rem" }}>
               <span class="muted" style={{ fontSize: ".8rem" }}>
@@ -177,7 +266,7 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
           ) : null}
           <div class="reply-buttons">
             {!compact ? <button class="btn secondary small" disabled={Boolean(busy)} onClick={draft}>
-              {busy === "draft" ? "Drafting…" : text ? "Redraft" : "Draft reply"}
+              {busy === "draft" ? "Drafting…" : "Draft replies"}
             </button> : null}
             {svc.reply === "send" && it.source?.kind === "email" ? (
               <button
@@ -218,7 +307,7 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
             <button class="btn secondary small" onClick={() => act("mark", () => api(`replies/${id}/mark`, { body: { status: "no-reply" } }), "No reply needed")}>
               No reply needed
             </button>
-            {!compact ? <button class="btn secondary small" aria-expanded={snooze} onClick={() => setSnooze(!snooze)}>Snooze</button> : null}
+            {!compact ? <button class="btn secondary small" aria-expanded={snooze} onClick={() => setSnooze(!snooze)}>Remind me</button> : null}
             {done ? (
               <button class="btn secondary small" onClick={() => act("mark", () => api(`replies/${id}/mark`, { body: { status: "pending" } }))}>
                 Back to pending
@@ -227,19 +316,7 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
           </div>
         </>
       ) : null}
-      {snooze ? (
-        <div class="reply-buttons">
-          {[
-            ["hour", "1 hour"],
-            ["evening", "This evening"],
-            ["tomorrow", "Tomorrow morning"],
-          ].map(([k, label]) => (
-            <button class="btn secondary small" onClick={() => (setSnooze(false), act("mark", () => api(`replies/${id}/mark`, { body: { status: "snoozed", snooze: k } }), `Snoozed: ${label}`))}>
-              {label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+
     </div>
   );
 }

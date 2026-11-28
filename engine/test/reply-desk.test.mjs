@@ -36,6 +36,12 @@ test("needs-reply judgement and email sign-off removal", async () => {
   assert.equal(rd.needsReply({ text: "lol", sender: "Footy group", group: true }).likely, false);
   assert.equal(rd.needsReply({ text: "Dan, can you bring chairs", sender: "Footy group", group: true }, "Dan").likely, true);
   assert.equal(rd.needsReply({ text: "3 new messages", sender: "Sam" }).likely, false);
+  assert.equal(rd.needsReply({ text: "Could you pick up the keys? No reply needed.", sender: "Sam" }).likely, false);
+  assert.equal(rd.needsReply({ text: "What are you reading?\nUnsubscribe", sender: "A real name", email: true }).likely, false);
+  assert.equal(rd.needsReply({ text: "Could you unsubscribe me from that list?", sender: "Sam", email: true }).likely, true);
+  assert.equal(rd.needsReply({ text: "Can you join us?", sender: "Sam", email: true, mailingList: true }).likely, false);
+  const evening = new Date(2026, 10, 28, 22, 30);
+  assert.equal(new Date(rd.snoozeTime("later", evening)).getDate(), evening.getDate());
   assert.equal(rd.needsReply({ text: "Here is the link https://example.org/?id=1", sender: "Sam" }).likely, false);
   assert.equal(rd.needsReply({ text: "The school lockdown drill is next week.", sender: "Sam" }).likely, false);
   assert.equal(rd.needsReply({ text: "I'm in hospital.", sender: "Sam" }).attention, 2);
@@ -179,13 +185,72 @@ test("Reply Desk keeps quiet messages findable and ranks outstanding requests by
   }
 });
 
+test("Reply Desk drafts two choices, revises on request and reminds once at a chosen time", async () => {
+  const phone = await fakePhone();
+  const prompts = [];
+  const model = await fakeModel((body) => {
+    const last = JSON.stringify(body.messages.at(-1));
+    prompts.push(last);
+    if (/from scratch/.test(last)) return { text: JSON.stringify(["Can I drop in tomorrow?", "Could we go through them tomorrow?"]) };
+    if (/shorter/.test(last)) return { text: JSON.stringify(["Yes, thanks.", "Yes, I can."]) };
+    return { text: JSON.stringify(["Yes, I can help with that.", "Happy to help."]) };
+  });
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: phone.url } });
+  try {
+    await useModel(e, model.url);
+    const now = Date.now();
+    const message = (title, text) => ({ key: title, pkg: "com.facebook.orca", app: "Messenger", title, text, postedAt: now });
+    await e.call("/api/notifications/incoming", "POST", { items: [message("Morgan", "Can you help with the forms?"), message("Quiet", "Thanks, no reply needed.")] });
+    const [item] = await e.until(async () => {
+      const r = (await e.call("/api/replies?attention=needs")).data.items;
+      return r.length === 1 ? r : null;
+    }, "only actionable message appears");
+    const quiet = (await e.call("/api/replies?attention=other")).data.items[0];
+    await e.call(`/api/replies/${quiet.id}/draft`, "POST", { automatic: true, two: true });
+    assert.equal(prompts.length, 0);
+    const path = `/api/replies/${item.id}`;
+    const opts = { automatic: true, two: true };
+    const [a, b] = await Promise.all([e.call(`${path}/draft`, "POST", opts), e.call(`${path}/draft`, "POST", opts)]);
+    assert.equal(a.status, 200);
+    assert.deepEqual(a.data.suggestions.texts, ["Yes, I can help with that.", "Happy to help."]);
+    assert.deepEqual(b.data.suggestions, a.data.suggestions);
+    assert.equal(prompts.length, 1);
+    assert.equal(a.data.draft, undefined, "nothing selected or approved automatically");
+    await e.call(`${path}/draft`, "PUT", { text: a.data.suggestions.texts[0] });
+    const edited = await e.call(`${path}/draft`, "POST", { two: true, mode: "revise", instruction: "Make it shorter", current: a.data.suggestions.texts[0] });
+    assert.deepEqual(edited.data.suggestions.texts, ["Yes, thanks.", "Yes, I can."]);
+    assert.equal(edited.data.draft.text, a.data.suggestions.texts[0]);
+    assert.match(prompts.at(-1), /Revise this starting draft/);
+    const fresh = await e.call(`${path}/draft`, "POST", { two: true, mode: "new", instruction: "Offer to help tomorrow" });
+    assert.equal(fresh.data.suggestions.texts.length, 2);
+    assert.match(prompts.at(-1), /from scratch/);
+    assert.match(prompts.at(-1), /Don.t repeat these drafts/);
+    assert.match(prompts.at(-1), /Offer to help tomorrow/);
+    assert.deepEqual(phone.st.sent, []);
+
+    assert.ok((await e.call(`${path}/mark`, "POST", { status: "snoozed", until: new Date(0).toISOString() })).status >= 400);
+    const until = new Date(Date.now() + 1200).toISOString();
+    assert.equal((await e.call(`${path}/mark`, "POST", { status: "snoozed", until })).data.snoozeUntil, until);
+    assert.equal((await e.call("/api/replies?attention=needs")).data.items.length, 0);
+    await e.until(async () => (await e.call("/api/replies?attention=needs")).data.items.length === 1, "reminder returned");
+    const reminders = () => e.call("/api/alerts").then((r) => r.data.filter((alert) => alert.title === "Reminder: reply to Morgan"));
+    await e.until(async () => (await reminders()).length === 1, "one scheduled reminder");
+    await e.call("/api/replies?attention=needs");
+    assert.equal((await reminders()).length, 1);
+  } finally {
+    await e.stop();
+    model.close();
+    phone.close();
+  }
+});
+
 test("Email: sends only the approved final text (signature added, no sign-off); edits need fresh approval", async () => {
   const sent = [];
   const c = await fakeComposio({
     accounts: [{ id: "ca_gmail", toolkit: "gmail", alias: "Gmail" }],
     tools: { GMAIL_FETCH_EMAILS: ["query", "max_results"], GMAIL_REPLY_TO_THREAD: ["thread_id", "message_body", "recipient_email"], GMAIL_LIST_SEND_AS: ["user_id"], GMAIL_FETCH_MESSAGE_BY_THREAD_ID: ["thread_id"] },
     handlers: {
-      GMAIL_FETCH_EMAILS: () => ({ messages: [{ messageId: "m1", threadId: "t1", sender: "Alex Smith <alex@example.com>", subject: "Excursion forms", messageText: "Could you send the forms by Friday?", messageTimestamp: new Date().toISOString() }, { messageId: "m2", threadId: "t2", sender: "Newsletter <noreply@shop.example>", subject: "Sale", messageText: "Big sale", messageTimestamp: new Date().toISOString() }] }),
+      GMAIL_FETCH_EMAILS: () => ({ messages: [{ messageId: "m1", threadId: "t1", sender: "Alex Smith <alex@example.com>", subject: "Excursion forms", messageText: "Could you send the forms by Friday?", messageTimestamp: new Date().toISOString() }, { messageId: "m2", threadId: "t2", sender: "Publication", subject: "Sale", messageText: "Can you believe these prices?", headers: [{ name: "List-Unsubscribe", value: "<https://example.test/unsubscribe>" }], messageTimestamp: new Date().toISOString() }] }),
       GMAIL_LIST_SEND_AS: () => ({ sendAs: [{ isPrimary: true, signature: "<div>Dan<br>Year 5 teacher</div>" }] }),
       GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => ({ messages: [] }),
       GMAIL_REPLY_TO_THREAD: (args) => (sent.push(args), { id: "sent1" }),
