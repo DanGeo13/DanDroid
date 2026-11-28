@@ -52,6 +52,8 @@ test("source quotes, jumps, segments, commands", async () => {
   assert.match(p.sourceAround("x".repeat(3000) + "Fete: Friday 2pm" + "y".repeat(3000), "Fete: Friday 2pm"), /^x+Fete: Friday 2pmy+$/);
   assert.equal(p.commandFrom("Pause, explain that last bit"), "explain");
   assert.equal(p.commandFrom("what does that mean?"), "explain");
+  assert.equal(p.commandFrom("Where do I need to go"), "explain");
+  assert.equal(p.commandFrom("Does the activity continue after lunch?"), "explain");
   assert.equal(p.commandFrom("Continue"), "continue");
   assert.equal(p.commandFrom("ok carry on"), "continue");
   assert.equal(p.commandFrom("say that again"), "repeat");
@@ -85,7 +87,7 @@ async function fakePhone() {
           fs.writeFileSync(body.out, wav(words * 0.3 / (body.sonicRate ?? 1)));
           return send({ ok: true });
         }
-        case "/files/save-download": st.saved.push(body); return send({ uri: `content://media/downloads/${++st.n}`, name: body.name, location: `Download/${body.folder}/${body.name}`, size: fs.statSync(body.path).size });
+        case "/files/save-download": if (st.failDownloads) return send({ size: 0 }); st.saved.push(body); return send({ uri: `content://media/downloads/${++st.n}`, name: body.name, location: `Download/${body.folder}/${body.name}`, size: fs.statSync(body.path).size });
         case "/files/delete-download": st.deleted.push(body.uri); return send({ deleted: true });
         case "/pdf/open": (st.opened ??= []).push(body); return send({});
         case "/voice/self-check": (st.selfChecks ??= []).push(body); return send({ heard: "Big week coming up!", speechMs: 1200 });
@@ -201,7 +203,7 @@ test("podcast: chosen hosts, per-phrase cues, segments; hands-free explain and c
     assert.equal(pc.clarity, 1);
 
     // Hands-free: play, then "pause, explain that last bit" while the third line plays.
-    ph.st.listenQ.push("Pause, explain that last bit");
+    ph.st.listenQ.push("Who needs to be on duty");
     await e.call(`/api/audio-overviews/${id}/listen`, "POST", { fromMs: sg[2].startMs + 1600 });
     await e.until(async () => ph.st.enq.some((q) => q.items.some((i) => i.kind === "audio")), "playing");
     await wait(300);
@@ -217,6 +219,11 @@ test("podcast: chosen hosts, per-phrase cues, segments; hands-free explain and c
     const ans = ph.st.enq.find((q) => q.items.some((i) => /all staff are on duty/.test(i.text ?? "")));
     assert.ok(ans.items.some((i) => i.kind === "pause"), "the answer's cues are playback items");
     assert.equal((await e.call(`/api/audio-overviews/${id}/listen`)).data.state, "paused");
+    assert.equal((await e.call(`/api/audio-overviews/${id}/listen`)).data.sourceIndex, 1, "uncited line uses the preceding source");
+    ph.st.listenQ.push("And where do we go");
+    await e.until(async () => asked.length === 2, "follow-up question");
+    assert.match(asked[1], /Previous exchange on this part/);
+    assert.match(asked[1], /Who needs to be on duty/);
     // "Continue": resumes from the saved spot.
     ph.st.listenQ.push("Continue");
     await e.until(async () => ph.st.enq.filter((q) => q.items.some((i) => i.kind === "audio")).length === 2, "resumed", 15000);
@@ -228,6 +235,12 @@ test("podcast: chosen hosts, per-phrase cues, segments; hands-free explain and c
     assert.equal(ph.st.enq.filter((q) => q.items.some((i) => i.kind === "audio"))[2].items[0].startMs, sg[1].startMs);
     await e.call(`/api/audio-overviews/${id}/listen/stop`, "POST", {});
 
+    const question = await e.call(`/api/audio-overviews/${id}/ask`, "POST", { question: "When are reports due?", positionMs: sg[3].startMs + 1800 });
+    assert.equal(question.status, 200);
+    assert.equal(question.data.sourceIndex, 3);
+    assert.match(question.data.answer, /duty/);
+    assert.doesNotMatch(question.data.answer, /pause 200/);
+
     // Sources as PDFs in their own Downloads folder; each quote placed on its page.
     assert.deepEqual(o.pdfs.map((p) => [p.name, p.location, p.kind]), [["Carnival map.pdf", "Download/DanDroid Review Podcast/Carnival map.pdf", "resource"]]);
     assert.match(o.pdfNote, /Newsletter isn't a PDF/, "a web page stays a link");
@@ -236,12 +249,17 @@ test("podcast: chosen hosts, per-phrase cues, segments; hands-free explain and c
     assert.equal(sg[3].source.page, 2);
     const firstUris = o.pdfs.map((p) => p.uri);
     // The next overview: the previous one's PDFs are deleted from the phone.
+    ph.st.failDownloads = true;
     await e.call("/api/alerts/incoming", "POST", { type: "staff-update", source: "Google Drive", title: "New Staff Update: Week 9", body: "Drive file id: w9", id: "staff-update:w9", notify: false });
     await e.until(async () => (await e.call("/api/audio-overviews")).data.overviews.some((x) => x.title === "Week 9 audio overview" && x.status === "ready"), "second overview", 20000);
     const after = (await e.call("/api/audio-overviews")).data.overviews;
     assert.deepEqual(ph.st.deleted, firstUris);
     assert.deepEqual(after.find((x) => x.id === id).pdfs, []);
-    assert.equal(after.find((x) => x.title === "Week 9 audio overview").pdfs.length, 1, "the new overview keeps its own");
+    const next = after.find((x) => x.title === "Week 9 audio overview");
+    assert.equal(next.pdfs.length, 1, "the new overview keeps its own PDF even if Downloads fails");
+    assert.equal(next.pdfs[0].location, undefined);
+    assert.equal(next.segments[3].source.page, 2);
+    assert.equal((await e.call(`/api/audio-overviews/${next.id}/source`, "POST", { index: 3 })).status, 200);
     assert.equal((await e.call(`/api/files/${firstUris.length && o.pdfs[0].fileId}/info`)).status, 404, "the app's own copy is gone too");
   } finally {
     await e.stop();
