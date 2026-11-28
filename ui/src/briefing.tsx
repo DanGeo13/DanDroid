@@ -159,7 +159,9 @@ function AudioCard({ focusId }: { focusId?: string }) {
   const [voices, setVoices] = useState<any[] | null>(null);
   const [live, setLive] = useState<any | null>(null);
   const [openTx, setOpenTx] = useState(false);
-  const audioEl = useRef<HTMLAudioElement | null>(null);
+  const players = useRef(new Map<string, HTMLAudioElement>());
+  const [positions, setPositions] = useState<Record<string, number>>({});
+  const [question, setQuestion] = useState<{ id: string; positionMs: number; text: string; pending?: boolean; answer?: string; sourceIndex?: number; error?: string } | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const load = () => void api("audio-overviews").then(setD).catch(() => setD(null));
@@ -175,6 +177,29 @@ function AudioCard({ focusId }: { focusId?: string }) {
       .then((r) => setVoices((r.voices ?? []).filter((x: any) => !x.notInstalled)))
       .catch(() => setVoices([]));
   }, []);
+  const liveId = live?.overviewId;
+  useEffect(() => {
+    if (!liveId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const session = await api(`audio-overviews/${liveId}/listen`);
+        if (stopped) return;
+        if (session.state === "ended") {
+          setLive(null);
+          if (session.note) toast(session.note);
+          return;
+        }
+        setLive(session);
+      } catch {
+        if (stopped) return;
+      }
+      timer = setTimeout(poll, 600);
+    };
+    timer = setTimeout(poll, 600);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [liveId]);
   if (!d) return null;
   const list: any[] = d.overviews ?? [];
   const latest = (focusId && list.find((o) => o.id === focusId)) || list.find((o) => o.status !== "failed") || list[0];
@@ -201,31 +226,48 @@ function AudioCard({ focusId }: { focusId?: string }) {
       toast(`⚠️ ${(e as Error).message}`);
     }
   };
-  const pollLive = (id: string) => {
-    const tick = () =>
-      void api(`audio-overviews/${id}/listen`).then((l) => {
-        setLive(l.state === "ended" ? null : l);
-        if (l.state !== "ended") setTimeout(tick, 600);
-      });
-    tick();
-  };
   const listen = async (o: any, fromMs = 0) => {
     try {
-      audioEl.current?.pause();
-      await api(`audio-overviews/${o.id}/listen`, { body: { fromMs } });
-      pollLive(o.id);
-      toast("Listening hands-free: say “pause, explain that last bit” or “continue”.");
+      for (const player of players.current.values()) player.pause();
+      const session = await api(`audio-overviews/${o.id}/listen`, { body: { fromMs } });
+      setLive(session);
     } catch (e) {
-      toast(`⚠️ ${(e as Error).message}`);
+      toast((e as Error).message);
     }
   };
-  // A transcript line: jump there (in the hands-free session, or in the player).
   const jump = (o: any, ms: number) => {
     if (live?.overviewId === o.id) return void listen(o, ms);
-    const a = audioEl.current;
-    if (a) {
-      a.currentTime = ms / 1000;
-      void a.play();
+    const player = players.current.get(o.id);
+    if (player) {
+      player.currentTime = ms / 1000;
+      void player.play().catch((e) => toast((e as Error).message));
+    }
+  };
+  const sourceLink = (o: any, index: number | undefined, compact = false) => {
+    const source = index === undefined
+      ? { pdf: o.pdfs?.find((pdf: any) => pdf.kind === "source")?.fileId }
+      : o.segments?.[index]?.source;
+    if (!source?.pdf && !source?.url) return null;
+    const page = source.page === undefined ? "" : `#page=${source.page + 1}`;
+    return <a class={`btn secondary overview-source${compact ? " small" : ""}`} href={source.pdf ? `api/files/${source.pdf}${page}` : source.url} target="_blank" rel="noopener"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!source.pdf || !(window as any).MausDroidShell) return;
+        e.preventDefault();
+        void api(`audio-overviews/${o.id}/source`, { body: { index } }).catch((err) => toast((err as Error).message));
+      }}>
+      {source.pdf ? (page ? `PDF page ${source.page + 1}` : "Open source PDF") : "Open source"}
+    </a>;
+  };
+  const ask = async () => {
+    if (!question || question.pending || !question.text.trim()) return;
+    const current = { ...question, pending: true, error: undefined, answer: undefined, sourceIndex: undefined };
+    setQuestion(current);
+    try {
+      const { answer, sourceIndex } = await api(`audio-overviews/${current.id}/ask`, { body: { question: current.text, positionMs: current.positionMs } });
+      setQuestion((open) => open === current ? { ...current, pending: false, answer, sourceIndex } : open);
+    } catch (e) {
+      setQuestion((open) => open === current ? { ...current, pending: false, error: (e as Error).message } : open);
     }
   };
   const fmt = (ms: number) => mmss(Math.floor(ms / 1000));
@@ -246,27 +288,7 @@ function AudioCard({ focusId }: { focusId?: string }) {
                   </span>
                   <span style={{ flex: 1 }}>
                     <strong>{sg.host === "female" ? "A" : "B"}:</strong> {sg.text}
-                    {sg.source?.pdf || sg.source?.url ? (
-                      <>
-                        {" "}
-                        <a
-                          href={sg.source.pdf ? `api/files/${sg.source.pdf}#page=${(sg.source.page ?? 0) + 1}` : sg.source.url}
-                          target="_blank"
-                          title={`“${sg.source.quote}”`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (!sg.source.pdf) return;
-                            // On the phone: DanDroid's PDF viewer, at the page, with the quote highlighted.
-                            e.preventDefault();
-                            void api(`audio-overviews/${o.id}/source`, { body: { index: i } })
-                              .then((r) => r.open && window.open(r.open, "_blank"))
-                              .catch((err) => toast(`⚠️ ${(err as Error).message}`));
-                          }}
-                        >
-                          {sg.source.page !== undefined ? `p. ${sg.source.page + 1} ↗` : "source ↗"}
-                        </a>
-                      </>
-                    ) : null}
+                    {sourceLink(o, i, true)}
                   </span>
                 </div>
               );
@@ -275,66 +297,108 @@ function AudioCard({ focusId }: { focusId?: string }) {
         ) : null}
       </div>
     ) : null;
-  const item = (o: any) => (
-    <div style={{ margin: ".5rem 0" }}>
-      <div>
-        <strong>{o.title}</strong> {o.week ? <span class="muted">· {o.week}</span> : null}
-      </div>
-      {o.status === "ready" ? (
-        <>
-          <audio ref={o === latest ? audioEl : undefined} src={`api/files/${o.fileId}`} controls preload="metadata" style={{ width: "100%", marginTop: ".4rem" }} />
-          <div class="inline" style={{ gap: ".5rem", marginTop: ".3rem" }}>
-            {live?.overviewId === o.id ? (
-              <>
-                <span class="pill ok">🎙️ {live.state === "playing" ? "Listening — say “pause” to ask" : live.state === "explaining" ? "Explaining…" : "Paused — say “continue”"}</span>
-                <button class="btn secondary small" onClick={() => void api(`audio-overviews/${o.id}/listen/stop`, { body: {} }).then(() => setLive(null))}>
-                  Stop
+  const item = (o: any) => {
+    const session = live?.overviewId === o.id ? live : null;
+    const position = session?.positionMs ?? positions[o.id] ?? 0;
+    const segments: any[] = o.segments ?? [];
+    const line = segments.reduce((index, segment, i) => segment.startMs <= position ? i : index, -1);
+    const sourceIndex = [line, line - 1].find((index) => segments[index]?.source?.pdf || segments[index]?.source?.url);
+    const currentQuestion = question?.id === o.id ? question : null;
+    return (
+      <div key={o.id} style={{ margin: ".5rem 0" }}>
+        <div>
+          <strong>{o.title}</strong> {o.week ? <span class="muted">· {o.week}</span> : null}
+        </div>
+        {o.status === "ready" ? (
+          <>
+            <audio ref={(player) => {
+              if (player) players.current.set(o.id, player);
+              else players.current.delete(o.id);
+            }} onPlay={(e) => {
+              for (const player of players.current.values()) if (player !== e.currentTarget) player.pause();
+            }} onTimeUpdate={(e) => {
+              const ms = Math.round(e.currentTarget.currentTime * 1000);
+              setPositions((previous) => previous[o.id] === ms ? previous : { ...previous, [o.id]: ms });
+            }} src={`api/files/${o.fileId}`} controls preload="metadata" style={{ width: "100%", marginTop: ".4rem" }} />
+            <div class="inline" style={{ gap: ".5rem", marginTop: ".3rem" }}>
+              {session ? (
+                <>
+                  <span class="pill ok">{session.state === "playing" ? "Listening · ask a question out loud" : session.state === "explaining" ? "Answering…" : "Paused · ask again or say “continue”"}</span>
+                  <button class="btn secondary small" onClick={() => void api(`audio-overviews/${o.id}/listen/stop`, { body: {} }).then(() => setLive(null)).catch((e) => toast(e.message))}>
+                    Stop
+                  </button>
+                </>
+              ) : (
+                <button class="btn secondary small" disabled={Boolean(live)} onClick={() => listen(o, Math.round((players.current.get(o.id)?.currentTime ?? 0) * 1000))}>
+                  Listen hands-free
                 </button>
-              </>
+              )}
+            </div>
+            <div class="inline" style={{ marginTop: ".4rem" }}>
+              {!session ? <button class="btn secondary" onClick={() => {
+                const player = players.current.get(o.id);
+                player?.pause();
+                setQuestion({ id: o.id, positionMs: Math.round((player?.currentTime ?? 0) * 1000), text: "" });
+              }}>Ask about this part</button> : null}
+              {sourceLink(o, currentQuestion?.sourceIndex ?? session?.sourceIndex ?? sourceIndex) ?? sourceLink(o, undefined)}
+            </div>
+            {session?.answer ? <p class="help" role="status">{session.answer}</p> : null}
+            {currentQuestion ? (
+              <form onSubmit={(e) => { e.preventDefault(); void ask(); }} style={{ marginBlock: ".6rem" }}>
+                <label class="field">Question about {fmt(currentQuestion.positionMs)}
+                  <input value={currentQuestion.text} disabled={currentQuestion.pending} onInput={(e) => setQuestion({
+                    ...currentQuestion, text: v(e), answer: undefined, sourceIndex: undefined, error: undefined,
+                  })} placeholder="What would you like to know?" />
+                </label>
+                <div class="inline">
+                  <button class="btn" disabled={currentQuestion.pending || !currentQuestion.text.trim()}>{currentQuestion.pending ? "Answering…" : "Ask"}</button>
+                  <button type="button" class="btn secondary" onClick={() => {
+                    setQuestion(null);
+                    void players.current.get(o.id)?.play().catch((e) => toast((e as Error).message));
+                  }}>Continue listening</button>
+                </div>
+                {currentQuestion.answer ? <p class="overview-answer" role="status">{currentQuestion.answer}</p> : null}
+                {currentQuestion.error ? <p class="overview-answer" role="status">{currentQuestion.error}</p> : null}
+              </form>
+            ) : null}
+            {transcript(o)}
+            <div class="muted" style={{ fontSize: ".8rem" }}>
+              {mmss(o.seconds ?? 0)} · {new Date(o.createdAt).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}
+              {o.linesLeftOut ? ` · shortened to stay under ${d.settings.maxMinutes} min` : ""}
+              {o.staffUpdate?.link ? (
+                <>
+                  {" · "}
+                  <a href={o.staffUpdate.link} target="_blank">
+                    Staff Update
+                  </a>
+                </>
+              ) : null}
+              {" · "}
+              <a href={`api/files/${o.fileId}`} target="_blank">
+                Open audio file
+              </a>
+            </div>
+            {o.pdfs?.some((p: any) => p.location) ? <div class="help">Sources saved in Downloads under DanDroid Review Podcast. They're removed when the next overview is made.</div> : null}
+            {o.pdfNote ? <div class="help">{o.pdfNote}</div> : null}
+            {o.downloads ? (
+              <div class="help">Saved to {o.downloads.location}</div>
             ) : (
-              <button class="btn secondary small" onClick={() => listen(o, Math.round((audioEl.current?.currentTime ?? 0) * 1000))}>
-                🎙️ Listen hands-free
+              <button class="btn secondary small" style={{ marginTop: ".3rem" }} onClick={() => saveDl(o)}>
+                Save to Downloads
               </button>
             )}
-          </div>
-          {live?.overviewId === o.id && live.answer ? <p class="help">{live.answer}</p> : null}
-          {transcript(o)}
-          <div class="muted" style={{ fontSize: ".8rem" }}>
-            {mmss(o.seconds ?? 0)} · {new Date(o.createdAt).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}
-            {o.linesLeftOut ? ` · shortened to stay under ${d.settings.maxMinutes} min` : ""}
-            {o.staffUpdate?.link ? (
-              <>
-                {" · "}
-                <a href={o.staffUpdate.link} target="_blank">
-                  Staff Update
-                </a>
-              </>
-            ) : null}
-            {" · "}
-            <a href={`api/files/${o.fileId}`} target="_blank">
-              Open audio file
-            </a>
-          </div>
-          {o.pdfs?.length ? <div class="help">Sources saved as PDFs in Download/{"DanDroid Review Podcast"} ({o.pdfs.map((p: any) => p.name).join(", ")}); they're removed when the next overview is made.</div> : null}
-          {o.pdfNote ? <div class="help">{o.pdfNote}</div> : null}
-          {o.downloads ? (
-            <div class="help">Saved to {o.downloads.location}</div>
-          ) : (
-            <button class="btn secondary small" style={{ marginTop: ".3rem" }} onClick={() => saveDl(o)}>
-              Save to Downloads
-            </button>
-          )}
-        </>
-      ) : o.status === "recording" ? (
-        <p class="muted">🎙️ Recording… {o.progress ?? ""}</p>
-      ) : (
-        <p style={{ color: "var(--danger)" }}>⚠️ {o.error}</p>
-      )}
-    </div>
-  );
+          </>
+        ) : o.status === "recording" ? (
+          <p class="muted">🎙️ Recording… {o.progress ?? ""}</p>
+        ) : (
+          <p style={{ color: "var(--danger)" }}>⚠️ {o.error}</p>
+        )}
+      </div>
+    );
+  };
   return (
     <div class="section">
-      <h2>🎧 Weekly audio overview</h2>
+      <h2>Weekly audio overview</h2>
       {latest ? item(latest) : <p class="muted">None yet. When a new Staff Update is shared with you, Maus makes a short audio overview of the week ahead (under {d.settings.maxMinutes} minutes) and notifies you.</p>}
       {list.length > 1 ? (
         <button class="btn secondary small" onClick={() => setShowAll(!showAll)}>
@@ -380,7 +444,62 @@ function AudioCard({ focusId }: { focusId?: string }) {
   );
 }
 
-export function Briefing({ initialId, audioId, onBack }: { initialId?: string; audioId?: string; onBack: () => void }) {
+interface AttentionItem {
+  title: string;
+  detail: string;
+  replyId?: string;
+  at?: string;
+  link?: string;
+}
+
+function BriefAttention({ attention, openReply, openRoutines }: {
+  attention: Record<"replies" | "calendar" | "deadlines" | "routines", AttentionItem[]>;
+  openReply: (id: string) => void;
+  openRoutines: () => void;
+}) {
+  const groups = [
+    { label: "Replies still waiting", items: attention.replies },
+    { label: "Upcoming appointments", items: attention.calendar },
+    { label: "Staff Update deadlines", items: attention.deadlines },
+    { label: "Routines", items: attention.routines },
+  ];
+  const when = (at: string) => {
+    const dateOnly = at.length === 10;
+    return new Date(dateOnly ? `${at}T12:00:00` : at).toLocaleString([], {
+      weekday: "short", day: "numeric", month: "short", ...(dateOnly ? {} : { hour: "numeric", minute: "2-digit" }),
+    });
+  };
+  return (
+    <Section title="What needs your attention">
+      {groups.every(({ items }) => !items.length) ? <p class="help">Nothing to follow up right now. Check Today for your full schedule.</p> : null}
+      {groups.filter(({ items }) => items.length).map(({ label, items }) => (
+        <div key={label}>
+          <h3 style={{ fontSize: "1rem", margin: ".55rem 0 .2rem" }}>{label}</h3>
+          {items.map((item) => (
+            <div class="toggle" key={item.replyId ?? `${item.title}-${item.at ?? item.detail}`}>
+              <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                <div><strong>{item.title}</strong></div>
+                <div class="help">{item.at ? `${when(item.at)} · ` : ""}{item.detail}</div>
+              </div>
+              {item.replyId ? <button class="btn secondary small" style={{ flexShrink: 0 }} onClick={() => openReply(item.replyId!)}>Open reply</button>
+                : item.link ? <a class="btn secondary small overview-source" style={{ flexShrink: 0 }} href={item.link} target="_blank" rel="noopener">Open source</a>
+                : null}
+            </div>
+          ))}
+          {label === "Routines" ? <button class="btn secondary small" onClick={openRoutines}>Open scheduling</button> : null}
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+export function Briefing({ initialId, audioId, onBack, openReply, openRoutines }: {
+  initialId?: string;
+  audioId?: string;
+  onBack: () => void;
+  openReply: (id: string) => void;
+  openRoutines: () => void;
+}) {
   const [list, setList] = useState<any[] | null>(null);
   const [b, setB] = useState<any | null>(null);
   const [id, setId] = useState<string | undefined>(initialId);
@@ -436,7 +555,9 @@ export function Briefing({ initialId, audioId, onBack }: { initialId?: string; a
         ) : null}
       </div>
       <div class="page">
-        {mode === "view" ? <AudioCard focusId={audioId} /> : null}
+        {mode === "view" && audioId ? <AudioCard focusId={audioId} /> : null}
+        {mode === "view" && b?.attention ? <BriefAttention attention={b.attention} openReply={openReply} openRoutines={openRoutines} /> : null}
+        {mode === "view" && !audioId ? <AudioCard /> : null}
         {mode === "settings" ? (
           <BriefSettings onDone={() => (setMode("view"), load())} />
         ) : !list ? (

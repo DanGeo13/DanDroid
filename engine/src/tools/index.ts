@@ -505,6 +505,7 @@ function briefTools(): Tool[] {
             date: str("YYYY-MM-DD (default today)"),
             summary: str("The brief, in plain words (Markdown ok)"),
             staff_update_summary: str("Key Staff Update items"),
+            staff_deadlines: { type: "array", description: "Explicitly dated deadlines in the current Staff Update over the next week. Skip uncertain dates. Include even when calendar proposals are off.", items: obj({ title: str("Short name"), date: str("YYYY-MM-DD"), excerpt: str("A short exact excerpt showing the deadline") }, ["title", "date", "excerpt"]) },
             notices: { type: "array", items: { type: "string" } },
             proposed_events: { type: "array", items: { type: "object", properties: { summary: { type: "string" }, start: { type: "string", description: "YYYY-MM-DDTHH:MM" }, duration_minutes: { type: "number" }, reason: { type: "string" } }, required: ["summary", "start"] } },
             extra_warnings: { type: "array", items: { type: "string" } },

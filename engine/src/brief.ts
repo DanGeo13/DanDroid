@@ -1,10 +1,28 @@
 import { argsFor, executeTool, listConnections } from "./composio.ts";
 import { collection } from "./store.ts";
 import { emit } from "./events.ts";
-import { id as newId, now } from "./util.ts";
+import { clip, id as newId, now } from "./util.ts";
 import { dayStatus, extractThursday, pickSportSheet, rankStaffUpdates, type DayStatus, type DriveFile, type TermDates } from "./brief-logic.ts";
 import * as calendar from "./calendar.ts";
 import { listAlerts, notifyUser } from "./notify.ts";
+import { itemAttention, listItems, replyCardPreview } from "./reply-desk.ts";
+import { listRoutines } from "./routines.ts";
+
+type CalendarEntry = Briefing["schedule"][number];
+interface AttentionItem {
+  title: string;
+  detail: string;
+  replyId?: string;
+  at?: string;
+  link?: string;
+}
+
+interface Attention {
+  replies: AttentionItem[];
+  calendar: AttentionItem[];
+  deadlines: AttentionItem[];
+  routines: AttentionItem[];
+}
 
 /**
  * Morning Brief: gathers today's facts (school day, calendar, Staff Update,
@@ -52,6 +70,7 @@ export interface Briefing {
   sources: { label: string; url?: string }[];
   calendarStatus: string;
   proposedEvents: ProposedEvent[];
+  attention?: Attention;
 }
 
 const DEFAULT_PREFS: BriefPrefs = {
@@ -80,7 +99,11 @@ export function saveBriefSettings(b: { prefs?: Partial<BriefPrefs>; terms?: Term
 }
 
 export const listBriefings = () => store.get().briefings.slice().reverse().map(({ id, date, createdAt, summary, warnings }) => ({ id, date, createdAt, summary: summary.slice(0, 160), warnings: warnings.length }));
-export const getBriefing = (bid: string) => store.get().briefings.find((b) => b.id === bid);
+export function getBriefing(bid: string) {
+  const brief = store.get().briefings.find((b) => b.id === bid);
+  if (!brief || brief.date !== localDate(new Date())) return brief;
+  return { ...brief, attention: { calendar: [], deadlines: [], ...brief.attention, ...localAttention(new Date()) } };
+}
 
 const sheetId = (s: string) => s.match(/\/d\/([A-Za-z0-9_-]{20,})/)?.[1] ?? (s.trim().match(/^[A-Za-z0-9_-]{20,}$/) ? s.trim() : "");
 const findArray = (data: any, keys: string[]): any[] => {
@@ -151,32 +174,105 @@ async function readSport(prefs: BriefPrefs, week: number | undefined, term: numb
   return { sport: null, warnings, source: undefined };
 }
 
-async function todaysEvents(prefs: BriefPrefs, date: Date) {
+function localDate(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function dayOffset(date: Date, offset: number) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset);
+}
+
+function webLink(value: unknown) {
+  return typeof value === "string" && /^https?:\/\//i.test(value) ? value : undefined;
+}
+
+async function briefEvents(prefs: BriefPrefs, date: Date) {
   const warnings: string[] = [];
-  const out: Briefing["schedule"] = [];
+  const events: { at: Date; entry: CalendarEntry; active: boolean }[] = [];
   let found;
   try {
     found = calendar.lastDiscovery() ?? (await calendar.discoverCalendars());
   } catch (e) {
-    return { events: out, warnings: [`Calendar couldn't be read: ${(e as Error).message}`] };
+    return { events: [], upcoming: [], warnings: [`Calendar couldn't be read: ${(e as Error).message}`] };
   }
   for (const p of found.problems) warnings.push(`Calendar: ${p.accountAlias ? `${p.accountAlias}: ` : ""}${p.error}`);
   const wanted = prefs.briefCalendars.length ? found.calendars.filter((c) => prefs.briefCalendars.some((w) => w.accountId === c.accountId && w.calendarId === c.calendarId)) : found.calendars.filter((c) => c.accessRole !== "freeBusyReader").slice(0, 8);
-  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const end = new Date(start.getTime() + 86400_000);
+  const start = dayOffset(date, 0);
+  const nextDay = dayOffset(date, 1);
+  const end = dayOffset(date, 3);
   for (const c of wanted) {
     try {
       const args = await argsFor(calendar.SLUGS.events, { cal: { names: ["calendarId", "calendar_id"], value: c.calendarId }, min: { names: ["timeMin", "time_min"], value: start.toISOString() }, max: { names: ["timeMax", "time_max"], value: end.toISOString() }, single: { names: ["singleEvents", "single_events"], value: true }, order: { names: ["orderBy", "order_by"], value: "startTime" } });
       for (const ev of findArray(await executeTool(calendar.SLUGS.events, args, c.accountId), ["items", "events"])) {
-        const st = ev.start?.dateTime ?? ev.start?.date ?? "";
-        out.push({ time: st.length > 10 ? new Date(st).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "All day", title: ev.summary ?? "(no title)", calendar: `${c.name} (${c.accountAlias})`, link: ev.htmlLink });
+        const allDay = !ev.start?.dateTime;
+        const at = new Date(ev.start?.dateTime ?? `${ev.start?.date ?? ""}T00:00:00`);
+        const until = new Date(ev.end?.dateTime ?? `${ev.end?.date ?? ""}T00:00:00`);
+        if (!Number.isFinite(at.getTime()) || at >= end || (at < start && !(until > start))) continue;
+        const time = allDay ? "All day" : at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const active = ev.status !== "cancelled" && !(ev.attendees ?? []).some((a: any) => a.self && a.responseStatus === "declined");
+        events.push({ at, entry: { time, title: ev.summary ?? "(no title)", calendar: `${c.name} (${c.accountAlias})`, link: webLink(ev.htmlLink) }, active });
       }
     } catch (e) {
       warnings.push(`Calendar "${c.name}" couldn't be read: ${(e as Error).message.slice(0, 120)}`);
     }
   }
-  out.sort((a, b) => (a.time === "All day" ? -1 : b.time === "All day" ? 1 : 0));
-  return { events: out, warnings };
+  events.sort((a, b) => a.at.getTime() - b.at.getTime());
+  const seen = new Set<string>();
+  const upcoming = events.filter(({ at, entry, active }) => {
+    const key = `${at.toISOString()} ${entry.title}`;
+    if (!active || at < start || (entry.time !== "All day" && localDate(date) === localDate(new Date()) && at.getTime() < Date.now()) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 4).map(({ at, entry }) => ({
+    title: entry.title,
+    detail: `${at.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} · ${entry.time}`,
+    link: entry.link,
+  }));
+  return { events: events.filter((e) => e.at < nextDay).map((e) => e.entry), upcoming, warnings };
+}
+
+function localAttention(date: Date): Pick<Attention, "replies" | "routines"> {
+  const end = dayOffset(date, 3).getTime();
+  const recent = dayOffset(date, -7).getTime();
+  const nowMs = Date.now();
+  const replies = listItems({ attention: "needs" })
+    .filter((item) => itemAttention(item) === 2 || nowMs - Date.parse(item.at) >= 86_400_000)
+    .sort((a, b) => itemAttention(b) - itemAttention(a) || a.at.localeCompare(b.at))
+    .slice(0, 4).map((item) => ({ title: item.subject || item.sender, detail: replyCardPreview(item), replyId: item.id }));
+  const routines = listRoutines()
+    .filter((routine) => !routine.system && routine.enabled)
+    .map((routine) => {
+      const problem = routine.lastResult && ["failed", "timed_out", "missed"].includes(routine.lastResult.status) &&
+        Date.parse(routine.lastResult.at) >= recent;
+      const next = Date.parse(routine.nextRunAt ?? "");
+      if (!problem && !(next >= nowMs && next < end)) return null;
+      return {
+        title: routine.title,
+        detail: problem ? (routine.lastResult?.status === "missed" ? "Last run was missed" : "Last run didn’t complete") : "Next run",
+        at: next >= nowMs ? routine.nextRunAt : undefined,
+        rank: problem ? 0 : /\b(?:work|kids care|childcare|child care)\b/i.test(routine.title) ? 1 : 2,
+      };
+    }).filter((routine) => routine !== null)
+    .sort((a, b) => a.rank - b.rank || (a.at ?? "").localeCompare(b.at ?? ""))
+    .slice(0, 4).map(({ rank, ...routine }) => routine);
+  return { replies, routines };
+}
+
+function staffDeadlines(input: { title: string; date: string; excerpt: string }[] | undefined, date: string, staff: Briefing["staffUpdate"]): AttentionItem[] {
+  if (!staff || !Array.isArray(input)) return [];
+  const end = localDate(dayOffset(new Date(`${date}T12:00:00`), 7));
+  const seen = new Set<string>();
+  return input.flatMap((item) => {
+    if (typeof item?.date !== "string" || typeof item.title !== "string" || typeof item.excerpt !== "string") return [];
+    const when = new Date(`${item.date}T12:00:00`);
+    const title = clip(item.title.trim(), 100);
+    if (!Number.isFinite(when.getTime()) || localDate(when) !== item.date || item.date < date || item.date > end ||
+        !title || !item.excerpt.trim()) return [];
+    const key = `${item.date}:${title.toLowerCase()}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ title, detail: clip(item.excerpt.trim(), 180), at: item.date, link: webLink(staff.link) }];
+  }).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 4);
 }
 
 const drafts = new Map<string, Awaited<ReturnType<typeof prepareBrief>>>();
@@ -190,7 +286,7 @@ export async function prepareBrief(dateStr?: string) {
   if (day.unconfirmed) warnings.push("Term dates aren't confirmed, so school-day/week details may be wrong (Morning Brief settings).");
   const termNo = Number(day.term?.match(/\d+/)?.[0]) || undefined;
   const [cal, staff, sport] = await Promise.all([
-    todaysEvents(prefs, date),
+    briefEvents(prefs, date),
     searchStaffUpdates(prefs.staffUpdateTerms.length ? prefs.staffUpdateTerms : ["Staff Update"], new Date(date.getTime() - 21 * 86400_000)),
     readSport(prefs, day.week, termNo),
   ]);
@@ -211,6 +307,7 @@ export async function prepareBrief(dateStr?: string) {
     day,
     prefs: { ...prefs, assumed: Object.keys(DEFAULT_PREFS).filter((k) => k !== "confirmed" && !prefs.confirmed.includes(k)) },
     schedule: cal.events,
+    upcomingCalendar: cal.upcoming,
     staffUpdate: pick.best ? { name: pick.best.name, link: pick.best.webViewLink, modified: pick.best.modifiedTime, id: pick.best.id, account: pick.best.account } : null,
     staffUpdateAlternatives: pick.alternatives.map((f) => ({ name: f.name, link: f.webViewLink, modified: f.modifiedTime })),
     sport: sport.sport,
@@ -224,8 +321,8 @@ export async function prepareBrief(dateStr?: string) {
 }
 
 /** Saves the finished brief (bot's summary + gathered facts) and notifies with a link to it. */
-export async function publishBrief(input: { date?: string; summary: string; staff_update_summary?: string; notices?: string[]; proposed_events?: { summary: string; start: string; duration_minutes?: number; reason?: string }[]; extra_warnings?: string[] }, botId?: string) {
-  const date = input.date ?? new Date().toISOString().slice(0, 10);
+export async function publishBrief(input: { date?: string; summary: string; staff_update_summary?: string; staff_deadlines?: { title: string; date: string; excerpt: string }[]; notices?: string[]; proposed_events?: { summary: string; start: string; duration_minutes?: number; reason?: string }[]; extra_warnings?: string[] }, botId?: string) {
+  const date = input.date ?? localDate(new Date());
   const d = drafts.get(date) ?? (await prepareBrief(date));
   const prefs = briefSettings().prefs;
   const b: Briefing = {
@@ -242,6 +339,11 @@ export async function publishBrief(input: { date?: string; summary: string; staf
     sources: d.sources,
     calendarStatus: d.calendarStatus,
     proposedEvents: prefs.eventCreation === "never" ? [] : (input.proposed_events ?? []).map((e) => ({ id: newId("pe"), summary: e.summary, start: e.start, durationMinutes: e.duration_minutes, reason: e.reason, status: "proposed" as const })),
+  };
+  b.attention = {
+    calendar: d.upcomingCalendar,
+    ...localAttention(new Date(`${d.date}T12:00:00`)),
+    deadlines: staffDeadlines(input.staff_deadlines, d.date, b.staffUpdate),
   };
   store.update((s) => {
     s.briefings.push(b);
@@ -283,7 +385,7 @@ export const MORNING_BRIEF_PROMPT = `Prepare today's Morning Brief.
 4. Use only the sport rows returned (never last week's). If the sport sheet is missing, say so.
 5. Write the brief following my content preference, in plain words.
 6. For dated items that should be in my calendar, propose events (don't create them).
-7. Call morning_brief_publish with the summary, a short Staff Update summary, notices and proposed events. Mention every warning honestly.`;
+7. Call morning_brief_publish with the summary, a short Staff Update summary, notices and proposed events. Include staff_deadlines for deadlines explicitly dated in the current Staff Update, with a short exact excerpt. Include those even if calendar proposals are turned off. Mention every warning honestly.`;
 
 /** This week's Staff Update in Drive (newest, published to or shared with the person), or null. */
 export async function latestStaffUpdate(at = new Date()) {

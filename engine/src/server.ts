@@ -42,6 +42,7 @@ import * as audio from "./audio-overview.ts";
 import * as rd from "./reply-desk.ts";
 import * as res from "./resources.ts";
 import { setPronunciations } from "./speech-style.ts";
+import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
 import { saveToDownloads } from "./downloads.ts";
 import * as audit from "./audit.ts";
@@ -576,14 +577,25 @@ route("PUT", "/api/audio-overviews/settings", (req) => json(audio.saveAudioSetti
 route("POST", "/api/audio-overviews/:id/listen", (req, [id]) => json(badRequest(() => podcast.startPodcast(id, Number(req.body?.fromMs ?? 0)))));
 route("GET", "/api/audio-overviews/:id/listen", (_r, [id]) => json(podcast.podcastSession(id) ?? { overviewId: id, state: "ended", active: false }));
 route("POST", "/api/audio-overviews/:id/listen/stop", async (_r, [id]) => json((await podcast.stopPodcast(id)) ?? {}));
+route("POST", "/api/audio-overviews/:id/ask", async (req, [id]) => {
+  const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+  const positionMs = req.body?.positionMs;
+  if (!question || typeof positionMs !== "number" || !Number.isFinite(positionMs) || positionMs < 0) {
+    throw new HttpError(400, "Enter a question about this part of the overview.");
+  }
+  const result = await podcast.askPodcast(id, positionMs, question);
+  return json({ ...result, answer: stripCues(result.answer) });
+});
 // A transcript line's source: open the PDF at its page with the quote highlighted (phone only).
 route("POST", "/api/audio-overviews/:id/source", async (req, [id]) => {
   const o = audio.getOverview(id);
   const sg = o?.segments?.[Number(req.body?.index)];
-  const f = sg?.source?.pdf ? files.getFile(sg.source.pdf) : null;
-  if (!o || !sg || !f) throw new HttpError(404, "That line has no saved source PDF.");
-  if (!bridgeAvailable()) return json({ open: `api/files/${f.id}#page=${(sg.source!.page ?? 0) + 1}` });
-  await bridge("/pdf/open", { path: files.filePath(f), page: sg.source!.page ?? 0, quote: sg.source!.quote, title: f.name });
+  const pdfId = req.body?.index === undefined ? o?.pdfs?.find((pdf) => pdf.kind === "source")?.fileId : sg?.source?.pdf;
+  const f = pdfId ? files.getFile(pdfId) : null;
+  if (!f) throw new HttpError(404, "There’s no saved PDF for this source.");
+  const page = sg?.source?.page;
+  if (req.via !== "local" || !bridgeAvailable()) return json({ open: `api/files/${f.id}${page === undefined ? "" : `#page=${page + 1}`}` });
+  await bridge("/pdf/open", { path: files.filePath(f), page: page ?? 0, quote: sg?.source?.quote, title: f.name });
   return json({ ok: true });
 });
 route("DELETE", "/api/audio-overviews/:id", (_r, [id]) => (audio.deleteOverview(id), json({ ok: true })));

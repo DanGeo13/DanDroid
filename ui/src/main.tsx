@@ -410,7 +410,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "improve" ? (
           <Improve onBack={() => setView({ kind: "list" })} openBot={(id) => setView({ kind: "chat", botId: id })} />
         ) : view.kind === "briefing" ? (
-          <Briefing initialId={view.id} audioId={view.audioId} onBack={() => setView({ kind: "list" })} />
+          <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "settings" ? (
           <Settings tab={view.tab} setTab={(tab) => replaceView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} />
         ) : (

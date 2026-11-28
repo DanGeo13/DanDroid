@@ -46,8 +46,8 @@ export interface AudioOverview {
 export interface PodcastPdf {
   fileId: string;
   name: string;
-  location: string;
-  uri: string;
+  location?: string;
+  uri?: string;
   kind: "source" | "resource";
 }
 export const PDF_FOLDER = "DanDroid Review Podcast";
@@ -330,8 +330,14 @@ async function preparePdfs(o: AudioOverview, input: PodcastInput): Promise<{ pdf
         notes.push(`${w.name.replace(/\.pdf$/, "")} isn't a PDF or Google file, so it stays a link.`);
         continue;
       }
-      const saved = await saveToDownloads(a, w.name, PDF_FOLDER);
-      pdfs.push({ fileId: a.id, name: saved.name, location: saved.location, uri: saved.uri, kind: w.kind });
+      const pdf: PodcastPdf = { fileId: a.id, name: w.name, kind: w.kind };
+      pdfs.push(pdf);
+      try {
+        const saved = await saveToDownloads(a, w.name, PDF_FOLDER);
+        Object.assign(pdf, { name: saved.name, location: saved.location, uri: saved.uri });
+      } catch {
+        notes.push(`${w.name} is available in DanDroid. A copy couldn't be saved to Downloads.`);
+      }
     } catch (e) {
       const what = w.name.replace(/\.pdf$/, "");
       notes.push(/gives a web page/.test(errorText(e)) ? `${what} isn't a PDF or Google file, so it stays a link.` : `${what}: ${errorText(e)}`);
@@ -363,7 +369,7 @@ async function removeOldPdfs(keepId: string) {
   for (const old of store.get().overviews) {
     if (old.id === keepId || !old.pdfs?.length) continue;
     for (const p of old.pdfs) {
-      await deleteDownload(p.uri);
+      if (p.uri) await deleteDownload(p.uri);
       deleteFile(p.fileId);
     }
     patch(old.id, { pdfs: [], segments: old.segments?.map((sg) => (sg.source ? { ...sg, source: { quote: sg.source.quote, url: sg.source.url } } : sg)) });
@@ -491,7 +497,7 @@ export function deleteOverview(oid: string) {
   if (running.has(oid)) throw new Error("It's still recording.");
   // Its PDFs go too, so nothing is left behind in Downloads.
   for (const p of getOverview(oid)?.pdfs ?? []) {
-    void deleteDownload(p.uri);
+    if (p.uri) void deleteDownload(p.uri);
     deleteFile(p.fileId);
   }
   store.update((s) => {
