@@ -45,7 +45,11 @@ function world() {
       },
       GOOGLECALENDAR_EVENTS_LIST(a) {
         if (a.calendarId === "broken") throw new Error("403 forbidden");
-        return { items: [...created.filter((e) => a.q && e.summary === a.q), ...(a.q ? [] : [{ summary: "Staff meeting", start: { dateTime: "2026-11-26T15:30:00+11:00" }, htmlLink: "https://cal/1" }])] };
+        return { items: [...created.filter((e) => a.q && e.summary === a.q), ...(a.q ? [] : [
+          { summary: "Staff meeting", start: { dateTime: "2026-11-26T15:30:00+11:00" }, htmlLink: "https://cal/1" },
+          { summary: "Dentist", start: { date: "2026-11-27" }, htmlLink: "https://cal/2" },
+          { summary: "Cancelled", start: { date: "2026-11-28" }, status: "cancelled" },
+        ])] };
       },
       GOOGLECALENDAR_CREATE_EVENT(a) {
         const ev = { id: `e${created.length + 1}`, summary: a.summary, start: { dateTime: new Date(a.start_datetime).toISOString() } };
@@ -76,7 +80,9 @@ test("Morning Brief: facts, warnings, publish, approve proposals", async () => {
     assert.deepEqual(p.sport.rows, [["D. Geoghegan", "Soccer - Oval"]]);
     assert.ok(p.warnings.some((x) => /Duplicate week 7 tabs/.test(x)));
     assert.ok(p.warnings.some((x) => /Broken/.test(x)), "failed calendar reported");
-    assert.ok(p.schedule.some((x) => x.title === "Staff meeting"));
+    assert.deepEqual(p.schedule.map((x) => x.title), ["Staff meeting"]);
+    assert.deepEqual(p.upcomingCalendar.map((x) => x.title), ["Staff meeting", "Dentist"]);
+    assert.equal(p.upcomingCalendar[1].link, "https://cal/2");
     assert.ok(p.prefs.assumed.includes("holidays") && !p.prefs.assumed.includes("identifiers"), "assumed vs confirmed");
 
     // Holiday detection.
@@ -102,6 +108,11 @@ test("Morning Brief: facts, warnings, publish, approve proposals", async () => {
             date: "2026-11-26",
             summary: "Thursday, week 7. Staff meeting 3:30. Your sport: Soccer - Oval.",
             staff_update_summary: "Reports due Friday.",
+            staff_deadlines: [
+              { title: "Reports due", date: "2026-11-27", excerpt: "Reports are due Friday." },
+              { title: "Invalid date", date: "2026-11-31", excerpt: "A bad date." },
+              { title: "Old deadline", date: "2026-11-25", excerpt: "Past due." },
+            ],
             proposed_events: [
               { summary: "Reports due", start: "2026-11-28T09:00", duration_minutes: 30 },
               { summary: "Optional PD", start: "2026-12-01T15:30" },
@@ -121,6 +132,10 @@ test("Morning Brief: facts, warnings, publish, approve proposals", async () => {
     }, "briefing published");
     const br = (await e.call(`/api/briefings/${list[0].id}`)).data;
     assert.equal(br.staffUpdate.summary, "Reports due Friday.");
+    assert.deepEqual(br.attention.deadlines, [{
+      title: "Reports due", detail: "Reports are due Friday.", at: "2026-11-27", link: "https://docs.google.com/document/d/su7",
+    }]);
+    assert.deepEqual(br.attention.calendar.map((x) => x.title), ["Staff meeting", "Dentist"]);
     assert.equal(br.sport.sheet, "Week 7");
     assert.equal(br.proposedEvents.length, 2);
     assert.ok(br.proposedEvents.every((x) => x.status === "proposed"), "nothing added without approval");
@@ -137,5 +152,44 @@ test("Morning Brief: facts, warnings, publish, approve proposals", async () => {
   } finally {
     await e.stop();
     c.close();
+  }
+});
+
+test("Today's Morning Brief quietly shows outstanding replies and scheduled routines", async () => {
+  const model = await fakeModel((body) => body.messages.at(-1)?.role === "user"
+    ? { tool: "morning_brief_publish", args: { summary: "Your day at a glance." } }
+    : { text: "Brief published." });
+  const e = await startEngine({ env: { TZ: "UTC" } });
+  try {
+    await useModel(e, model.url);
+    const state = (await e.call("/api/state")).data;
+    const bot = state.bots[0];
+    const now = Date.now();
+    const at = new Date(now + 20 * 3_600_000).toISOString();
+    const makeRoutine = async (title) => (await e.call("/api/routines", "POST", { botId: bot.id, title, prompt: "Make a checklist.", schedule: { kind: "once", at } })).data;
+    await makeRoutine("Work routine");
+    await makeRoutine("Kids care routine");
+    const paused = await makeRoutine("Paused routine");
+    await e.call(`/api/routines/${paused.id}/pause`, "POST");
+    const message = (title, text, postedAt) => ({ key: title, pkg: "com.facebook.orca", app: "Messenger", title, text, postedAt });
+    await e.call("/api/notifications/incoming", "POST", { items: [
+      message("Waiting", "Can you bring the folder?", now - 25 * 3_600_000),
+      message("Urgent", "Please reply by noon.", now - 1000),
+      message("Recent", "Could you bring the keys?", now - 2000),
+      message("Quiet", "Thanks!", now - 24 * 3_600_000),
+    ] });
+    await e.until(async () => (await e.call("/api/replies?status=all")).data.items.length === 4, "messages saved");
+    await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "Publish a brief." });
+    const id = await e.until(async () => (await e.call("/api/briefings")).data[0]?.id, "brief published");
+    const read = async () => (await e.call(`/api/briefings/${id}`)).data.attention;
+    const a = await read();
+    assert.deepEqual(a.replies.map((item) => item.title), ["Urgent", "Waiting"]);
+    assert.deepEqual(a.routines.map((item) => item.title), ["Work routine", "Kids care routine"]);
+    await e.call(`/api/replies/${a.replies[0].replyId}/mark`, "POST", { status: "handled" });
+    assert.deepEqual((await read()).replies.map((item) => item.title), ["Waiting"]);
+    assert.equal((await e.call("/api/alerts")).data.filter((alert) => alert.type === "briefing").length, 1);
+  } finally {
+    await e.stop();
+    model.close();
   }
 });

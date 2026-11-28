@@ -444,7 +444,62 @@ function AudioCard({ focusId }: { focusId?: string }) {
   );
 }
 
-export function Briefing({ initialId, audioId, onBack }: { initialId?: string; audioId?: string; onBack: () => void }) {
+interface AttentionItem {
+  title: string;
+  detail: string;
+  replyId?: string;
+  at?: string;
+  link?: string;
+}
+
+function BriefAttention({ attention, openReply, openRoutines }: {
+  attention: Record<"replies" | "calendar" | "deadlines" | "routines", AttentionItem[]>;
+  openReply: (id: string) => void;
+  openRoutines: () => void;
+}) {
+  const groups = [
+    { label: "Replies still waiting", items: attention.replies },
+    { label: "Upcoming appointments", items: attention.calendar },
+    { label: "Staff Update deadlines", items: attention.deadlines },
+    { label: "Routines", items: attention.routines },
+  ];
+  const when = (at: string) => {
+    const dateOnly = at.length === 10;
+    return new Date(dateOnly ? `${at}T12:00:00` : at).toLocaleString([], {
+      weekday: "short", day: "numeric", month: "short", ...(dateOnly ? {} : { hour: "numeric", minute: "2-digit" }),
+    });
+  };
+  return (
+    <Section title="What needs your attention">
+      {groups.every(({ items }) => !items.length) ? <p class="help">Nothing to follow up right now. Check Today for your full schedule.</p> : null}
+      {groups.filter(({ items }) => items.length).map(({ label, items }) => (
+        <div key={label}>
+          <h3 style={{ fontSize: "1rem", margin: ".55rem 0 .2rem" }}>{label}</h3>
+          {items.map((item) => (
+            <div class="toggle" key={item.replyId ?? `${item.title}-${item.at ?? item.detail}`}>
+              <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                <div><strong>{item.title}</strong></div>
+                <div class="help">{item.at ? `${when(item.at)} · ` : ""}{item.detail}</div>
+              </div>
+              {item.replyId ? <button class="btn secondary small" style={{ flexShrink: 0 }} onClick={() => openReply(item.replyId!)}>Open reply</button>
+                : item.link ? <a class="btn secondary small overview-source" style={{ flexShrink: 0 }} href={item.link} target="_blank" rel="noopener">Open source</a>
+                : null}
+            </div>
+          ))}
+          {label === "Routines" ? <button class="btn secondary small" onClick={openRoutines}>Open scheduling</button> : null}
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+export function Briefing({ initialId, audioId, onBack, openReply, openRoutines }: {
+  initialId?: string;
+  audioId?: string;
+  onBack: () => void;
+  openReply: (id: string) => void;
+  openRoutines: () => void;
+}) {
   const [list, setList] = useState<any[] | null>(null);
   const [b, setB] = useState<any | null>(null);
   const [id, setId] = useState<string | undefined>(initialId);
@@ -500,7 +555,9 @@ export function Briefing({ initialId, audioId, onBack }: { initialId?: string; a
         ) : null}
       </div>
       <div class="page">
-        {mode === "view" ? <AudioCard focusId={audioId} /> : null}
+        {mode === "view" && audioId ? <AudioCard focusId={audioId} /> : null}
+        {mode === "view" && b?.attention ? <BriefAttention attention={b.attention} openReply={openReply} openRoutines={openRoutines} /> : null}
+        {mode === "view" && !audioId ? <AudioCard /> : null}
         {mode === "settings" ? (
           <BriefSettings onDone={() => (setMode("view"), load())} />
         ) : !list ? (
