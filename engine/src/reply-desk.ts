@@ -60,11 +60,14 @@ export interface ReplyItem {
   /** Only the notification's text is known (not the full conversation). */
   preview: boolean;
   at: string;
+  latestSeenAt?: string;
   text: string;
   subject?: string;
   context: { who: string; text: string; at?: string }[];
   source: { kind: "notification"; key: string; pkg: string } | { kind: "email"; accountId: string; threadId: string; messageId: string; from: string; to?: string };
   likely: boolean;
+  attention?: Attention;
+  pinnedForReply?: boolean;
   reason: string;
   status: ItemStatus;
   snoozeUntil?: string;
@@ -113,34 +116,75 @@ function wake() {
   for (const id of due) void remind(getItem(id)!);
 }
 
-export function listItems(filter: { status?: ItemStatus | "all"; likelyOnly?: boolean } = {}) {
+export function listItems(filter: { status?: ItemStatus | "all"; likelyOnly?: boolean; attention?: "needs" | "other" } = {}) {
   wake();
-  const st = filter.status ?? "pending";
-  return store
-    .get()
-    .items.filter((x) => st === "all" || x.status === st)
-    .filter((x) => !filter.likelyOnly || x.likely)
-    .sort((a, b) => Number(b.likely) - Number(a.likely) || b.at.localeCompare(a.at));
+  const status = filter.status ?? "pending";
+  return store.get().items
+    .filter((item) => status === "all" || item.status === status)
+    .map((item) => ({ item, attention: itemAttention(item) }))
+    .filter(({ item, attention }) => (!filter.likelyOnly || item.likely) &&
+      (!filter.attention || (filter.attention === "needs" ? attention > 0 : attention === 0)))
+    .sort((a, b) => b.attention - a.attention || b.item.at.localeCompare(a.item.at))
+    .map(({ item }) => item);
 }
-export const pendingCount = () => listItems({ status: "pending" }).filter((x) => x.likely).length;
+export const pendingCount = () => listItems({ attention: "needs" }).length;
 
 // ---------------- Does it need a reply? ----------------
 
+type Attention = 0 | 1 | 2;
+type ReplyJudgement = { likely: boolean; attention: Attention; reason: string };
 const AUTOMATED = /\b(no-?reply|do-?not-?reply|notifications?|newsletter|mailer|bounce|alerts?|digest|receipts?|billing|marketing|updates?)\b/i;
-const ASKS = /\?|\b(can you|could you|would you|will you|are you|do you|did you|have you|let me know|please|pls|when|what time|where|how about|let's|lets|call me|ring me|thoughts|free (on|at|for)|available|rsvp|confirm)\b/i;
+const REQUEST = /\b(can you|could you|would you|will you|are you|do you|did you|have you|let me know|need (you|to know|your (reply|answer|approval))|please\s+(call|reply|respond|send|confirm|check|help|bring|pick|sign|review|complete|let)|call me|ring me|rsvp|action required|response required|reply (by|before)|respond (by|before)|confirm (by|before|whether|if|your))\b/i;
+const DEADLINE = /\b(?:by|before|within|due)\s+(?:[\w ]{0,16}\b)?(?:today|tonight|tomorrow|noon|midnight|end of (?:the )?day|\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?|minutes?|hours?))\b/i;
+const URGENT = /\b(urgent|asap|right now|immediately|straight away|time[- ]sensitive)\b/i;
+const CONCERN = /\b(medical emergency|in hospital|in an accident|missing child|evacuat(?:e|ion)|school lockdown|account (?:compromised|locked)|unauthori[sz]ed (?:payment|transaction|sign[- ]in))\b/i;
+const NEGATED = /\b(?:no (?:reply|response|action) (?:needed|required|necessary)|no need to (?:reply|respond)|not urgent|no rush|whenever you (?:can|have time))\b/i;
 const NOT_A_MESSAGE = /^\s*(\d+ new messages?|missed (voice |video )?call|.+ is typing|calling…|ringing|\d+ messages from \d+ chats?)\s*$/i;
+const ACKNOWLEDGEMENT = /^(?:(?:thank you|thanks|cheers|ok(?:ay)?|got it|all good|sounds good|no worries|perfect|great|sure)[\s!.,-]*)+$/i;
 
-/** A quick local judgement: questions, requests and direct messages from people need a reply; automated mail and group chatter usually don't. */
-export function needsReply(it: { text: string; sender: string; group?: boolean; subject?: string; email?: boolean }, myName = ""): { likely: boolean; reason: string } {
-  const text = `${it.subject ?? ""}\n${it.text}`;
-  if (AUTOMATED.test(it.sender)) return { likely: false, reason: "automated sender" };
-  if (NOT_A_MESSAGE.test(it.text)) return { likely: false, reason: "not a message" };
-  const named = myName && new RegExp(`\\b${myName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text);
-  if (it.group && !named && !/\?/.test(it.text)) return { likely: false, reason: "group chat, not addressed to you" };
-  if (ASKS.test(text)) return { likely: true, reason: /\?/.test(text) ? "asks a question" : "asks something of you" };
-  if (named) return { likely: true, reason: "mentions you" };
-  if (it.email) return { likely: false, reason: "no question or request" };
-  return { likely: !it.group, reason: it.group ? "group chat" : "a direct message" };
+function messageBody(text: string): string {
+  return text.split(/^\s*(?:On .+ wrote:|[- ]+Original Message[- ]+|From: .+<[^>]+>)\s*$/im, 1)[0]
+    .split("\n").filter((line) => !line.trimStart().startsWith(">")).join("\n").trim();
+}
+
+export function needsReply(it: { text: string; sender: string; group?: boolean; subject?: string; email?: boolean }, myName = "", knownNamed = false): ReplyJudgement {
+  const body = messageBody(it.text);
+  const text = `${it.subject ?? ""}\n${body}`.replace(/https?:\/\/\S+/gi, "");
+  const result = (attention: Attention, reason: string): ReplyJudgement => ({ likely: attention > 0, attention, reason });
+  if (!body && !it.subject) return result(0, "no message text");
+  if (NOT_A_MESSAGE.test(body)) return result(0, "not a message");
+  if (/\b(?:no (?:reply|response|action) (?:needed|required|necessary)|no need to (?:reply|respond))\b/i.test(text) && !CONCERN.test(text)) return result(0, "no reply requested");
+  const named = knownNamed || myName && new RegExp(`\\b${myName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text);
+  if (CONCERN.test(text) && !/\b(?:drill|simulation|training exercise)\b/i.test(text)) return result(2, "serious concern");
+  if (AUTOMATED.test(it.sender)) return result(0, "automated sender");
+  if (ACKNOWLEDGEMENT.test(body) && !REQUEST.test(it.subject ?? "")) return result(0, "brief acknowledgement");
+  const request = REQUEST.test(text) || /\?/.test(text) || /^(?:please |(?:what|where|when|who|how) (?:time|much|many|long|do|does|did|is|are|should)\b)/i.test(body);
+  if (it.group && !named && !(request && !NEGATED.test(text) && (URGENT.test(text) || DEADLINE.test(text)))) return result(0, "group chat, not addressed to you");
+  if (!NEGATED.test(text) && (request || named) && (URGENT.test(text) || DEADLINE.test(text))) return result(2, "urgent or due soon");
+  if (request) return result(1, /\?/.test(text) ? "asks a question" : "asks something of you");
+  return named ? result(1, "mentions you") : result(0, "no clear question or request");
+}
+
+export function itemAttention(item: ReplyItem): Attention {
+  if (item.pinnedForReply || item.draft?.text.trim()) return item.attention === 2 ? 2 : 1;
+  return item.attention ?? needsReply({
+    text: item.text, subject: item.subject, sender: item.source.kind === "email" ? item.source.from : item.sender, group: item.group,
+  }, "", item.reason === "mentions you" || Boolean(item.group && item.reason === "asks something of you")).attention;
+}
+
+export function replyCardPreview(item: ReplyItem) {
+  const body = messageBody(item.text);
+  const words = body.split(/\s+/);
+  if (item.source.kind !== "email" && (words.length <= 20 || (words.length <= 30 && body.length <= 180))) {
+    return item.text;
+  }
+  const sentences = body.split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
+  const main = sentences.find((sentence) => CONCERN.test(sentence)) ??
+    sentences.find((sentence) => DEADLINE.test(sentence) || URGENT.test(sentence)) ??
+    sentences.find((sentence) => REQUEST.test(sentence) || /\?$/.test(sentence)) ?? item.subject?.trim() ?? sentences[0] ?? "";
+  const excerpt = main.split(/\s+/);
+  const text = excerpt.slice(0, 20).join(" ");
+  return excerpt.length > 20 ? `${text}…` : text;
 }
 
 async function myName(): Promise<string> {
@@ -168,22 +212,33 @@ async function remind(it: ReplyItem) {
 }
 
 /** Adds or updates the conversation's card: a newer message updates it; one after you'd decided reopens it. */
-function upsert(convKey: string, make: () => Omit<ReplyItem, "id" | "status" | "likely" | "reason">, judge: { likely: boolean; reason: string }): ReplyItem {
+function upsert(convKey: string, make: () => Omit<ReplyItem, "id" | "status" | "likely" | "reason">, judge: ReplyJudgement): ReplyItem {
   let item: ReplyItem | undefined;
   let reopen = false;
   store.update((s) => {
     const cur = s.items.find((x) => x.convKey === convKey);
     const fresh = make();
     if (!cur) {
-      item = { ...fresh, id: newId("rd"), status: "pending", likely: judge.likely, reason: judge.reason };
+      item = { ...fresh, id: newId("rd"), status: "pending", ...judge };
       s.items.push(item);
       if (s.items.length > 500) s.items.splice(0, s.items.length - 500);
       return;
     }
-    if (fresh.at <= cur.at) return void (item = cur); // already have this (or newer)
+    if (fresh.at <= (cur.latestSeenAt ?? cur.at)) return void (item = cur); // already have this (or newer)
     const decided = cur.status !== "pending" && cur.status !== "snoozed";
-    const ctx = [...cur.context, ...fresh.context].filter((m, i, a) => a.findIndex((x) => x.text === m.text && x.who === m.who) === i).slice(-12);
-    Object.assign(cur, { ...fresh, context: ctx, likely: judge.likely || (cur.likely && !decided), reason: judge.reason });
+    const keepRequest = !decided && !judge.likely && itemAttention(cur) > 0;
+    const followUp = keepRequest ? [{ who: fresh.sender, text: fresh.text, at: fresh.at }] : [];
+    const ctx = [...cur.context, ...fresh.context, ...followUp]
+      .filter((m, i, all) => all.findIndex((entry) => entry.text === m.text && entry.who === m.who) === i)
+      .slice(-12);
+    if (keepRequest) {
+      // A quiet follow-up should not bury a request that's still outstanding.
+      cur.latestSeenAt = fresh.at;
+      cur.context = ctx;
+      item = cur;
+      return;
+    }
+    Object.assign(cur, { ...fresh, latestSeenAt: fresh.at, context: ctx, ...judge });
     if (decided && judge.likely) {
       cur.status = "pending";
       cur.decidedAt = undefined;
@@ -191,6 +246,7 @@ function upsert(convKey: string, make: () => Omit<ReplyItem, "id" | "status" | "
       cur.draft = undefined;
       cur.approval = undefined;
       cur.sent = undefined;
+      cur.pinnedForReply = undefined;
       reopen = true;
     }
     item = cur;
@@ -299,9 +355,9 @@ export function mark(id: string, status: "handled" | "no-reply" | "snoozed" | "p
   if (status === "snoozed") {
     const t = until ? new Date(until) : new Date(Date.now() + 3 * 3600_000);
     if (!Number.isFinite(t.getTime())) throw new Error("When should it come back?");
-    return patch(id, { status, snoozeUntil: t.toISOString(), decidedAt: now() });
+    return patch(id, { status, pinnedForReply: true, snoozeUntil: t.toISOString(), decidedAt: now() });
   }
-  return patch(id, { status, snoozeUntil: undefined, decidedAt: status === "pending" ? undefined : now() });
+  return patch(id, { status, pinnedForReply: status === "pending" || undefined, snoozeUntil: undefined, decidedAt: status === "pending" ? undefined : now() });
 }
 /** Snooze presets: in an hour, this evening (6 pm), tomorrow morning (8 am). */
 export function snoozeTime(preset: string, at = new Date()): string {

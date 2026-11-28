@@ -36,6 +36,10 @@ test("needs-reply judgement and email sign-off removal", async () => {
   assert.equal(rd.needsReply({ text: "lol", sender: "Footy group", group: true }).likely, false);
   assert.equal(rd.needsReply({ text: "Dan, can you bring chairs", sender: "Footy group", group: true }, "Dan").likely, true);
   assert.equal(rd.needsReply({ text: "3 new messages", sender: "Sam" }).likely, false);
+  assert.equal(rd.needsReply({ text: "Here is the link https://example.org/?id=1", sender: "Sam" }).likely, false);
+  assert.equal(rd.needsReply({ text: "The school lockdown drill is next week.", sender: "Sam" }).likely, false);
+  assert.equal(rd.needsReply({ text: "I'm in hospital.", sender: "Sam" }).attention, 2);
+  assert.equal(rd.needsReply({ text: "Could you reply when you have time? No rush.", sender: "Sam" }).attention, 1);
   assert.equal(rd.stripSignOff("Sounds good, see you then.\n\nCheers,\nDan", "Dan"), "Sounds good, see you then.");
   assert.equal(rd.stripSignOff("Great, thanks.\n\nKind regards,\nDan Smith"), "Great, thanks.");
   assert.equal(rd.stripSignOff("Line one\nhttps://example.com/a\n\nThanks", "Dan"), "Line one\nhttps://example.com/a");
@@ -139,6 +143,42 @@ test("Reply Desk: one card per conversation, one reminder, any bot shows the sam
   }
 });
 
+test("Reply Desk keeps quiet messages findable and ranks outstanding requests by urgency", async () => {
+  const ph = await fakePhone();
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url } });
+  try {
+    const at = Date.now();
+    const short = "Could you bring the school forms and the spare keys when you come over on Saturday? I can leave the side gate open if that helps.";
+    const long = "We had a long discussion about the event and wanted to share some background. Everyone has had time to review the schedule and think about what they might bring. Please confirm by noon.";
+    const message = (title, text, offset) => ({
+      key: `conversation:${title}`, pkg: "com.facebook.orca", app: "Messenger", title, text, postedAt: at + offset,
+    });
+    await e.call("/api/notifications/incoming", "POST", { items: [
+      message("Urgent", long, -2000), message("Routine", short, -1000), message("Quiet", "Thanks!", 0),
+    ] });
+    const list = (attention) => e.call(`/api/replies?status=pending&attention=${attention}`).then((r) => r.data.items);
+    await e.until(async () => (await list("needs")).length === 2 && (await list("other")).length === 1, "attention lists");
+    let needs = await list("needs");
+    assert.deepEqual(needs.map((item) => item.sender), ["Urgent", "Routine"]);
+    assert.equal(needs[0].cardPreview, "Please confirm by noon.");
+    assert.equal(needs[0].text, long);
+    assert.equal(needs[1].cardPreview, short);
+    assert.deepEqual((await list("other")).map((item) => item.sender), ["Quiet"]);
+    await e.call("/api/notifications/incoming", "POST", { items: [message("Urgent", "Thanks!", 1000)] });
+    needs = await list("needs");
+    assert.equal(needs[0].cardPreview, "Please confirm by noon.");
+    assert.ok(needs[0].latestSeenAt > needs[0].at, "a quiet follow-up does not bury an unresolved request");
+    assert.equal(needs[0].context.at(-1).text, "Thanks!");
+    assert.equal((await e.call("/api/state")).data.pendingReplies, 2);
+    const [quiet] = await list("other");
+    await e.call(`/api/replies/${quiet.id}/draft`, "PUT", { text: "Happy to help." });
+    assert.equal((await list("needs")).length, 3, "a draft stays easy to find");
+  } finally {
+    await e.stop();
+    ph.close();
+  }
+});
+
 test("Email: sends only the approved final text (signature added, no sign-off); edits need fresh approval", async () => {
   const sent = [];
   const c = await fakeComposio({
@@ -160,6 +200,7 @@ test("Email: sends only the approved final text (signature added, no sign-off); 
     const it = all.find((x) => x.subject === "Excursion forms");
     assert.equal(it.likely, true);
     assert.equal(it.preview, false);
+    assert.equal(it.cardPreview, "Could you send the forms by Friday?");
     assert.equal(all.find((x) => x.subject === "Sale").likely, false);
     // Checking again doesn't duplicate.
     await e.call("/api/replies/refresh", "POST", {});

@@ -224,6 +224,17 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .reply-ctx { background: var(--panel2); border-radius: .6rem; padding: .5rem .6rem; margin-top: .3rem; font-size: .85rem; display: flex; flex-direction: column; gap: .25rem; white-space: pre-wrap; }
 .reply-draft { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; white-space: pre-wrap; }
 .reply-buttons { display: flex; flex-wrap: wrap; gap: .4rem; }
+.reply-tabs { margin-bottom: .6rem; overflow-x: auto; }
+.reply-tabs button { font-size: .85rem; padding-inline: .4rem; }
+.reply-card-compact .reply-head { flex-wrap: nowrap; }
+.reply-card-compact .reply-sender { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-card-compact .reply-head .muted { flex: none; }
+.reply-card-preview { line-height: 1.35; min-height: 4.05em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.reply-quick-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+.reply-quick-actions .btn { min-height: 3rem; padding-inline: .25rem; font-size: .85rem; }
+@media (max-width: 360px) {
+  .reply-quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .reply-review { background: var(--accent-soft); border-radius: .6rem; padding: .6rem; display: flex; flex-direction: column; gap: .4rem; }
 .reply-review pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; background: var(--panel); border-radius: .5rem; padding: .5rem; }
 
