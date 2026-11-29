@@ -15,6 +15,10 @@ test('Frollo email checks pin the mailbox, verify original sender, import once a
  GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID:()=>({internalDate:String(timestamp),payload:{headers:[{name:'From',value:sender},{name:'Authentication-Results',value:'mx.google.com; dmarc='+ (valid?'pass':'fail')+' header.from=frollo.com.au'}],parts:[{filename:'transactions_20261129.csv',body:{attachmentId:'att1'}}]}}),
  GMAIL_GET_ATTACHMENT:(a)=>{assert.equal(a.message_id,messageId);assert.equal(a.attachment_id,'att1');return {data:Buffer.from(body).toString('base64url')};}
  }});
+ for (const slug of ['GMAIL_FETCH_EMAILS','GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID','GMAIL_GET_ATTACHMENT']) {
+   const handler=c.state.handlers[slug];
+   c.state.handlers[slug]=(...args)=>({response_data:{data:handler(...args)}});
+ }
  const e=await startEngine({env:{MAUSDROID_COMPOSIO_API:c.url}});
  t.after(async()=>{await e.stop();fs.rmSync(e.dir,{recursive:true,force:true});c.close();});
  assert.equal((await e.call('/api/composio/key','POST',{key:'ak_test'})).status,200);
@@ -34,11 +38,24 @@ test('Frollo email checks pin the mailbox, verify original sender, import once a
  profileMode='wrapped';
  assert.equal((await e.call(path,'PUT',{...setup,accountId:'right',sender:undefined})).status,200);
  valid=false;
- assert.equal((await e.call(path+'/check','POST',{})).status,409);
+ const rejected=await e.call(path+'/check','POST',{});
+ assert.equal(rejected.status,409);
+ assert.match(rejected.data.error,/Verify export sender:.*DMARC/);
  assert.equal(c.calls.filter(x=>x.path.endsWith('/GMAIL_GET_ATTACHMENT')).length,0);
  assert.equal((await e.call(path)).data.processed,0);
- valid=true;body='bad csv';
- assert.equal((await e.call(path+'/check','POST',{})).status,409);
+ valid=true;
+ const search=c.state.handlers.GMAIL_FETCH_EMAILS;
+ c.state.handlers.GMAIL_FETCH_EMAILS=()=>{throw new Error('SECRET signed URL and private message content');};
+ const failure=await e.call(path+'/check','POST',{});
+ assert.equal(failure.status,409);
+ assert.match(failure.data.error,/Search export emails:/);
+ assert.doesNotMatch(failure.data.error,/SECRET|signed URL|private message content/);
+ assert.doesNotMatch(JSON.stringify((await e.call(path)).data),/SECRET/);
+ c.state.handlers.GMAIL_FETCH_EMAILS=search;
+ body='bad csv';
+ const badCsv=await e.call(path+'/check','POST',{});
+ assert.equal(badCsv.status,409);
+ assert.match(badCsv.data.error,/Validate and import CSV:/);
  assert.equal((await e.call(path)).data.processed,0);
  body=csv;
  assert.equal((await e.call(path+'/check','POST',{})).data.imported,1);
