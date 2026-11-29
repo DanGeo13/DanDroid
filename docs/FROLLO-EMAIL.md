@@ -25,3 +25,11 @@ No user mailbox addresses or actual bank exports are committed. Integration test
 The Gmail selector now displays the address returned by the connected account's profile. Profile identity accepts recognised email fields in bounded data/profile/user/response wrappers, and rejects missing or conflicting identities. An actual mismatch names both the connected mailbox and the requested export mailbox. Save feedback appears beside the form actions and scrolls into view, rather than being hidden above the current viewport.
 
 The verified mailbox connection list is exposed at GET /api/payday/transactions/email/connections. Profile failures remain visible per connection. A connection alias is never used as identity.
+
+## Export response compatibility and errors
+
+Search results, full-message responses and attachment results accept bounded response_data/data/response/message envelopes. Email-body strings are never parsed as provider JSON. Sender authentication, exact sender checks, attachment validation and CSV validation remain enforced.
+
+Checks now report the failing step (mailbox verification, search, reading the message, sender authentication, timestamp, locating/downloading the attachment, CSV validation or checkpointing). Only fixed application diagnostics are displayed. Raw connector exceptions are replaced with a generic step-specific message because they can contain credentials, signed download links or private email contents.
+
+Integration tests exercise wrapped responses across the entire import flow, sender rejection, CSV rejection, retry and provider-error redaction. This improves known compatibility gaps; live provider responses must still be verified on the phone.
