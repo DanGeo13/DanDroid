@@ -2,6 +2,7 @@ import { requestOneTimeApproval } from "./approvals.ts";
 import { listBots } from "./bots.ts";
 import { findLinkedEvent, getDestination, prepareLinkedEvent, type NewEvent } from "./calendar.ts";
 import { collection } from "./store.ts";
+import { fmtLong } from "./time.ts";
 
 export class CommitmentInputError extends Error {}
 
@@ -55,6 +56,10 @@ export function reviewAppointment(raw: unknown) {
   }
   const destination = getDestination();
   if (!destination) throw new CommitmentInputError("Choose a destination in Settings → Connected apps → Calendars.");
+  if ((input?.accountId !== undefined || input?.calendarId !== undefined) &&
+      (input?.accountId !== destination.accountId || input?.calendarId !== destination.calendarId)) {
+    throw new CommitmentInputError("The destination calendar changed. Open Arrange a time again to check it.");
+  }
   const target = { accountId: destination.accountId, calendarId: destination.calendarId, name: destination.name };
   const event = { summary, start, location, durationMinutes };
   const fingerprint = JSON.stringify({ event, target });
@@ -72,7 +77,7 @@ export function reviewAppointment(raw: unknown) {
   const bot = bots.find((item) => item.pinned && !item.hidden) ?? bots.find((item) => !item.hidden);
   if (!bot) throw new CommitmentInputError("A bot is needed to show the approval card.");
   const detail = [
-    summary, `Starts: ${start.slice(0, 16).replace("T", " ")} UTC`, `Duration: ${durationMinutes} minutes`,
+    summary, `Starts: ${fmtLong(date)}`, `Duration: ${durationMinutes} minutes`,
     `Location: ${location ?? "None supplied"}`, `Google Calendar: ${target.name} (${destination.accountAlias})`,
     "Save to DanDroid and sync to this calendar when it’s available.",
   ].join("\n");

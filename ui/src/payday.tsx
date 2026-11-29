@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
-import { IconArrow, IconBack, IconDoc } from "./icons.tsx";
+import { IconArrow, IconBack, IconCalendar, IconDoc } from "./icons.tsx";
 
 type Pay = { amountCents: number; firstPayDate: string; cycleDays: number };
 type Expense = { id: string; title: string; kind: "bill" | "maintenance"; amountCents: number; nextDueDate: string | null; frequency: string };
@@ -57,7 +57,7 @@ function Status({ error, load }: { error: string; load: () => void }) {
 
 const openExpenses = (expenses: Expense[]) => expenses.filter((expense) => expense.nextDueDate !== null).sort((a, b) => a.nextDueDate!.localeCompare(b.nextDueDate!));
 
-export function Today({ onBack, openTracker }: { onBack: () => void; openTracker: () => void }) {
+export function Today({ onBack, openTracker, openArrange }: { onBack: () => void; openTracker: () => void; openArrange: () => void }) {
   const { data, error, load } = useOverview();
   const upcoming: { title: string; date: string; amountCents?: number }[] = [];
   const next = data && openExpenses(data.expenses)[0];
@@ -78,7 +78,10 @@ export function Today({ onBack, openTracker }: { onBack: () => void; openTracker
           {!next ? <p>No upcoming bills or maintenance.</p> : null}
         </>}
       </section>
-      <button class="btn payday-open" onClick={openTracker}><IconDoc /> Open tracker <IconArrow /></button>
+      <div class="payday-actions">
+        <button class="btn payday-open" onClick={openArrange}><IconCalendar /> Arrange a time <IconArrow /></button>
+        <button class="btn secondary payday-open" onClick={openTracker}><IconDoc /> Open tracker <IconArrow /></button>
+      </div>
     </div>
   </>;
 }
