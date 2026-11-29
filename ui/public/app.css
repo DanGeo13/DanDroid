@@ -379,3 +379,23 @@ html, body { overflow: hidden; }
 
 :root[data-theme="dark"] .btn.danger { color: #0b0b0b; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.danger { color: #0b0b0b; } }
+
+.payday-page { max-width: 44rem; }
+.payday-page .section > h2 { margin-top: 0; }
+.payday-date { margin-top: 0; }
+.payday-line, .payday-totals > div { display: flex; justify-content: space-between; align-items: baseline; gap: .65rem; padding: .45rem 0; }
+.payday-line + .payday-line, .payday-totals > div + div { border-top: 1px solid var(--line); }
+.payday-line small { display: block; color: var(--muted); }
+.payday-line > strong, .payday-totals dd { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.payday-totals dd { margin: 0; font-weight: 700; }
+.payday-amount strong { display: block; font-size: 1.8rem; font-variant-numeric: tabular-nums; }
+.payday-open, .payday-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.payday-open svg { width: 1.3rem; height: 1.3rem; }
+.payday-expense { margin-bottom: .8rem; }
+.payday-page progress { width: 100%; accent-color: var(--text); }
+.payday-page details { margin-bottom: .6rem; }
+.payday-page summary { min-height: 3rem; padding: .7rem 0; cursor: pointer; }
+.payday-page .tabs { flex-wrap: wrap; padding: 0 0 .75rem; margin-bottom: .75rem; background: transparent; }
+.payday-page .tab { min-height: 3rem; white-space: normal; font-weight: 700; }
+.payday-line > div { min-width: 0; overflow-wrap: anywhere; }
+.payday-page h2 { overflow-wrap: anywhere; }
