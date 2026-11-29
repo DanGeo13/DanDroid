@@ -19,3 +19,9 @@ Tracker → Imports provides mailbox connection selection, an email address fiel
 Test on the phone before enabling periodic checks. The hourly timer needs DanDroid's engine to be running; it is not a guaranteed Android wake alarm. Frollo export-screen automation and unlock handoff remain separate, unverified work. This feature consumes export emails; it does not request new exports.
 
 No user mailbox addresses or actual bank exports are committed. Integration tests use fictional mailbox data and a fake provider. No live mailbox configuration or production activation is performed by this PR.
+
+## Mailbox setup diagnostics
+
+The Gmail selector now displays the address returned by the connected account's profile. Profile identity accepts recognised email fields in bounded data/profile/user/response wrappers, and rejects missing or conflicting identities. An actual mismatch names both the connected mailbox and the requested export mailbox. Save feedback appears beside the form actions and scrolls into view, rather than being hidden above the current viewport.
+
+The verified mailbox connection list is exposed at GET /api/payday/transactions/email/connections. Profile failures remain visible per connection. A connection alias is never used as identity.

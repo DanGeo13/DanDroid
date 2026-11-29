@@ -1,7 +1,7 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
 
-type Connection = { id: string; toolkit: string; status: string; alias?: string };
+type Connection = { id: string; email: string | null; problem?: string | null; alias?: string };
 type Setup = { accountId: string; mailbox: string; sender: string; enabled: boolean };
 type Status = { setup: Setup | null; processed: number; lastCheck: string | null; problem: string | null };
 type Summary = { transactions: number; accounts: number; firstDate: string | null; lastDate: string | null; importedAt: string | null; pending: number; excluded: number; unclassifiedTransferCents: number };
@@ -18,16 +18,18 @@ export function FrolloImport() {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const feedback = useRef<HTMLParagraphElement>(null);
   const [notice, setNotice] = useState("");
   async function load(fill = false) {
     const [next, totals, connections] = await Promise.all([
-      api<Status>("payday/transactions/email"), api<Summary>("payday/transactions/summary"), api<Connection[]>("composio/connections"),
+      api<Status>("payday/transactions/email"), api<Summary>("payday/transactions/summary"), api<Connection[]>("payday/transactions/email/connections"),
     ]);
     setStatus(next); setSummary(totals);
-    setAccounts(connections.filter(c => c.toolkit === "gmail" && c.status === "ACTIVE"));
+    setAccounts(connections);
     if (fill && next.setup) { setAccountId(next.setup.accountId); setMailbox(next.setup.mailbox); setSender(next.setup.sender); setEnabled(next.setup.enabled); }
   }
   useEffect(() => { void load(true).catch(() => setError("Couldn’t load Frollo import settings. Retry below.")); }, []);
+  useEffect(() => { if (error || notice) feedback.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }, [error, notice]);
   async function run(action: () => Promise<void>) {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
@@ -41,8 +43,7 @@ export function FrolloImport() {
       <h2>Frollo transaction imports</h2>
       <p>Import your Frollo CSV exports from Gmail. Existing transactions are updated without being counted twice.</p>
       <p class="help">This checks export emails. It does not open Frollo or request new exports yet.</p>
-      {error ? <p role="alert">{error}</p> : null}
-      {notice ? <p role="status">{notice}</p> : null}
+      {!status && error ? <p role="alert">{error}</p> : null}
       {!status ? <button class="btn secondary" disabled={busy} onClick={() => void run(() => load(true))}>{busy ? "Loading…" : "Retry loading"}</button> : <>
         <dl class="payday-totals">
           <div><dt>Email checks</dt><dd>{status.setup?.enabled ? "On · hourly while DanDroid runs" : "Off"}</dd></div>
@@ -60,13 +61,15 @@ export function FrolloImport() {
           <div class="field"><label for="frollo-account">Connected Gmail account</label>
             <select id="frollo-account" required disabled={busy} value={accountId} onChange={e => setAccountId(e.currentTarget.value)}>
               <option value="">Choose a connection</option>
-              {accounts.map((c, i) => <option key={c.id} value={c.id}>{c.alias || `Gmail connection ${i + 1}`}</option>)}
+              {accounts.map((c, i) => <option key={c.id} value={c.id}>{c.email || c.alias || `Gmail connection ${i + 1}`}{c.email ? "" : " · address unavailable"}</option>)}
             </select>
           </div>
+          {accounts.find(c => c.id === accountId)?.problem ? <p role="alert">{accounts.find(c => c.id === accountId)?.problem}</p> : null}
           <div class="field"><label for="frollo-mailbox">Email address receiving exports</label><input id="frollo-mailbox" type="email" required disabled={busy} value={mailbox} onInput={e => setMailbox(e.currentTarget.value)} /></div>
           <div class="field"><label for="frollo-sender">Frollo export sender</label><input id="frollo-sender" type="email" required disabled={busy} value={sender} onInput={e => setSender(e.currentTarget.value)} /></div>
           <div class="field"><label><input type="checkbox" checked={enabled} disabled={busy} onChange={e => setEnabled(e.currentTarget.checked)} /> Check for export emails hourly</label></div>
-          <p class="help">Saving verifies that the connection belongs to the email address above. No email is sent, deleted or marked read.</p>
+          <p class="help">If the address shown in the connection list is different, select the correct account. Saving verifies that the connection belongs to the email address above. No email is sent, deleted or marked read.</p>
+          {error || notice ? <p ref={feedback} role={error ? "alert" : "status"} tabIndex={-1}>{error || notice}</p> : null}
           <div class="payday-actions"><button class="btn" disabled={busy || !dirty}>{busy ? "Working…" : "Save settings"}</button>
             <button type="button" class="btn secondary" disabled={busy || dirty || !status.setup?.enabled} onClick={() => void run(async () => {
               try {

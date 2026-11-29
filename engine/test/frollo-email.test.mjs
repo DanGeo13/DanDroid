@@ -7,9 +7,10 @@ const columns='transaction_id,description,amount,currency,transaction_date,poste
 const csv=columns+'\nfictional-1,Sample,10,AUD,2026-11-29,2026-11-29,sample,Sample,debit,payment,Sample bank,Sample shop,Groceries,true\n';
 test('Frollo email checks pin the mailbox, verify original sender, import once and retry failed messages',async t=>{
  const sender='no-reply@frollo.com.au';
+ let profileMode="wrapped";
  let valid=true, body=csv, messageId="msg1", timestamp=1795910400000;
  const c=await fakeComposio({accounts:[{id:'wrong',toolkit:'gmail'},{id:'right',toolkit:'gmail'}],tools:{GMAIL_GET_PROFILE:['user_id'],GMAIL_FETCH_EMAILS:['query','max_results','page_token'],GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID:['message_id','format'],GMAIL_GET_ATTACHMENT:['message_id','attachment_id','file_name']},handlers:{
- GMAIL_GET_PROFILE:(_,account)=>({emailAddress:account==='right'?'sample@example.com':'other@example.com'}),
+ GMAIL_GET_PROFILE:(_,account)=>account==='wrong'?{emailAddress:'other@example.com'}:profileMode==='wrapped'?{response_data:{profile:{email:'sample@example.com'}}}:profileMode==='missing'?{messagesTotal:10}:{emailAddress:'sample@example.com',data:{email:'different@example.com'}},
  GMAIL_FETCH_EMAILS:(a,account)=>{assert.equal(account,'right');assert.match(a.query,/from:no-reply@frollo.com.au/);return {messages:[{id:messageId,internalDate:String(timestamp)}]};},
  GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID:()=>({internalDate:String(timestamp),payload:{headers:[{name:'From',value:sender},{name:'Authentication-Results',value:'mx.google.com; dmarc='+ (valid?'pass':'fail')+' header.from=frollo.com.au'}],parts:[{filename:'transactions_20261129.csv',body:{attachmentId:'att1'}}]}}),
  GMAIL_GET_ATTACHMENT:(a)=>{assert.equal(a.message_id,messageId);assert.equal(a.attachment_id,'att1');return {data:Buffer.from(body).toString('base64url')};}
@@ -19,7 +20,18 @@ test('Frollo email checks pin the mailbox, verify original sender, import once a
  assert.equal((await e.call('/api/composio/key','POST',{key:'ak_test'})).status,200);
  const path='/api/payday/transactions/email';
  const setup={accountId:'wrong',mailbox:'sample@example.com',sender,enabled:true};
- assert.equal((await e.call(path,'PUT',setup)).status,400);
+ const mismatch=await e.call(path,'PUT',setup);
+ assert.equal(mismatch.status,400);
+ assert.match(mismatch.data.error,/belongs to other@example.com/);
+ const choices=(await e.call(path+'/connections')).data;
+ assert.equal(choices.find(c=>c.id==='right').email,'sample@example.com');
+ for(const mode of ['missing','ambiguous']){
+   profileMode=mode;
+   const invalid=await e.call(path,'PUT',{...setup,accountId:'right'});
+   assert.equal(invalid.status,400);
+   assert.match(invalid.data.error,/recognisable mailbox address/);
+ }
+ profileMode='wrapped';
  assert.equal((await e.call(path,'PUT',{...setup,accountId:'right',sender:undefined})).status,200);
  valid=false;
  assert.equal((await e.call(path+'/check','POST',{})).status,409);

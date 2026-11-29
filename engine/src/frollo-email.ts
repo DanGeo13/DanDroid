@@ -8,6 +8,35 @@ type Setup = { accountId: string; mailbox: string; sender: string; enabled: bool
 const state = collection<{ setup: Setup | null; processed: string[]; lastCheck: string | null; problem: string | null }>("frollo-email", { setup: null, processed: [], lastCheck: null, problem: null });
 const limit = 10 * 1024 * 1024;
 const email = (s: unknown) => typeof s === "string" && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(s) ? s.toLowerCase() : null;
+// Connector responses may wrap the Gmail profile; only recognised profile fields
+// count as identity. Missing or conflicting identities must never verify a mailbox.
+export function gmailProfileAddress(profile: unknown): string | null {
+  const found = new Set<string>();
+  function visit(value: any, depth: number) {
+    if (!value || typeof value !== "object" || Array.isArray(value) || depth > 4) return;
+    for (const key of ["emailAddress", "email_address", "email"]) {
+      const address = email(value[key]);
+      if (address) found.add(address);
+    }
+    for (const key of ["data", "profile", "user", "response_data", "response"]) visit(value[key], depth + 1);
+  }
+  visit(profile, 0);
+  return found.size === 1 ? [...found][0] : null;
+}
+async function gmailIdentity(accountId: string) {
+  return gmailProfileAddress(await executeTool("GMAIL_GET_PROFILE", await argsFor("GMAIL_GET_PROFILE", { user: { names: ["user_id", "userId"], value: "me" } }), accountId));
+}
+export async function exportMailboxes() {
+  const accounts = (await listConnections()).filter((a: any) => a.toolkit === "gmail" && a.status === "ACTIVE");
+  return Promise.all(accounts.map(async (a: any) => {
+    try {
+      const address = await gmailIdentity(a.id);
+      return { id: a.id, alias: a.alias, email: address, problem: address ? null : "Gmail did not return a recognisable mailbox address." };
+    } catch {
+      return { id: a.id, alias: a.alias, email: null, problem: "Couldn’t verify this Gmail connection. Try reconnecting it in Connected apps." };
+    }
+  }));
+}
 export function emailImportStatus() { return { ...state.get(), processed: state.get().processed.length }; }
 export async function configureEmailImport(raw: any) {
   if (running) throw new PaydayInputError("Wait for the current email check to finish.", 409);
@@ -17,8 +46,9 @@ export async function configureEmailImport(raw: any) {
   if (!["frollo.com.au", "frollo.us"].some(d => domain === d || domain.endsWith("." + d))) throw new PaydayInputError("Use the original Frollo export sender, not a forwarded email.");
   const connections = await listConnections();
   if (!connections.some((a: any) => a.id === raw.accountId && a.toolkit === "gmail" && a.status === "ACTIVE")) throw new PaydayInputError("Choose an active Gmail connection.");
-  const profile = await executeTool("GMAIL_GET_PROFILE", await argsFor("GMAIL_GET_PROFILE", { user: { names: ["user_id", "userId"], value: "me" } }), raw.accountId);
-  if (String(profile.emailAddress ?? profile.email_address ?? "").toLowerCase() !== mailbox) throw new PaydayInputError("The connected Gmail profile does not match the export mailbox.");
+  const connectedMailbox = await gmailIdentity(raw.accountId);
+  if (!connectedMailbox) throw new PaydayInputError("Gmail did not return a recognisable mailbox address. Refresh connections or reconnect Gmail in Connected apps.");
+  if (connectedMailbox !== mailbox) throw new PaydayInputError(`This connection belongs to ${connectedMailbox}, but exports go to ${mailbox}. Select the matching Gmail connection or connect that account in Connected apps.`);
   state.set({ ...state.get(), setup: { accountId: raw.accountId, mailbox, sender, enabled: raw.enabled }, problem: null });
   state.flush();
   return emailImportStatus();
@@ -83,8 +113,7 @@ async function check() {
   let imported = 0;
   try {
     // Reverify account identity every run; aliases are not mailbox identity.
-    const profile = await executeTool("GMAIL_GET_PROFILE", await argsFor("GMAIL_GET_PROFILE", { user: { names: ["user_id", "userId"], value: "me" } }), setup.accountId);
-    if (String(profile.emailAddress ?? profile.email_address ?? "").toLowerCase() !== setup.mailbox) throw new Error("Export mailbox identity changed. Reconfigure the connection.");
+    if (await gmailIdentity(setup.accountId) !== setup.mailbox) throw new Error("Export mailbox identity changed. Reconfigure the connection.");
     let page: string | undefined;
     const pages = new Set<string>();
     const candidates: any[] = [];
