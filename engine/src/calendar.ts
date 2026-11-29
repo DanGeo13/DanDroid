@@ -158,17 +158,9 @@ export interface CreateResult {
   detail: string;
 }
 
-/** Creates an event in the chosen calendar: duplicate check → create → verify. */
-export async function createEvent(ev: NewEvent, target?: { accountId?: string; calendarId?: string; name?: string }): Promise<CreateResult> {
-  if (!ev.summary?.trim() || !ev.start) throw new Error("An event needs a title and a start time.");
-  const { accountId, calendarId } = await resolveTarget(target);
-  const info = writableCheck(accountId, calendarId);
-  const label = info ? `${info.name} (${info.accountAlias})` : calendarId;
-  const before = await eventsAround(accountId, calendarId, ev).catch(() => null);
-  const dup = before?.items.find((it) => sameEvent(it, ev, before.startMs));
-  if (dup) return { status: "duplicate", verified: true, calendar: label, eventId: dup.id, link: dup.htmlLink, detail: `"${ev.summary}" already exists at that time in ${label}; nothing added.` };
+async function createArgs(ev: NewEvent, calendarId: string) {
   const minutes = ev.durationMinutes ?? 60;
-  const args = await argsFor(SLUGS.create, {
+  return argsFor(SLUGS.create, {
     cal: { names: ["calendar_id", "calendarId"], value: calendarId },
     summary: { names: ["summary", "title"], value: ev.summary },
     start: { names: ["start_datetime", "start_time", "startDateTime"], value: ev.start },
@@ -178,6 +170,18 @@ export async function createEvent(ev: NewEvent, target?: { accountId?: string; c
     desc: { names: ["description"], value: ev.description },
     loc: { names: ["location"], value: ev.location },
   });
+}
+
+/** Creates an event in the chosen calendar: duplicate check → create → verify. */
+export async function createEvent(ev: NewEvent, target?: { accountId?: string; calendarId?: string; name?: string }): Promise<CreateResult> {
+  if (!ev.summary?.trim() || !ev.start) throw new Error("An event needs a title and a start time.");
+  const { accountId, calendarId } = await resolveTarget(target);
+  const info = writableCheck(accountId, calendarId);
+  const label = info ? `${info.name} (${info.accountAlias})` : calendarId;
+  const before = await eventsAround(accountId, calendarId, ev).catch(() => null);
+  const dup = before?.items.find((it) => sameEvent(it, ev, before.startMs));
+  if (dup) return { status: "duplicate", verified: true, calendar: label, eventId: dup.id, link: dup.htmlLink, detail: `"${ev.summary}" already exists at that time in ${label}; nothing added.` };
+  const args = await createArgs(ev, calendarId);
   let created: any;
   try {
     created = await executeTool(SLUGS.create, args, accountId);
@@ -191,6 +195,36 @@ export async function createEvent(ev: NewEvent, target?: { accountId?: string; c
   return found
     ? { status: "created", verified: true, calendar: label, eventId: found.id, link: found.htmlLink, detail: `Added "${ev.summary}" to ${label} and confirmed it's there.` }
     : { status: "created", verified: false, calendar: label, eventId, detail: `Google accepted "${ev.summary}" for ${label}, but it didn't show up when checked. Please look in the calendar.` };
+}
+
+/** Find only an event bearing this appointment's marker, never a same-title event. */
+export async function findLinkedEvent(ev: NewEvent, target: { accountId: string; calendarId: string }, marker: string) {
+  const range = toUtcRange(ev.start, ev.durationMinutes ?? 60);
+  const args = await argsFor(SLUGS.events, {
+    cal: { names: ["calendarId", "calendar_id"], value: target.calendarId },
+    min: { names: ["timeMin", "time_min"], value: range.min },
+    max: { names: ["timeMax", "time_max"], value: range.max },
+    search: { names: ["q", "query"], value: marker },
+  });
+  if (!("calendarId" in args || "calendar_id" in args) || !("q" in args || "query" in args)) throw new Error("Calendar search is unavailable.");
+  const data = await executeTool(SLUGS.events, args, target.accountId);
+  const item = findArray(data, ["items", "events"]).find((event) =>
+    event.status !== "cancelled" && typeof event.id === "string" &&
+    typeof event.description === "string" && event.description.split(/\r?\n/).includes(marker));
+  if (!item) return null;
+  const link = typeof item.htmlLink === "string" && item.htmlLink.startsWith("https://calendar.google.com/") ? item.htmlLink : undefined;
+  const matches = new Date(item.start?.dateTime).getTime() === new Date(ev.start).getTime() &&
+    new Date(item.end?.dateTime).getTime() === new Date(ev.start).getTime() + (ev.durationMinutes ?? 60) * 60_000 &&
+    item.summary === ev.summary && (item.location ?? "") === (ev.location ?? "");
+  return { eventId: item.id as string, link, matches };
+}
+
+export async function prepareLinkedEvent(ev: NewEvent, target: { accountId: string; calendarId: string }, marker: string) {
+  const args = await createArgs({ ...ev, description: marker }, target.calendarId);
+  const required = [["calendar_id", "calendarId"], ["summary", "title"], ["start_datetime", "start_time", "startDateTime"],
+    ["event_duration_hour"], ["event_duration_minutes"], ["description"], ...(ev.location ? [["location"]] : [])];
+  if (required.some((names) => !names.some((name) => Object.hasOwn(args, name)))) throw new Error("The calendar connection can’t save all approved appointment details.");
+  return () => executeTool(SLUGS.create, args, target.accountId);
 }
 
 /** Write test: adds a short private event far in the future, confirms it, deletes it. */

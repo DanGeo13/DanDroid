@@ -34,18 +34,26 @@ export function requestApproval(botId: string, tool: string, title: string, deta
   return open({ kind: "approval", botId, tool, toolLabel: label, title, detail }, signal);
 }
 
+/** A user-initiated card with no standing permission option or phone notification. */
+export function requestOneTimeApproval(botId: string, title: string, detail: string, signal: AbortSignal) {
+  let cardId = "";
+  const result = open({ kind: "approval", botId, title, detail }, signal, (card) => { cardId = card.id; });
+  return { cardId, result };
+}
+
 export function askQuestion(botId: string, question: string, options: string[] | undefined, signal?: AbortSignal) {
   return open({ kind: "question", botId, title: question, detail: "", options }, signal);
 }
 
-function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSignal) {
+function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSignal, userInitiated?: (card: Pending) => void) {
   return new Promise<{ allow: boolean; answer?: string; always?: boolean }>((resolve) => {
     const card: Pending = { ...p, id: id("card"), createdAt: new Date().toISOString(), resolve };
     pending.set(card.id, card);
     const { resolve: _r, ...pub } = card;
     emit("card", { card: pub });
     const bot = getBot(p.botId);
-    void notifyUser({
+    if (userInitiated) userInitiated(card);
+    else void notifyUser({
       title: `${bot?.emoji ?? "🤖"} ${bot?.name ?? "Bot"} ${p.kind === "approval" ? "needs your OK" : "has a question"}`,
       body: p.kind === "approval" ? `${p.title}\n${p.detail}`.slice(0, 300) : p.title,
       botId: p.botId,
