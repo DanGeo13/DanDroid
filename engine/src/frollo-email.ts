@@ -23,6 +23,12 @@ export async function configureEmailImport(raw: any) {
   state.flush();
   return emailImportStatus();
 }
+export function stopEmailImport() {
+  const current = state.get();
+  state.set({ ...current, setup: current.setup ? { ...current.setup, enabled: false } : null });
+  state.flush();
+  return emailImportStatus();
+}
 function headers(message: any) {
   const list = message.payload?.headers ?? message.headers;
   if (!Array.isArray(list)) throw new Error("Gmail did not return full message headers.");
@@ -120,7 +126,9 @@ async function check() {
           user: { names: ["user_id", "userId"], value: "me" }, message: { names: ["message_id", "messageId"], value: messageId }, attachment: { names: ["attachment_id", "attachmentId"], value: attachmentId }, filename: { names: ["file_name", "filename"], value: part.filename },
         }), setup.accountId);
         if (typeof part.body?.data !== "string" && !attachmentId) throw new Error("Gmail did not return an attachment identifier.");
-        importFrollo(await attachmentText(data), true, sourceAt);
+        const csv = await attachmentText(data);
+        if (state.get().setup !== setup || !state.get().setup?.enabled) throw new Error("Email settings changed during this check.");
+        importFrollo(csv, true, sourceAt);
         state.set({ ...state.get(), processed: [...state.get().processed, key].slice(-10_000) });
         state.flush(); imported++;
       }

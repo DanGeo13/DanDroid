@@ -477,6 +477,7 @@ route("POST", "/api/places/check-location", async (req) => {
 route("GET", "/api/weather", () => json(weather.weatherView()));
 route("POST", "/api/weather/refresh", async () => json(await weather.checkWeather()));
 route("PUT", "/api/weather/settings", (req) => json(weather.setWeatherEnabled(req.body?.enabled !== false)));
+route("DELETE", "/api/payday/transactions/email", () => json(frolloEmail.stopEmailImport()));
 route("GET", "/api/payday/transactions/email", () => json(frolloEmail.emailImportStatus()));
 route("PUT", "/api/payday/transactions/email", async (req) => json(await frolloEmail.configureEmailImport(req.body)));
 route("POST", "/api/payday/transactions/email/check", async () => json(await frolloEmail.checkExportEmails()));
