@@ -38,6 +38,7 @@ import * as voice from "./voice.ts";
 import * as files from "./files.ts";
 import * as calendar from "./calendar.ts";
 import { CalendarPlanningError, checkCalendarPlan } from "./calendar-planning.ts";
+import { CommitmentInputError, committedAppointments, recheckAppointment, reviewAppointment } from "./calendar-commitments.ts";
 import * as brief from "./brief.ts";
 import * as audio from "./audio-overview.ts";
 import * as rd from "./reply-desk.ts";
@@ -522,6 +523,24 @@ route("POST", "/api/assistant/ask", async (req) => json(await voice.askAssistant
 
 // Calendars (Google Calendar through Composio, all connected accounts)
 route("GET", "/api/calendars", async (req) => json({ destination: calendar.getDestination(), ...(req.query.get("refresh") === "0" && calendar.lastDiscovery() ? calendar.lastDiscovery()! : await calendar.discoverCalendars()) }));
+route("GET", "/api/calendars/commitments", () => json({ appointments: committedAppointments() }));
+route("POST", "/api/calendars/commitments/review", (req) => {
+  try {
+    return json(reviewAppointment(req.body));
+  } catch (error) {
+    if (error instanceof CommitmentInputError) throw new HttpError(400, error.message);
+    throw error;
+  }
+});
+route("POST", "/api/calendars/commitments/:id/recheck", (_req, [id]) => {
+  try {
+    recheckAppointment(id);
+    return json({ ok: true });
+  } catch (error) {
+    if (error instanceof CommitmentInputError) throw new HttpError(400, error.message);
+    throw error;
+  }
+});
 route("POST", "/api/calendars/check-plan", async (req) => {
   try {
     return json(await checkCalendarPlan(req.body));
