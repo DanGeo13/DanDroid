@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { argsFor, executeTool, listConnections } from "./composio.ts";
 import { collection } from "./store.ts";
 import { importFrollo } from "./frollo-import.ts";
+import { exportMessageTimestamp } from "./gmail-timestamp.ts";
 import { PaydayInputError } from "./payday.ts";
 
 type Setup = { accountId: string; mailbox: string; sender: string; enabled: boolean };
@@ -152,7 +153,7 @@ async function check() {
       if (pages.has(page)) throw new ImportCheckError("Gmail returned a repeated page token.");
       pages.add(page);
     }
-      for (const candidate of candidates.sort((a, b) => Number(a.internalDate ?? 0) - Number(b.internalDate ?? 0))) {
+      for (const candidate of candidates.sort((a, b) => (exportMessageTimestamp(a) ?? 0) - (exportMessageTimestamp(b) ?? 0))) {
         const messageId = candidate.messageId ?? candidate.message_id ?? candidate.id;
         if (typeof messageId !== "string" || !messageId) continue;
         const key = createHash("sha256").update(JSON.stringify([setup.accountId, messageId])).digest("hex");
@@ -166,8 +167,8 @@ async function check() {
         stage = "Verify export sender";
         verifyMessage(message, setup.sender);
         stage = "Read export timestamp";
-        const sourceAt = Number(message.internalDate);
-        if (!Number.isSafeInteger(sourceAt) || sourceAt <= 0) throw new ImportCheckError("Gmail did not return the export message timestamp.");
+        const sourceAt = exportMessageTimestamp(message, candidate);
+        if (sourceAt === null) throw new ImportCheckError("Gmail did not return the export message timestamp.");
         stage = "Find CSV attachment";
         const parts = attachments(message.payload);
         if (parts.length !== 1) throw new ImportCheckError("Expected exactly one Frollo transaction CSV attachment.");

@@ -33,3 +33,7 @@ Search results, full-message responses and attachment results accept bounded res
 Checks now report the failing step (mailbox verification, search, reading the message, sender authentication, timestamp, locating/downloading the attachment, CSV validation or checkpointing). Only fixed application diagnostics are displayed. Raw connector exceptions are replaced with a generic step-specific message because they can contain credentials, signed download links or private email contents.
 
 Integration tests exercise wrapped responses across the entire import flow, sender rejection, CSV rejection, retry and provider-error redaction. This improves known compatibility gaps; live provider responses must still be verified on the phone.
+
+## Timestamp compatibility (0.17.11)
+
+Export ordering accepts Gmail internalDate/internal_date in milliseconds, connector messageTimestamp/message_timestamp in explicit-zone ISO format, and connector Unix seconds or milliseconds. The full message takes precedence; its matching search result is a fallback. Sender-authored Date headers and the current clock are never substituted. Missing/invalid timestamps still reject the import before any ledger write. Tests cover connector ISO timestamps, metadata fallback and late older exports retaining newer values.

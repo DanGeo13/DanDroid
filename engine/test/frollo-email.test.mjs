@@ -8,11 +8,12 @@ const csv=columns+'\nfictional-1,Sample,10,AUD,2026-11-29,2026-11-29,sample,Samp
 test('Frollo email checks pin the mailbox, verify original sender, import once and retry failed messages',async t=>{
  const sender='no-reply@frollo.com.au';
  let profileMode="wrapped";
+ let timestampMode="iso";
  let valid=true, body=csv, messageId="msg1", timestamp=1795910400000;
  const c=await fakeComposio({accounts:[{id:'wrong',toolkit:'gmail'},{id:'right',toolkit:'gmail'}],tools:{GMAIL_GET_PROFILE:['user_id'],GMAIL_FETCH_EMAILS:['query','max_results','page_token'],GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID:['message_id','format'],GMAIL_GET_ATTACHMENT:['message_id','attachment_id','file_name']},handlers:{
  GMAIL_GET_PROFILE:(_,account)=>account==='wrong'?{emailAddress:'other@example.com'}:profileMode==='wrapped'?{response_data:{profile:{email:'sample@example.com'}}}:profileMode==='missing'?{messagesTotal:10}:{emailAddress:'sample@example.com',data:{email:'different@example.com'}},
  GMAIL_FETCH_EMAILS:(a,account)=>{assert.equal(account,'right');assert.match(a.query,/from:no-reply@frollo.com.au/);return {messages:[{id:messageId,internalDate:String(timestamp)}]};},
- GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID:()=>({internalDate:String(timestamp),payload:{headers:[{name:'From',value:sender},{name:'Authentication-Results',value:'mx.google.com; dmarc='+ (valid?'pass':'fail')+' header.from=frollo.com.au'}],parts:[{filename:'transactions_20261129.csv',body:{attachmentId:'att1'}}]}}),
+ GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID:()=>({...(timestampMode==="iso"?{messageTimestamp:new Date(timestamp).toISOString()}:{}),payload:{headers:[{name:'From',value:sender},{name:'Authentication-Results',value:'mx.google.com; dmarc='+ (valid?'pass':'fail')+' header.from=frollo.com.au'}],parts:[{filename:'transactions_20261129.csv',body:{attachmentId:'att1'}}]}}),
  GMAIL_GET_ATTACHMENT:(a)=>{assert.equal(a.message_id,messageId);assert.equal(a.attachment_id,'att1');return {data:Buffer.from(body).toString('base64url')};}
  }});
  for (const slug of ['GMAIL_FETCH_EMAILS','GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID','GMAIL_GET_ATTACHMENT']) {
@@ -61,6 +62,7 @@ test('Frollo email checks pin the mailbox, verify original sender, import once a
  assert.equal((await e.call(path+'/check','POST',{})).data.imported,1);
  assert.equal((await e.call('/api/payday/transactions/summary')).data.transactions,1);
  assert.equal((await e.call(path+'/check','POST',{})).data.imported,0);
+ timestampMode='search-only'; // Full message lacks time; use matching search metadata.
  messageId='older';timestamp-=1000;body=csv.replace(',10,AUD',',99,AUD');
  assert.equal((await e.call(path+'/check','POST',{})).data.imported,1);
  assert.equal((await e.call('/api/payday/transactions/summary')).data.confirmedSpendingCents,1000);
