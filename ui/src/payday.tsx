@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
+import { CardView } from "./chat.tsx";
+import type { Card } from "./types.ts";
 import { IconArrow, IconBack, IconDoc } from "./icons.tsx";
 
 type Pay = { amountCents: number; firstPayDate: string; cycleDays: number };
 type Expense = { id: string; title: string; kind: "bill" | "maintenance"; amountCents: number; nextDueDate: string | null; frequency: string };
 type Goal = { id: string; title: string; targetCents: number; savedCents: number; perPayCents: number | null; dueDate: string; expenseId?: string; entries: { id: string; amountCents: number; date: string }[] };
 type Reminder = { expenseId: string; dueDate: string; at: string };
-type Overview = { reminders?: Reminder[]; pay: Pay | null; nextPayDate: string | null; leftCents: number | null; recurringCents: number; oneOffCents: number; savingCents: number; expenses: Expense[]; goals: Goal[] };
+type Payment = { expenseId: string; dueDate: string; status: "handed-off" | "scheduled" };
+type Overview = { payments?: Payment[]; reminders?: Reminder[]; pay: Pay | null; nextPayDate: string | null; leftCents: number | null; recurringCents: number; oneOffCents: number; savingCents: number; expenses: Expense[]; goals: Goal[] };
 type Edit = "pay" | "expense" | "goal" | { goal: Goal };
 
 const frequencies = { once: "Once", weekly: "Weekly", fortnightly: "Fortnightly", monthly: "Monthly", quarterly: "Quarterly", yearly: "Yearly" };
@@ -128,10 +131,68 @@ function TrackerForm({ edit, data, busy, onCancel, onSave }: { edit: Edit; data:
   </form>;
 }
 
+function AmpReview({ expense, onClose, onOpened }: { expense: Expense; onClose: () => void; onOpened: () => void }) {
+  const path = `payday/expenses/${expense.id}/payment`;
+  const [card, setCard] = useState<Card | null>(null);
+  const [approved, setApproved] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function run(action: () => Promise<void>) {
+    setError("");
+    setBusy(true);
+    try {
+      await action();
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : "Couldn’t continue. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div class="payday-payment">
+    {error ? <p role="alert">{error}</p> : null}
+    {card ? <CardView card={card} showIcon={false} onError={() => setError("Couldn’t save your decision. Try again.")} onDone={() => void run(async () => {
+      const status = await api<{ approved: boolean }>(`${path}/review?dueDate=${expense.nextDueDate}`);
+      setCard(null);
+      setApproved(status.approved);
+      if (!status.approved) onClose();
+    })} /> : approved ? <>
+      <p>Approved. Enter the payment details in My AMP. Come back to confirm it was scheduled or paid.</p>
+      <div class="payday-actions">
+        <button class="btn" disabled={busy} onClick={() => void run(async () => {
+          const { url } = await api<{ url: string }>(`${path}/open`, { body: { dueDate: expense.nextDueDate } });
+          onOpened();
+          window.location.assign(url);
+        })}>Open My AMP</button>
+        <button class="btn secondary" disabled={busy} onClick={onClose}>Close</button>
+      </div>
+    </> : <form onSubmit={(event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      void run(async () => {
+        const { cardId } = await api<{ cardId: string }>(`${path}/review`, { body: { dueDate: expense.nextDueDate, payee: fields.get("payee"), reference: fields.get("reference"), paymentDate: fields.get("paymentDate") } });
+        const cards = await api<Card[]>("cards");
+        const approval = cards.find((item) => item.id === cardId);
+        if (!approval) throw new Error("The approval expired. Review the payment again.");
+        setCard(approval);
+      });
+    }}>
+      <h2>Review My AMP payment</h2>
+      <Field name="payee" label="Payee"><input id="payee" name="payee" maxLength={120} required /></Field>
+      <Field name="reference" label="Payment reference (optional)"><input id="reference" name="reference" maxLength={80} /></Field>
+      <Field name="paymentDate" label="Intended payment date"><input id="paymentDate" name="paymentDate" type="date" defaultValue={expense.nextDueDate && expense.nextDueDate > todayDate() ? expense.nextDueDate : todayDate()} required /></Field>
+      <p class="help">DanDroid opens the My AMP website. You enter and confirm the payment there.</p>
+      <div class="payday-actions"><button class="btn" disabled={busy}>Review payment</button><button type="button" class="btn secondary" disabled={busy} onClick={onClose}>Cancel</button></div>
+    </form>}
+  </div>;
+}
+
 export function PaydayTracker({ onBack, expenseId }: { onBack: () => void; expenseId?: string }) {
   const { data, error, load } = useOverview();
   const [tab, setTab] = useState(expenseId ? "Bills & maintenance" : "Payday");
   const [reminding, setReminding] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
@@ -143,6 +204,7 @@ export function PaydayTracker({ onBack, expenseId }: { onBack: () => void; expen
     setFailure("");
     setConfirmExpense(null);
     setReminding(null);
+    setReviewing(null);
     entry.current = null;
     setEdit(edit);
   }
@@ -211,9 +273,11 @@ export function PaydayTracker({ onBack, expenseId }: { onBack: () => void; expen
             {openExpenses(data.expenses).map((expense) => {
               const reminder = data.reminders?.find((item) => item.expenseId === expense.id && item.dueDate === expense.nextDueDate);
               const path = `payday/expenses/${expense.id}/reminder`;
+              const payment = data.payments?.find((item) => item.expenseId === expense.id && item.dueDate === expense.nextDueDate);
               return <div class="payday-expense" key={expense.id} id={`expense-${expense.id}`}>
               <div class="payday-line"><div><strong>{expense.title}</strong><small>{dateLabel(expense.nextDueDate!)} · {expense.kind === "bill" ? "Bill" : "Maintenance"}</small></div><strong>{dollars(expense.amountCents)}</strong></div>
-              {confirmExpense === expense.id ? <>
+              {payment ? <p class="help">{payment.status === "scheduled" ? "Scheduled in My AMP" : "Handed off to My AMP · payment unconfirmed"}</p> : null}
+              {reviewing === expense.id ? <AmpReview expense={expense} onClose={() => setReviewing(null)} onOpened={() => { setReviewing(null); void load(); }} /> : confirmExpense === expense.id ? <>
                 <p>Confirm {expense.title} due {dateLabel(expense.nextDueDate!)} as {expense.kind === "bill" ? "paid" : "done"}?</p>
                 <div class="payday-actions">
                   <button class="btn" disabled={busy} onClick={() => void save(() => api(`payday/expenses/${expense.id}/complete`, { body: { dueDate: expense.nextDueDate } }))}>{expense.kind === "bill" ? "Confirm paid" : "Confirm done"}</button>
@@ -238,6 +302,8 @@ export function PaydayTracker({ onBack, expenseId }: { onBack: () => void; expen
                   </div>
                 </form> : <div class="payday-actions">
                   <button class="btn secondary" disabled={busy} onClick={() => { open(null); setReminding(expense.id); }}>{reminder ? "Change reminder" : "Remind me"}</button>
+                  {expense.kind === "bill" && expense.amountCents > 0 ? <button class="btn secondary" disabled={busy} onClick={() => { open(null); setReviewing(expense.id); }}>Review AMP payment</button> : null}
+                  {payment?.status === "handed-off" ? <button class="btn secondary" disabled={busy} onClick={() => void save(() => api(`payday/expenses/${expense.id}/payment/scheduled`, { body: { dueDate: expense.nextDueDate } }))}>Scheduled in My AMP</button> : null}
                   <button class="btn secondary" disabled={busy} onClick={() => { open(null); setConfirmExpense(expense.id); }}>{expense.kind === "bill" ? "Mark paid" : "Mark done"}</button>
                 </div>}
               </>}

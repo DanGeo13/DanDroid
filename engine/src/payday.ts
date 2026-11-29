@@ -76,7 +76,7 @@ function firstOpenDue(expense: Expense): string | null {
 export function outstandingExpense(key: string) {
   const expense = store.get().expenses.find((item) => item.id === key);
   const dueDate = expense && firstOpenDue(expense);
-  return expense && dueDate ? { title: expense.title, kind: expense.kind, dueDate } : null;
+  return expense && dueDate ? { title: expense.title, kind: expense.kind, amountCents: expense.amountCents, dueDate } : null;
 }
 
 function found<T extends { id: string }>(items: T[], key: string, label: string): T {
