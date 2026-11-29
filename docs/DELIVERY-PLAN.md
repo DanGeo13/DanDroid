@@ -24,7 +24,7 @@ How the features in [EXPANSION-PLAN.md](EXPANSION-PLAN.md) and the concept scree
 
 Payday tracker, bills and maintenance, savings, bill reminders, My AMP payment handoff (approval, then open My AMP; never marks paid by itself), Today (first version), Arrange a time with calendar checks, verified Google Calendar sync for approved appointments, Reply Desk drafts and reminders, Morning Brief commitments.
 
-## Stage 2: Places and weather
+## Stage 2: Places and weather (delivered in engine 0.17.7)
 
 - **Places:** saved places with aliases (Home, School, …) and buffers; expected locations for today and tomorrow from accepted calendar events and their venues, with a confidence level; "Venue to confirm" when an event's location is ambiguous; one-time "Check location once" through the existing permission flow (no background tracking).
 - **Weather:** BoM NSW warnings matched to the places *and* times in your plans; a Weather screen (warning, related plans, checked time, expiry, link to the official warning); stale or failed checks shown as unknown; one alert per warning per plan.
