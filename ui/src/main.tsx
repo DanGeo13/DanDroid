@@ -16,6 +16,7 @@ import { ArrangeTime } from "./arrange.tsx";
 import { PaydayTracker, Today } from "./payday.tsx";
 import { Resources } from "./resources.tsx";
 import { Places, WeatherScreen } from "./places.tsx";
+import { Journey, Journeys } from "./journeys.tsx";
 import { Alerts } from "./alerts.tsx";
 
 applyAppearance(loadAppearance());
@@ -31,7 +32,7 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve"; focus?: string } | { kind: "jobs"; focus?: string } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" };
+type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve"; focus?: string } | { kind: "jobs"; focus?: string } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" } | { kind: "journeys" } | { kind: "journey"; key: string };
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -203,6 +204,7 @@ function Home({ poll }: { poll: boolean }) {
       if (link.startsWith("payday:")) setView({ kind: "payday", expenseId: link.slice(7) || undefined });
       if (link.startsWith("weather:")) setView({ kind: "weather" });
       if (link.startsWith("places:")) setView({ kind: "places" });
+      if (link.startsWith("journey:")) setView(link.length > 8 ? { kind: "journey", key: link.slice(8) } : { kind: "journeys" });
       if (link.startsWith("resources:")) setView({ kind: "resources" });
     };
     // The Android app hands over shared files (already saved) and text.
@@ -363,11 +365,11 @@ function Home({ poll }: { poll: boolean }) {
 
         </div>
         <nav class="signnav" aria-label="Main">
-          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
+          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" || view.kind === "journeys" || view.kind === "journey" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
             <IconInbox />
             Home
           </button>
-          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
+          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" || view.kind === "journeys" || view.kind === "journey" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
             <IconCalendar />
             Today
           </button>
@@ -418,7 +420,11 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "alerts" ? (
           <Alerts onBack={goBack} openLink={(link) => (window as any).mausdroidLink(link)} openBot={(id) => setView({ kind: "chat", botId: id })} openSettings={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "today" ? (
-          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} openPlaces={() => setView({ kind: "places" })} openWeather={() => setView({ kind: "weather" })} />
+          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} openPlaces={() => setView({ kind: "places" })} openWeather={() => setView({ kind: "weather" })} openJourneys={() => setView({ kind: "journeys" })} />
+        ) : view.kind === "journeys" ? (
+          <Journeys onBack={goBack} openJourney={(key) => setView({ kind: "journey", key })} openPlaces={() => setView({ kind: "places" })} />
+        ) : view.kind === "journey" ? (
+          <Journey journeyKey={view.key} onBack={goBack} />
         ) : view.kind === "places" ? (
           <Places onBack={goBack} openWeather={() => setView({ kind: "weather" })} />
         ) : view.kind === "weather" ? (

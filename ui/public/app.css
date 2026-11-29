@@ -490,3 +490,16 @@ html, body { overflow: hidden; }
 .job-attempts { margin: .3rem 0 0; padding-left: 0; list-style: none; }
 .job-attempts li { padding: .25rem 0; border-top: 1px solid var(--panel2); font-size: .82rem; }
 .job-note { padding: .4rem .55rem; border-radius: .3rem; background: color-mix(in srgb, var(--warn) 14%, transparent); font-size: .84rem; }
+/* Journeys (Stage 3) */
+.big-time { font-size: 4.6rem; font-weight: 700; line-height: .9; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: .2rem 0 .3rem; }
+.service { padding: .3rem 0 .7rem; border-bottom: 1px solid var(--line); margin-bottom: .5rem; }
+.service .kv { border-bottom: 0; margin-bottom: .3rem; }
+.service form.inline input { flex: 1; min-width: 10rem; }
+.block { display: block; font-size: .82rem; }
+.help .linkish { padding: 0; font-size: inherit; }
+.section > .btn[href] { display: inline-flex; margin-top: .3rem; text-decoration: none; }
+.plan-page > .btn[href] { align-self: flex-start; text-decoration: none; }
+.service-head { display: flex; flex-direction: column; gap: .1rem; margin-bottom: .45rem; }
+.service-head strong { font-size: 1.02rem; }
+.service-head small { font-size: .86rem; }
+.past { font-weight: 700; margin: 0 0 .2rem; }

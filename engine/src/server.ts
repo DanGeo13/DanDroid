@@ -51,6 +51,7 @@ import * as paydayReminders from "./payday-reminders.ts";
 import * as paydayPayments from "./payday-payments.ts";
 import * as places from "./places.ts";
 import * as weather from "./weather.ts";
+import * as journeys from "./journeys.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
@@ -475,6 +476,24 @@ route("POST", "/api/places/check-location", async (req) => {
   const at = places.placeAt(r.latitude, r.longitude);
   return json({ ok: true, at: at ? { id: at.id, name: at.name } : null, accuracy_m: r.accuracy_m ?? null, savedTo: req.body?.saveTo ?? null });
 });
+// Journeys (Stage 3): TomTom driving and Transport for NSW. Keys stay in the secret store.
+const journeyErr = (e: unknown) => {
+  if (e instanceof journeys.JourneyError || e instanceof places.PlaceError) throw new HttpError(400, e.message);
+  throw e;
+};
+route("GET", "/api/journeys", async () => json(await journeys.journeyList()));
+route("GET", "/api/journeys/settings", () => json(journeys.journeySettings()));
+route("PUT", "/api/journeys/settings", async (req) => { try { return json(await journeys.saveJourneySettings(req.body)); } catch (e) { return journeyErr(e); } });
+route("POST", "/api/journeys/test-key", async (req) => json(await journeys.testKey(req.body?.provider === "tfnsw" ? "tfnsw" : "tomtom")));
+route("GET", "/api/journeys/drive", async (req) => {
+  try {
+    const r = await journeys.drive(String(req.query.get("key") ?? ""), req.query.get("refresh") === "1");
+    return json({ ...r, lateMessage: journeys.lateMessage(r) });
+  } catch (e) { return journeyErr(e); }
+});
+route("GET", "/api/journeys/transit", async (req) => { try { return json(await journeys.transit(String(req.query.get("key") ?? ""), req.query.get("refresh") === "1")); } catch (e) { return journeyErr(e); } });
+route("POST", "/api/journeys/on-my-way", (req) => (journeys.onMyWay(String(req.body?.key ?? "")), json({ ok: true })));
+route("POST", "/api/journeys/check", async () => json({ sent: await journeys.checkDepartures() }));
 route("GET", "/api/weather", () => json(weather.weatherView()));
 route("POST", "/api/weather/refresh", async () => json(await weather.checkWeather()));
 route("PUT", "/api/weather/settings", (req) => json(weather.setWeatherEnabled(req.body?.enabled !== false)));

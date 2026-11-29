@@ -69,7 +69,7 @@ function Status({ error, load }: { error: string; load: () => void }) {
 
 const openExpenses = (expenses: Expense[]) => expenses.filter((expense) => expense.nextDueDate !== null).sort((a, b) => a.nextDueDate!.localeCompare(b.nextDueDate!));
 
-export function Today({ onBack, openTracker, openArrange, openPlaces, openWeather }: { onBack: () => void; openTracker: () => void; openArrange: () => void; openPlaces: () => void; openWeather: () => void }) {
+export function Today({ onBack, openTracker, openArrange, openPlaces, openWeather, openJourneys }: { onBack: () => void; openTracker: () => void; openArrange: () => void; openPlaces: () => void; openWeather: () => void; openJourneys: () => void }) {
   const { data, error, load } = useOverview();
   const [warning, setWarning] = useState<{ title: string; places: string[]; plans: number } | null>(null);
   useEffect(() => {
@@ -105,6 +105,7 @@ export function Today({ onBack, openTracker, openArrange, openPlaces, openWeathe
       <section class="section plan-links">
         <SignRow icon={<IconCalendar />} title="Arrange a time" note="Check calendars and suggest a time" onClick={openArrange} />
         <SignRow icon={<IconDoc />} title="Tracker" note="Bills, payday and savings" onClick={openTracker} />
+        <SignRow icon={<IconArrow />} title="Journeys" note="Leave-by times, tolls and public transport" onClick={openJourneys} />
         <SignRow icon={<IconRing />} title="Places" note="Where your calendar says you'll be" onClick={openPlaces} />
         <SignRow icon={<IconCloudRain />} title="Weather" note="Warnings for places in your plans" onClick={openWeather} />
       </section>
