@@ -46,3 +46,4 @@ export function BotPicto({ name }: { name?: string }) {
   const P = /maus|mouse/.test(n) ? IconMouse : /inbox|mail|email/.test(n) ? IconMail : /research|search|find/.test(n) ? IconSearch : /improv|fix|build/.test(n) ? IconWrench : /brief|news/.test(n) ? IconNews : IconDroid;
   return <P />;
 }
+export const IconCloudRain = I("M7.2 15.4c-2.1.1-3.7-1.4-3.8-3.4-.1-2 1.4-3.6 3.4-3.8.6-2.5 2.8-4.2 5.3-4.1 2.6.1 4.6 2 5 4.5 1.9.1 3.4 1.7 3.4 3.6 0 1.8-1.5 3.3-3.3 3.3-3.4.1-6.7.1-10 0zM8.3 17.9c-.3.8-.7 1.6-1.1 2.4M12.3 17.8c-.3.9-.7 1.7-1.1 2.5M16.2 17.9c-.3.8-.7 1.6-1.1 2.4");

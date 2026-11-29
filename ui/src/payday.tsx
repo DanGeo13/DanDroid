@@ -3,7 +3,8 @@ import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
 import { CardView } from "./chat.tsx";
 import type { Card } from "./types.ts";
-import { IconArrow, IconBack, IconBell, IconCalendar, IconDoc, IconRing } from "./icons.tsx";
+import { IconArrow, IconBack, IconBell, IconCalendar, IconCloudRain, IconDoc, IconRing } from "./icons.tsx";
+import { SignRow } from "./places.tsx";
 
 type Pay = { amountCents: number; firstPayDate: string; cycleDays: number };
 type Expense = { id: string; title: string; kind: "bill" | "maintenance"; amountCents: number; nextDueDate: string | null; frequency: string };
@@ -100,11 +101,13 @@ export function Today({ onBack, openTracker, openArrange, openPlaces, openWeathe
           {!next ? <p>No upcoming bills or maintenance.</p> : null}
         </>}
       </section>
+      <section class="section plan-links">
+        <SignRow icon={<IconRing />} title="Places" note="Where your calendar says you'll be" onClick={openPlaces} />
+        <SignRow icon={<IconCloudRain />} title="Weather" note="Warnings for places in your plans" onClick={openWeather} />
+      </section>
       <div class="payday-actions">
         <button class="btn payday-open" onClick={openArrange}><IconCalendar /> Arrange a time <IconArrow /></button>
         <button class="btn secondary payday-open" onClick={openTracker}><IconDoc /> Open tracker <IconArrow /></button>
-        <button class="btn secondary payday-open" onClick={openPlaces}><IconRing /> Places <IconArrow /></button>
-        <button class="btn secondary payday-open" onClick={openWeather}><IconBell /> Weather <IconArrow /></button>
       </div>
     </div>
   </>;

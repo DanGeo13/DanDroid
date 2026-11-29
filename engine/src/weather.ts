@@ -18,6 +18,8 @@ export interface Warning {
   title: string;
   link: string;
   issued?: string;
+  /** When the warning ends, if the feed says (the NSW RSS feed usually doesn't). */
+  expires?: string;
   districts: string[];
 }
 
@@ -61,7 +63,8 @@ export function parseFeed(xml: string, districts: string[]): Warning[] {
     const link = tag(item, "link");
     const id = tag(item, "guid") || link || title;
     const pub = Date.parse(tag(item, "pubDate"));
-    out.push({ id: clip(id, 300), title, link: /^https?:\/\//.test(link) ? link : "https://www.bom.gov.au/nsw/warnings/", issued: Number.isFinite(pub) ? new Date(pub).toISOString() : undefined, districts: districts.filter((d) => mentions(title, d)) });
+    const exp = Date.parse(tag(item, "expires") || tag(item, "cap:expires"));
+    out.push({ id: clip(id, 300), title, link: /^https?:\/\//.test(link) ? link : "https://www.bom.gov.au/nsw/warnings/", issued: Number.isFinite(pub) ? new Date(pub).toISOString() : undefined, expires: Number.isFinite(exp) ? new Date(exp).toISOString() : undefined, districts: districts.filter((d) => mentions(title, d)) });
   }
   return out;
 }
@@ -102,6 +105,9 @@ export function weatherView(at = Date.now()) {
     placesWithDistrict,
     affecting: warnings.filter((w) => w.related.length),
     other: warnings.filter((w) => !w.related.length),
+    // Tomorrow's plans at places with a weather district (checked again as the day approaches).
+    tomorrow: (cachedDay("tomorrow")?.stops ?? []).filter((x) => !x.home && x.place?.district).map((x) => ({ key: x.key, title: x.title, start: x.start, place: x.place!.name })),
+    nextCheck: s.enabled && last ? new Date(Date.parse(last.at) + 3600_000).toISOString() : null,
     source: "Bureau of Meteorology",
     sourceUrl: "https://www.bom.gov.au/nsw/warnings/",
   };

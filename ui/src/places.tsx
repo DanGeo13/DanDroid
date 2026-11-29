@@ -1,20 +1,23 @@
 import { useEffect, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
 import { toast } from "./actions.tsx";
-import { IconArrow, IconBack, IconBell, IconGlobe, IconPlus } from "./icons.tsx";
+import { IconArrow, IconBack, IconBell, IconCloudRain, IconPlus, IconRing } from "./icons.tsx";
 
 type Stop = { key: string; start: string; title: string; venue?: string; place?: { id: string; name: string; district?: string }; confidence: "confirmed" | "likely" | "unknown"; ambiguous?: string[]; note: string; home?: boolean; calendar?: string };
 type Day = { day: "today" | "tomorrow"; date: string; stops: Stop[]; checkedAt: string; unchecked: string[]; problem?: string };
 type Place = { id: string; name: string; aliases: string[]; address?: string; district?: string; bufferMinutes: number; lat?: number; lon?: number; home?: boolean };
 type Related = { key: string; title: string; start: string; place: string };
-type WarningView = { id: string; title: string; link: string; issued?: string; districts: string[]; related: Related[] };
-type Weather = { enabled: boolean; checkedAt: string | null; ok: boolean; error?: string; stale: boolean; placesWithDistrict: number; affecting: WarningView[]; other: WarningView[]; sourceUrl: string };
+type WarningView = { id: string; title: string; link: string; issued?: string; expires?: string; districts: string[]; related: Related[] };
+type Weather = { enabled: boolean; checkedAt: string | null; ok: boolean; error?: string; stale: boolean; placesWithDistrict: number; affecting: WarningView[]; other: WarningView[]; tomorrow: Related[]; nextCheck: string | null; sourceUrl: string };
 
 const hm = (iso: string) => {
   const d = new Date(iso);
   return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")}${d.getHours() < 12 ? " am" : " pm"}`;
 };
 const shortName = (title: string) => title.replace(/\s+for\s+.*$/i, "");
+const confidenceLabel = { confirmed: "confirmed", likely: "likely", unknown: "to confirm" } as const;
+const fail = (e: unknown) => toast(`Couldn't do that: ${(e as Error).message}`);
 
 function Header({ title, sub, onBack }: { title: string; sub: string; onBack: () => void }) {
   return (
@@ -30,6 +33,37 @@ function Header({ title, sub, onBack }: { title: string; sub: string; onBack: ()
       </h1>
     </div>
   );
+}
+
+/** A destination row in the sign world: drawn pictogram in a black square, title and note, arrow at the edge. */
+export function SignRow({ icon, title, note, onClick, href }: { icon: ComponentChildren; title: ComponentChildren; note?: ComponentChildren; onClick?: () => void; href?: string }) {
+  const body = (
+    <>
+      <span class="sign-sq">{icon}</span>
+      <span class="sign-what">
+        <strong>{title}</strong>
+        {note ? <small>{note}</small> : null}
+      </span>
+      {onClick || href ? (
+        <span class="sign-go">
+          <IconArrow />
+        </span>
+      ) : null}
+    </>
+  );
+  if (href)
+    return (
+      <a class="sign-row" href={href} target="_blank" rel="noopener">
+        {body}
+      </a>
+    );
+  if (onClick)
+    return (
+      <button class="sign-row" onClick={onClick}>
+        {body}
+      </button>
+    );
+  return <div class="sign-row">{body}</div>;
 }
 
 /** Places: where your calendar says you'll be, venues to confirm, saved places and a one-time location check. */
@@ -52,7 +86,7 @@ export function Places({ onBack, openWeather }: { onBack: () => void; openWeathe
       toast("Venue saved");
       loadDay();
     } catch (e) {
-      toast(`⚠️ ${(e as Error).message}`);
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -92,15 +126,13 @@ export function Places({ onBack, openWeather }: { onBack: () => void; openWeathe
           ) : (
             <ol class="timeline">
               {data.stops.map((s) => (
-                <li key={s.key} class={s.confidence}>
+                <li key={s.key} class={s.home ? "confirmed" : s.confidence}>
                   <span class="t">{s.home ? "" : hm(s.start)}</span>
                   <span class="mark" aria-hidden="true" />
                   <span class="what">
-                    <strong>{s.home ? s.title : s.place?.name && s.place.name !== s.title ? `${s.title} · ${s.place.name}` : s.title}</strong>
+                    <strong>{s.title}</strong>
                     <small>
-                      {s.venue && !s.place ? `${s.venue} · ` : ""}
-                      {s.note}
-                      {s.confidence === "unknown" && !s.home ? " · to confirm" : ""}
+                      {s.home ? s.note : [s.place?.name ?? s.venue, s.place ? s.note : s.venue ? "Calendar venue" : s.note, confidenceLabel[s.confidence]].filter(Boolean).join(" · ")}
                     </small>
                   </span>
                 </li>
@@ -137,14 +169,17 @@ export function Places({ onBack, openWeather }: { onBack: () => void; openWeathe
           {!places?.places.length && !editing ? <p class="muted">Add Home and the places you go often. Give each a weather district so DanDroid can match warnings.</p> : null}
           {places?.places.map((p) => (
             <div class="place-row" key={p.id}>
-              <button class="place-main" onClick={() => setEditing(p)}>
-                <strong>
-                  {p.name}
-                  {p.home ? <span class="pill">Home</span> : null}
-                </strong>
-                <small>
-                  {[p.address, p.district ? `${p.district} district` : "No weather district", `${p.bufferMinutes} min buffer`, p.lat !== undefined ? "position saved" : ""].filter(Boolean).join(" · ")}
-                </small>
+              <button class="place-main" onClick={() => setEditing(p)} aria-label={`Edit ${p.name}`}>
+                <span class="sign-sq">
+                  <IconRing />
+                </span>
+                <span class="sign-what">
+                  <strong>
+                    {p.name}
+                    {p.home ? <span class="pill">Home</span> : null}
+                  </strong>
+                  <small>{[p.address, p.district ? `${p.district} district` : "No weather district", `${p.bufferMinutes} min buffer`, p.lat !== undefined ? "position saved" : ""].filter(Boolean).join(" · ")}</small>
+                </span>
               </button>
               <button class="btn secondary small" disabled={busy} onClick={() => void checkOnce(p.id)} aria-label={`Save my current position for ${p.name}`}>
                 I'm here
@@ -170,50 +205,61 @@ export function Places({ onBack, openWeather }: { onBack: () => void; openWeathe
           ) : null}
         </section>
 
-        <button class="btn secondary wide" onClick={openWeather}>
-          <IconBell /> Weather warnings for these plans <IconArrow />
-        </button>
+        <section class="section">
+          <SignRow icon={<IconCloudRain />} title="Weather warnings" note="For the places in these plans" onClick={openWeather} />
+        </section>
       </div>
     </>
   );
 }
 
 function VenueChooser({ stop, places, busy, onChoose }: { stop: Stop; places: Place[]; busy: boolean; onChoose: (v: { placeId?: string; venue?: string }) => void }) {
+  const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const [placeId, setPlaceId] = useState("");
   const byName = (n: string) => places.find((p) => p.name.toLowerCase() === n.toLowerCase());
   return (
     <div class="venue">
-      <strong>
-        {stop.title} · {hm(stop.start)}
-      </strong>
-      <small>{stop.note}</small>
-      {stop.ambiguous?.length ? (
-        <div class="inline" style={{ marginTop: ".45rem" }}>
-          {stop.ambiguous.map((option) => {
-            const p = byName(option);
-            return (
-              <button class="btn secondary small" disabled={busy} onClick={() => onChoose(p ? { placeId: p.id } : { venue: option })}>
-                {option}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-      <div class="venue-other">
-        {places.length ? (
-          <select aria-label="Choose a saved place" value={placeId} onChange={(e) => setPlaceId((e.target as HTMLSelectElement).value)}>
-            <option value="">Choose a saved place</option>
-            {places.map((p) => (
-              <option value={p.id}>{p.name}</option>
-            ))}
-          </select>
-        ) : null}
-        <input aria-label="Or type the venue" placeholder="Or type the venue" value={typed} maxLength={200} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
-        <button class="btn small" disabled={busy || (!placeId && !typed.trim())} onClick={() => onChoose(placeId ? { placeId } : { venue: typed.trim() })}>
+      <SignRow icon={<IconRing />} title={`${stop.title} · ${hm(stop.start)}`} note={stop.note} />
+      {!open ? (
+        <button class="btn" onClick={() => setOpen(true)}>
           Choose venue
         </button>
-      </div>
+      ) : (
+        <div class="venue-other">
+          {stop.ambiguous?.length ? (
+            <div class="inline">
+              {stop.ambiguous.map((option) => {
+                const p = byName(option);
+                return (
+                  <button class="btn secondary small" disabled={busy} onClick={() => onChoose(p ? { placeId: p.id } : { venue: option })}>
+                    {option}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {places.length ? (
+            <select aria-label="Choose a saved place" value={placeId} onChange={(e) => setPlaceId((e.target as HTMLSelectElement).value)}>
+              <option value="">A saved place…</option>
+              {places.map((p) => (
+                <option value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          ) : null}
+          <input aria-label="Or type the venue" placeholder="Or type the venue" value={typed} maxLength={200} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
+          <div class="inline">
+            {placeId || typed.trim() ? (
+              <button class="btn small" disabled={busy} onClick={() => onChoose(placeId ? { placeId } : { venue: typed.trim() })}>
+                Use this venue
+              </button>
+            ) : null}
+            <button class="btn secondary small" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -229,7 +275,7 @@ function PlaceForm({ place, districts, onDone }: { place: Place | null; district
       toast("Place saved");
       onDone();
     } catch (e) {
-      toast(`⚠️ ${(e as Error).message}`);
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -297,7 +343,7 @@ export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; open
     try {
       setW(await api<Weather>("weather/refresh", { body: {} }));
     } catch (e) {
-      toast(`⚠️ ${(e as Error).message}`);
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -321,7 +367,10 @@ export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; open
                 </span>
                 <span class="what">
                   <b>{shortName(lead.title)}</b>
-                  <span class="status">Warning · {lead.related.length === 1 ? "1 plan" : `${lead.related.length} plans`}</span>
+                  <span class="status">
+                    {lead.expires ? `Until ${hm(lead.expires)} · ` : "Current · "}
+                    {lead.related.length === 1 ? "1 plan" : `${lead.related.length} plans`}
+                  </span>
                   <span>Official warning area includes {[...new Set(lead.related.map((r) => r.place))].join(", ")}</span>
                 </span>
                 <span class="go">
@@ -339,17 +388,9 @@ export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; open
 
             {w.affecting.map((x) => (
               <section class="section" key={x.id}>
-                <h2>{shortName(x.title)}</h2>
-                <p class="help">{x.title}</p>
+                <h2>{w.affecting.length > 1 ? `Related plans · ${shortName(x.title)}` : "Related plans"}</h2>
                 {x.related.map((r) => (
-                  <div class="payday-line" key={r.key}>
-                    <div>
-                      <strong>
-                        {r.key.startsWith("home:") ? "All day" : hm(r.start)} · {r.title}
-                      </strong>
-                      <small>{r.place}</small>
-                    </div>
-                  </div>
+                  <SignRow key={r.key} icon={<IconRing />} title={`${r.key.startsWith("home:") ? "All day" : hm(r.start)} · ${r.title}`} note={r.place} onClick={openPlaces} />
                 ))}
               </section>
             ))}
@@ -360,18 +401,33 @@ export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; open
                 <span>Checked</span>
                 <strong>{w.checkedAt ? hm(w.checkedAt) : "Not yet"}</strong>
               </div>
+              {lead ? (
+                <div class="kv">
+                  <span>Warning ends</span>
+                  <strong>{lead.expires ? hm(lead.expires) : "Not stated, see official warning"}</strong>
+                </div>
+              ) : null}
               {w.error ? <p role="alert">{w.error}</p> : null}
               {w.stale && w.checkedAt ? <p class="help">This check is out of date, so warnings are unknown.</p> : null}
               <div class="inline">
                 <a class="btn" href={lead?.link ?? w.sourceUrl} target="_blank" rel="noopener">
-                  <IconGlobe /> Read official warnings
+                  Read official warning
                 </a>
                 <button class="btn secondary" disabled={busy} onClick={() => void refresh()}>
                   {busy ? "Checking…" : "Check now"}
                 </button>
               </div>
-              <p class="help">Warnings from the Bureau of Meteorology's NSW feed. Always follow the official warning.</p>
+              <p class="help">From the Bureau of Meteorology's NSW warnings. DanDroid tells you once per warning for each affected plan. Always follow the official warning.</p>
             </section>
+
+            {w.tomorrow.length ? (
+              <section class="section">
+                <h2>Tomorrow</h2>
+                {w.tomorrow.map((r) => (
+                  <SignRow key={r.key} icon={<IconRing />} title={`${hm(r.start)} · ${r.title}`} note={`${r.place} · checked again ${w.enabled ? "every hour" : "when you tap Check now"}`} onClick={openPlaces} />
+                ))}
+              </section>
+            ) : null}
 
             {w.placesWithDistrict === 0 ? (
               <section class="section">
@@ -394,10 +450,12 @@ export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; open
               </section>
             ) : null}
 
-            <label class="toggle">
-              <span>Check warnings every hour</span>
-              <input type="checkbox" checked={w.enabled} onChange={(e) => void api<Weather>("weather/settings", { method: "PUT", body: { enabled: (e.target as HTMLInputElement).checked } }).then(setW)} />
-            </label>
+            <section class="section">
+              <label class="toggle">
+                <span>Check warnings every hour</span>
+                <input type="checkbox" checked={w.enabled} onChange={(e) => void api<Weather>("weather/settings", { method: "PUT", body: { enabled: (e.target as HTMLInputElement).checked } }).then(setW)} />
+              </label>
+            </section>
           </>
         )}
       </div>

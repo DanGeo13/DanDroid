@@ -425,7 +425,9 @@ html, body { overflow: hidden; }
 .timeline li:last-child { padding-bottom: .2rem; }
 .timeline .t { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; font-size: .92rem; padding-top: .05rem; }
 .timeline .mark { width: .85rem; height: .85rem; margin-top: .3rem; border-radius: 50%; border: 2px solid var(--rule-strong); background: var(--panel); position: relative; z-index: 1; }
-.timeline li:not(:last-child) .mark::after { content: ""; position: absolute; left: 50%; top: .75rem; width: 2px; height: calc(100% + 2.2rem); background: var(--rule-strong); transform: translateX(-50%); }
+/* The spine runs between rows of any height: drawn on the row, centred on the mark column. */
+.timeline li:not(:last-child)::before { content: ""; position: absolute; left: calc(4.475rem - 1px); top: 1.15rem; bottom: -.3rem; width: 2px; background: var(--rule-strong); }
+.timeline li.confirmed .mark { background: var(--rule-strong); }
 .timeline li.unknown .mark { border-style: dashed; }
 .timeline .what strong { display: block; font-size: 1.02rem; }
 .timeline .what small { color: var(--muted); font-size: .86rem; }
@@ -435,19 +437,16 @@ html, body { overflow: hidden; }
 .venue > strong { display: block; }
 .venue > small { color: var(--muted); }
 .venue-other { display: grid; gap: .45rem; margin-top: .55rem; }
-.venue-other .btn { justify-self: start; }
+.venue > .btn { margin-top: .5rem; }
 .place-row { display: flex; align-items: center; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--line); }
 .place-main { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 0; color: var(--text); }
-.place-main strong { display: flex; align-items: center; gap: .4rem; font-size: 1.02rem; }
-.place-main small { color: var(--muted); font-size: .84rem; }
+.place-main { display: flex; align-items: center; gap: .75rem; }
 .place-form { border-top: 2px solid var(--rule-strong); border-bottom: 2px solid var(--rule-strong); padding: .7rem 0; margin: .3rem 0 .6rem; }
 .kv { display: flex; justify-content: space-between; gap: .8rem; padding: .45rem 0; border-bottom: 1px solid var(--line); margin-bottom: .55rem; }
 .kv span { color: var(--muted); }
 .located { margin: .6rem 0 0; font-weight: 600; }
 .plain-row { display: block; padding: .5rem 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: .92rem; }
 .plain-row:first-of-type { border-top: 0; }
-.btn.wide { display: flex; align-items: center; justify-content: center; gap: .45rem; width: 100%; }
-.btn.wide svg, .inline .btn svg { width: 1.15rem; height: 1.15rem; }
 .inline .btn { display: inline-flex; align-items: center; gap: .35rem; text-decoration: none; }
 /* Black callout: the one thing to know (weather warning, next decision). */
 .callout { display: flex; align-items: center; gap: .8rem; width: 100%; text-align: left; border: 0; background: #0b0b0b; color: #fff; padding: .85rem; border-radius: var(--radius); text-decoration: none; }
@@ -463,3 +462,16 @@ html, body { overflow: hidden; }
 .payday-page .callout { margin-bottom: .8rem; }
 .callout:not(.calm) { box-shadow: inset 0 0 0 2px var(--rule-strong); }
 .plan-page > * { flex-shrink: 0; }
+/* Destination rows: drawn pictogram in a black sign square, title and note, arrow locked to the edge. */
+.sign-row { display: flex; align-items: center; gap: .75rem; width: 100%; padding: .55rem 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); text-align: left; text-decoration: none; }
+.section > h2 + .sign-row, .section > .sign-row:first-child, .venue > .sign-row { border-top: 0; }
+.sign-sq { width: 3rem; height: 3rem; border-radius: var(--radius); background: var(--picto-bg); color: var(--picto-fg); display: grid; place-items: center; flex: none; }
+.sign-sq svg { width: 64%; height: 64%; }
+.sign-sq .picto { stroke-width: 2.3; }
+.sign-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .05rem; }
+.sign-what strong { display: flex; align-items: center; gap: .4rem; font-size: 1.02rem; line-height: 1.25; }
+.sign-what small { color: var(--muted); font-size: .86rem; }
+.sign-go { width: 1.4rem; height: 1.4rem; color: var(--muted); flex: none; }
+.plan-page .inline + .help { margin-top: .6rem; }
+.plan-links { padding-top: .4rem; padding-bottom: .4rem; }
+.payday-page .plan-links { margin-bottom: .8rem; }
