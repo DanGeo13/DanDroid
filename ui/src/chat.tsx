@@ -31,11 +31,24 @@ function dayLabel(iso: string) {
 
 const SUGGESTIONS = ["What can you do for me?", "Give me a morning briefing every weekday at 7am", "Summarise today's news in 5 points", "Find the best price for…"];
 
-export function CardView({ card, onDone }: { card: Card; onDone?: () => void }) {
+export function CardView({ card, onDone, onError, showIcon = true }: { card: Card; onDone?: () => void; onError?: (error: unknown) => void; showIcon?: boolean }) {
   const [answer, setAnswer] = useState("");
+  const [sending, setSending] = useState(false);
+  const inFlight = useRef(false);
   const send = async (body: object) => {
-    await api(`cards/${card.id}`, { body });
-    onDone?.();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSending(true);
+    try {
+      await api(`cards/${card.id}`, { body });
+      onDone?.();
+    } catch (error) {
+      if (onError) onError(error);
+      else throw error;
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
   };
   if (card.kind === "question")
     return (
@@ -44,7 +57,7 @@ export function CardView({ card, onDone }: { card: Card; onDone?: () => void }) 
         {card.options?.length ? (
           <div class="actions">
             {card.options.map((o) => (
-              <button class="btn secondary small" onClick={() => send({ allow: true, answer: o })}>
+              <button class="btn secondary small" disabled={sending} onClick={() => send({ allow: true, answer: o })}>
                 {o}
               </button>
             ))}
@@ -52,7 +65,7 @@ export function CardView({ card, onDone }: { card: Card; onDone?: () => void }) 
         ) : null}
         <div class="inline" style={{ marginTop: 8 }}>
           <input value={answer} onInput={(e) => setAnswer((e.target as HTMLInputElement).value)} placeholder="Type an answer" />
-          <button class="btn small" disabled={!answer.trim()} onClick={() => send({ allow: true, answer })}>
+          <button class="btn small" disabled={sending || !answer.trim()} onClick={() => send({ allow: true, answer })}>
             Send
           </button>
         </div>
@@ -60,18 +73,18 @@ export function CardView({ card, onDone }: { card: Card; onDone?: () => void }) 
     );
   return (
     <div class="card">
-      <h3>✋ Needs your OK: {card.title}</h3>
+      <h3>{showIcon ? "✋ " : ""}Needs your OK: {card.title}</h3>
       {card.detail ? <pre>{card.detail}</pre> : null}
       <div class="actions">
-        <button class="btn small" onClick={() => send({ allow: true })}>
+        <button class="btn small" disabled={sending} onClick={() => send({ allow: true })}>
           Allow once
         </button>
         {card.tool ? (
-          <button class="btn secondary small" onClick={() => send({ allow: true, always: true })}>
+          <button class="btn secondary small" disabled={sending} onClick={() => send({ allow: true, always: true })}>
             Always allow {card.toolLabel ?? card.tool}
           </button>
         ) : null}
-        <button class="btn danger small" onClick={() => send({ allow: false })}>
+        <button class="btn danger small" disabled={sending} onClick={() => send({ allow: false })}>
           Deny
         </button>
       </div>

@@ -11,6 +11,7 @@ import { Briefing } from "./briefing.tsx";
 import { Improve } from "./improve.tsx";
 import { CallScreen } from "./call.tsx";
 import { ReplyDesk } from "./reply.tsx";
+import { ArrangeTime } from "./arrange.tsx";
 import { PaydayTracker, Today } from "./payday.tsx";
 import { Resources } from "./resources.tsx";
 import { Alerts } from "./alerts.tsx";
@@ -28,7 +29,7 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday" };
+type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday" } | { kind: "arrange" };
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -356,11 +357,11 @@ function Home({ poll }: { poll: boolean }) {
 
         </div>
         <nav class="signnav" aria-label="Main">
-          <button class={view.kind === "today" || view.kind === "payday" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
+          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
             <IconInbox />
             Home
           </button>
-          <button class={view.kind === "today" || view.kind === "payday" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
+          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
             <IconCalendar />
             Today
           </button>
@@ -411,7 +412,9 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "alerts" ? (
           <Alerts onBack={goBack} openLink={(link) => (window as any).mausdroidLink(link)} openBot={(id) => setView({ kind: "chat", botId: id })} openSettings={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "today" ? (
-          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} />
+          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} />
+        ) : view.kind === "arrange" ? (
+          <ArrangeTime onBack={goBack} openSettings={() => setView({ kind: "settings", tab: "Connected apps" })} />
         ) : view.kind === "payday" ? (
           <PaydayTracker onBack={goBack} />
         ) : view.kind === "resources" ? (

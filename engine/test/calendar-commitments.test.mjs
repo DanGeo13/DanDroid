@@ -47,6 +47,9 @@ test("an approved appointment survives offline, keeps its venue, and verifies a 
   await engine.call("/api/calendars");
   assert.equal((await engine.call("/api/calendars/destination", "PUT", { accountId: "sample_account", calendarId: "personal" })).status, 200);
 
+  assert.equal((await review({ ...appointment, accountId: "sample_account", calendarId: "old" })).status, 400);
+  assert.deepEqual((await engine.call("/api/cards")).data, []);
+
   const first = (await review()).data.cardId;
   assert.ok(first);
   assert.equal((await review()).data.cardId, first);
