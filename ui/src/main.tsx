@@ -4,13 +4,14 @@ import { api, listen, type EngineEvent } from "./api.ts";
 import { Avatar, Chat } from "./chat.tsx";
 import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconMic, IconGear, IconInbox, IconLink, IconNews, IconPlus, IconSearch, IconWrench } from "./icons.tsx";
+import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconCalendar, IconMic, IconGear, IconInbox, IconLink, IconNews, IconPlus, IconSearch, IconWrench } from "./icons.tsx";
 import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
 import { Improve } from "./improve.tsx";
 import { CallScreen } from "./call.tsx";
 import { ReplyDesk } from "./reply.tsx";
+import { PaydayTracker, Today } from "./payday.tsx";
 import { Resources } from "./resources.tsx";
 import { Alerts } from "./alerts.tsx";
 
@@ -27,7 +28,7 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" };
+type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday" };
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -355,9 +356,13 @@ function Home({ poll }: { poll: boolean }) {
 
         </div>
         <nav class="signnav" aria-label="Main">
-          <button class="on" aria-current="page">
+          <button class={view.kind === "today" || view.kind === "payday" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
             <IconInbox />
             Home
+          </button>
+          <button class={view.kind === "today" || view.kind === "payday" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
+            <IconCalendar />
+            Today
           </button>
           <button onClick={() => setView({ kind: "briefing" })}>
             <IconNews />
@@ -405,6 +410,10 @@ function Home({ poll }: { poll: boolean }) {
           <ReplyDesk focusId={view.id} onBack={goBack} openBot={openBot} />
         ) : view.kind === "alerts" ? (
           <Alerts onBack={goBack} openLink={(link) => (window as any).mausdroidLink(link)} openBot={(id) => setView({ kind: "chat", botId: id })} openSettings={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
+        ) : view.kind === "today" ? (
+          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} />
+        ) : view.kind === "payday" ? (
+          <PaydayTracker onBack={goBack} />
         ) : view.kind === "resources" ? (
           <Resources onBack={goBack} />
         ) : view.kind === "improve" ? (

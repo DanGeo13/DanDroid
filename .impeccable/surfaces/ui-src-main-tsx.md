@@ -2,7 +2,7 @@
 version: 1
 slug: "ui-src-main-tsx"
 primary_target: "ui/src/main.tsx"
-related_targets: ["ui/public/app.css","ui/src/icons.tsx"]
+related_targets: ["ui/public/app.css","ui/src/icons.tsx","ui/src/payday.tsx"]
 ---
 
 # DanDroid app shell (all screens)
@@ -19,7 +19,7 @@ OWN-WORLD: Signal yellow (#FFCC00) reserved for wayfinding only: the top band, "
 
 STORY: Dan opens the app and knows at once whether anything needs him, what it is, and where it is; he taps the band to act, or scans his bots, Reply Desk, saved things and notifications by their pictograms.
 
-FIRST VIEWPORT: Home on a phone: a yellow top bar (logo, Reply Desk, Resources, Brief, Improver, Notifications, Settings, all 48dp) continuing into the yellow "next decision" band: the needs-you count set monumentally (about 4.5rem) with "need you", then a black inset panel naming the single next item (pictogram, who, what, action) with an edge arrow; collapses to one line "Nothing needs you" when clear. Below: bots as rows with black pictogram squares and edge chevrons. A "Your bots" heading carries the black New bot button at its right and stays pinned at the top of the list (contract change approved by Dan in the third review round). Below the list, the black sign bar: Home, Brief, Talk (hands-free call), Saved.
+FIRST VIEWPORT: Home on a phone: a yellow top bar (logo, Reply Desk, Resources, Brief, Improver, Notifications, Settings, all 48dp) continuing into the yellow "next decision" band: the needs-you count set monumentally (about 4.5rem) with "need you", then a black inset panel naming the single next item (pictogram, who, what, action) with an edge arrow; collapses to one line "Nothing needs you" when clear. Below: bots as rows with black pictogram squares and edge chevrons. A "Your bots" heading carries the black New bot button at its right and stays pinned at the top of the list (contract change approved by Dan in the third review round). Below the list, the black sign bar: Home, Today, Brief, Talk (hands-free call), Saved. Today shows the next outstanding expense and payday by date, and opens the offline Tracker for pay settings, bills and maintenance, and savings.
 
 FORM: Challenger world "international airport sign system" (catalog), chosen by Dan over the assigned direction (assigned was position 5 of my grounded list, Fridge door). seed:992d7199c0f97702. Signature interaction: the band's count and next item update with a split-flap flip (instant under reduced motion), and every screen's header is a sign band with the destination named in black.
 

@@ -387,7 +387,7 @@ The ramp is dense at the small end because the app is information-heavy on a pho
 
 Phone first, and the shell fits the screen exactly (100dvh): each area scrolls inside, the page never does. On screens up to 800px the app is one column: the list view and the detail view swap, with Android Back returning to the list. From 801px a 24rem sidebar (sign band, next-decision band, search, bot list, sign bar) sits beside the main pane, divided by a hairline; with nothing open, the main pane centres a single yellow sign pointing at the list: "Choose a bot".
 
-Home stacks in sign order: the yellow sign band (logo and name, then 48dp icon buttons for Reply Desk, Improver, Notifications and Settings), continuing straight into the yellow next-decision band, a heavy black rule, the search field, then the bot list. The list opens with a sticky "Your bots" heading on the panel ground, ruled off underneath in the strong-rule colour, carrying the black New bot button at its right; it stays pinned at the top while the rows scroll. Rows group under muted "Pinned" and "Others" labels. The black sign bar (Home, Brief, Talk, Saved) closes the column at the foot, ruled off above in black. Nothing floats over the list.
+Home stacks in sign order: the yellow sign band (logo and name, then 48dp icon buttons for Reply Desk, Improver, Notifications and Settings), continuing straight into the yellow next-decision band, a heavy black rule, the search field, then the bot list. The list opens with a sticky "Your bots" heading on the panel ground, ruled off underneath in the strong-rule colour, carrying the black New bot button at its right; it stays pinned at the top while the rows scroll. Rows group under muted "Pinned" and "Others" labels. The black sign bar (Home, Today, Brief, Talk, Saved) closes the column at the foot, ruled off above in black. Nothing floats over the list.
 
 Content pages use a 1rem gutter and a 54rem maximum width. Lists are full-bleed rows divided by hairlines rather than separate cards. Spacing steps are 0.3, 0.5, 0.8, 1 and 1.2rem; most panels pad 0.9 to 1rem. Every touch target is at least 2.75rem and usually 3rem (48dp at default size); below 460px wide the header name gives way before any header button shrinks below 2.75rem. Safe-area insets pad the top band, the composer, the sign bar, the toast and the location banner.
 
@@ -443,6 +443,8 @@ With no bot open on a wide screen, the main pane centres one yellow sign: a blac
 
 ### Tabs, segments and chips
 Outlined in 2px of the text colour, squared. The selected one fills signal yellow with black bold text: wayfinding marks where you are.
+
+Tracker tabs wrap when space is tight and keep a 3rem minimum touch target. Today opens the tracker from its upcoming items view.
 
 ### Pills and badges
 Pills are squared tags (0.25rem) in 0.72rem semibold: quiet on concourse grey, "on" and warning pills tinted with a 14% wash of their status colour. Badges are black with yellow tabular figures at 0.3rem.
