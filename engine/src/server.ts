@@ -42,6 +42,8 @@ import * as audio from "./audio-overview.ts";
 import * as rd from "./reply-desk.ts";
 import * as res from "./resources.ts";
 import * as payday from "./payday.ts";
+import * as paydayReminders from "./payday-reminders.ts";
+import * as paydayPayments from "./payday-payments.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
@@ -440,12 +442,27 @@ route("POST", "/api/replies/:id/whatsapp", async (req, [id]) => (await rd.openWh
 route("POST", "/api/replies/:id/copied", async (req, [id]) => (await rd.copied(id, String(req.body?.text ?? "")), json({ ok: true })));
 
 // Resources: links and documents, by keyword; archived ones still searchable.
-route("GET", "/api/payday", () => json(payday.overview()));
+route("GET", "/api/payday", () => json({ ...payday.overview(), reminders: paydayReminders.reminders(), payments: paydayPayments.paymentStatuses() }));
 route("POST", "/api/payday/settings", (req) => json(payday.setPay(req.body)));
 route("POST", "/api/payday/expenses", (req) => json(payday.addExpense(req.body), 201));
-route("POST", "/api/payday/expenses/:id/complete", (req, [id]) => json(payday.completeExpense(id, req.body)));
+route("POST", "/api/payday/expenses/:id/complete", (req, [id]) => {
+  const expense = payday.completeExpense(id, req.body);
+  paydayReminders.clearReminder(id, req.body?.dueDate);
+  if (payday.outstandingExpense(id)?.dueDate !== req.body?.dueDate) paydayPayments.cancelReview(id);
+  return json(expense);
+});
+route("POST", "/api/payday/expenses/:id/reminder", (req, [id]) => json(paydayReminders.setReminder(id, req.body)));
+route("DELETE", "/api/payday/expenses/:id/reminder", (req, [id]) => {
+  paydayReminders.clearReminder(id, req.body?.dueDate);
+  return json({ ok: true });
+});
 route("POST", "/api/payday/goals", (req) => json(payday.addGoal(req.body), 201));
 route("POST", "/api/payday/goals/:id/entries", (req, [id]) => json(payday.addEntry(id, req.body), 201));
+
+route("POST", "/api/payday/expenses/:id/payment/review", (req, [id]) => json(paydayPayments.startReview(id, req.body)));
+route("GET", "/api/payday/expenses/:id/payment/review", (req, [id]) => json(paydayPayments.reviewStatus(id, req.query.get("dueDate"))));
+route("POST", "/api/payday/expenses/:id/payment/open", (req, [id]) => json(paydayPayments.openAmp(id, req.body?.dueDate)));
+route("POST", "/api/payday/expenses/:id/payment/scheduled", (req, [id]) => json(paydayPayments.markScheduled(id, req.body?.dueDate)));
 
 route("GET", "/api/resources", (req) => json({ items: res.listResources({ query: req.query.get("q") ?? undefined, keyword: req.query.get("keyword") ?? undefined, archived: req.query.get("archived") === "1" ? true : req.query.get("archived") === "all" ? "all" : false }), keywords: res.keywordGroups(req.query.get("archived") === "1") }));
 route("POST", "/api/resources", (req) => json(res.saveResource(req.body ?? {})));
