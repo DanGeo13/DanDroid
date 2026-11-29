@@ -39,10 +39,10 @@ function Header({ title, sub, onBack }: { title: string; sub: string; onBack: ()
 }
 
 /** A destination row in the sign world: drawn pictogram in a black square, title and note, arrow at the edge. */
-export function SignRow({ icon, title, note, onClick, href }: { icon: ComponentChildren; title: ComponentChildren; note?: ComponentChildren; onClick?: () => void; href?: string }) {
+export function SignRow({ icon, title, note, onClick, href, urgent }: { icon: ComponentChildren; title: ComponentChildren; note?: ComponentChildren; onClick?: () => void; href?: string; urgent?: boolean }) {
   const body = (
     <>
-      <span class="sign-sq">{icon}</span>
+      <span class={urgent ? "sign-sq urgent" : "sign-sq"}>{icon}</span>
       <span class="sign-what">
         <strong>{title}</strong>
         {note ? <small>{note}</small> : null}

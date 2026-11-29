@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { copyText, toast } from "./actions.tsx";
-import { IconArrow, IconBack, IconBell, IconShare } from "./icons.tsx";
+import { IconBack, IconBell, IconCar, IconClock, IconShare, IconArrow } from "./icons.tsx";
 import { SignRow } from "./places.tsx";
 
 type Option = { tolls: boolean; minutes: number; delayMinutes: number; km: number; arrive: string; leaveBy: string; lateMinutes: number };
@@ -62,7 +62,8 @@ export function Journeys({ onBack, openJourney, openPlaces }: { onBack: () => vo
                         ? `${j.place} · leave now, about ${best.lateMinutes} min late`
                         : `${j.place} · leave by ${hm(best.leaveBy)}`
                       : `${j.place} · tap to check the drive and transport`;
-                return <SignRow key={j.key} icon={<IconArrow />} title={`${hm(j.start)} · ${j.title}`} note={note} onClick={() => (j.hasVenue ? openJourney(j.key) : openPlaces())} />;
+                const urgent = !j.onMyWay && !!best && (best.lateMinutes > 0 || Date.parse(best.leaveBy) - Date.now() < 15 * 60_000);
+                return <SignRow key={j.key} urgent={urgent} icon={urgent ? <IconClock /> : <IconCar />} title={`${hm(j.start)} · ${j.title}`} note={note} onClick={() => (j.hasVenue ? openJourney(j.key) : openPlaces())} />;
               })}
             </section>
             <Services data={data} reload={load} />
@@ -182,6 +183,34 @@ export function Journey({ journeyKey, onBack }: { journeyKey: string; onBack: ()
   const r = mode === "drive" ? drive : transit;
   const best = drive?.options.reduce((a, b) => (Date.parse(b.leaveBy) > Date.parse(a.leaveBy) ? b : a), drive.options[0]);
   const late = best && best.lateMinutes > 0;
+  const RUNNING = drive ? (
+            <section class="section">
+              <h2>Running late?</h2>
+              {draft === null ? (
+                <div class="inline">
+                  <button class="btn" onClick={() => setDraft(drive.lateMessage)}>
+                    Draft a late message
+                  </button>
+                  <button class="btn secondary" onClick={() => void api("journeys/on-my-way", { body: { key: journeyKey } }).then(() => toast("No more reminders for this trip"))}>
+                    I'm on my way
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <textarea class="reply-draft" rows={3} value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)} aria-label="Late message" />
+                  <div class="inline">
+                    <button class="btn" onClick={() => void copyText(draft).then(() => toast("Copied. Paste it to the person and send it yourself."))}>
+                      Copy message
+                    </button>
+                    <button class="btn secondary" onClick={() => void api("share/app", { body: { app: "other", text: draft } }).catch(() => copyText(draft).then(() => toast("Copied. Paste it to the person and send it yourself.")))}>
+                      <IconShare /> Share
+                    </button>
+                  </div>
+                  <p class="help">DanDroid never sends it for you. Choose who gets it and press send yourself.</p>
+                </>
+              )}
+            </section>
+  ) : null;
   return (
     <>
       <Header title={mode === "drive" ? "Driving journey" : "Sydney public transport"} sub={r ? `${hm(r.start)} · ${r.title}` : "Today's plan"} onBack={onBack} />
@@ -212,10 +241,11 @@ export function Journey({ journeyKey, onBack }: { journeyKey: string; onBack: ()
                 <span class="what">
                   <b>Leave now</b>
                   <span class="status">You'd arrive about {best.lateMinutes} minutes late</span>
-                  <span>Even on the {best.tolls ? "toll" : "no-toll"} route, the fastest right now</span>
+                  <span>Fastest route right now: {best.tolls ? "with tolls" : "without tolls"}</span>
                 </span>
               </div>
             ) : null}
+            {late ? RUNNING : null}
             <section class="section">
               <h2>Leave by</h2>
               <div class="big-time">{hm(best.leaveBy)}</div>
@@ -223,69 +253,66 @@ export function Journey({ journeyKey, onBack }: { journeyKey: string; onBack: ()
               <p class="muted">
                 Arrive by {hm(drive.start)} at {drive.destination}
               </p>
+              <div class="kv">
+                <span>Route</span>
+                <strong>{best.tolls ? "With tolls" : "Avoid tolls"}</strong>
+              </div>
+              <div class="kv">
+                <span>Drive with traffic</span>
+                <strong>{best.minutes} min</strong>
+              </div>
+              <div class="kv">
+                <span>Traffic delay</span>
+                <strong>{best.delayMinutes} min</strong>
+              </div>
+              <div class="kv">
+                <span>Arrive if you leave now</span>
+                <strong>{hm(best.arrive)}</strong>
+              </div>
+              <a class="btn" href={`${drive.mapsUrl}${best.tolls ? "" : "&avoid=tolls"}`} target="_blank" rel="noopener">
+                Open in Google Maps
+              </a>
+              {drive.options
+                .filter((o) => o !== best)
+                .map((o) => (
+                  <p class="alt-route" key={String(o.tolls)}>
+                    <span>
+                      <strong>{o.tolls ? "With tolls" : "Avoid tolls"}</strong> · {o.minutes} min · arrive {hm(o.arrive)}
+                      {o.lateMinutes > 0 ? ` · ${o.lateMinutes} min late` : ""}
+                    </span>
+                    <a class="linkish" href={`${drive.mapsUrl}${o.tolls ? "" : "&avoid=tolls"}`} target="_blank" rel="noopener">
+                      Open this route
+                    </a>
+                  </p>
+                ))}
             </section>
-            {drive.options.map((o) => (
-              <section class="section" key={String(o.tolls)}>
-                <h2>{o.tolls ? "With tolls" : "Avoid tolls"}</h2>
-                <div class="kv">
-                  <span>Drive with traffic</span>
-                  <strong>{o.minutes} min</strong>
-                </div>
-                <div class="kv">
-                  <span>Traffic delay</span>
-                  <strong>{o.delayMinutes} min</strong>
-                </div>
-                <div class="kv">
-                  <span>Arrive if you leave now</span>
-                  <strong>{hm(o.arrive)}</strong>
-                </div>
-                {o.lateMinutes > 0 ? (
-                  <div class="kv">
-                    <span>Late by</span>
-                    <strong>{o.lateMinutes} min</strong>
-                  </div>
-                ) : null}
-                <a class="btn" href={`${drive.mapsUrl}${o.tolls ? "" : "&avoid=tolls"}`} target="_blank" rel="noopener">
-                  Open in Google Maps
-                </a>
-              </section>
-            ))}
             <p class="help">
               Includes {drive.bufferMinutes} min to park and walk. Start: {drive.origin}. Live traffic from TomTom, checked {hm(drive.checkedAt)}.{" "}
               <button class="linkish" disabled={busy} onClick={() => void load(true)}>
                 Check again
               </button>
             </p>
-            <section class="section">
-              <h2>Running late?</h2>
-              {draft === null ? (
-                <div class="inline">
-                  <button class="btn" onClick={() => setDraft(drive.lateMessage)}>
-                    Draft a late message
-                  </button>
-                  <button class="btn secondary" onClick={() => void api("journeys/on-my-way", { body: { key: journeyKey } }).then(() => toast("No more reminders for this trip"))}>
-                    I'm on my way
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <textarea class="reply-draft" rows={3} value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)} aria-label="Late message" />
-                  <div class="inline">
-                    <button class="btn" onClick={() => void copyText(draft).then(() => toast("Copied. Paste it to the person and send it yourself."))}>
-                      Copy message
-                    </button>
-                    <button class="btn secondary" onClick={() => void api("share/app", { body: { app: "other", text: draft } }).catch(() => copyText(draft).then(() => toast("Copied. Paste it to the person and send it yourself.")))}>
-                      <IconShare /> Share
-                    </button>
-                  </div>
-                  <p class="help">DanDroid never sends it for you. Choose who gets it and press send yourself.</p>
-                </>
-              )}
-            </section>
+            {late ? null : RUNNING}
           </>
         ) : mode === "transit" && transit ? (
           <>
             {transit.problem ? <p role="status">{transit.problem}</p> : null}
+            {(() => {
+              const o = transit.options[0];
+              if (!o || (!o.delayMinutes && !o.alerts.length)) return null;
+              return (
+                <div class="callout" role="alert">
+                  <span class="sq">
+                    <IconBell />
+                  </span>
+                  <span class="what">
+                    <b>{o.delayMinutes ? "Service delayed" : "Service alert"}</b>
+                    {o.delayMinutes ? <span class="status">Running about {o.delayMinutes} minutes late</span> : null}
+                    {o.alerts[0] ? <span>{o.alerts[0]}</span> : null}
+                  </span>
+                </div>
+              );
+            })()}
             {transit.options.map((o, i) => (
               <section class="section" key={i}>
                 <h2>
@@ -310,11 +337,11 @@ export function Journey({ journeyKey, onBack }: { journeyKey: string; onBack: ()
                 {o.alerts.map((a) => (
                   <SignRow key={a} icon={<IconBell />} title="Service alert" note={a} />
                 ))}
+                <a class="btn" href={transit.mapsUrl} target="_blank" rel="noopener">
+                  Open in Google Maps
+                </a>
               </section>
             ))}
-            <a class="btn" href={transit.mapsUrl} target="_blank" rel="noopener">
-              Open in Google Maps
-            </a>
             <p class="help">
               {transit.live ? "Live times" : "Timetable times (no live data right now)"} from Transport for NSW, checked {hm(transit.checkedAt)}.{" "}
               <button class="linkish" disabled={busy} onClick={() => void load(true)}>
