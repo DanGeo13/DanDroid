@@ -31,11 +31,16 @@ function dayLabel(iso: string) {
 
 const SUGGESTIONS = ["What can you do for me?", "Give me a morning briefing every weekday at 7am", "Summarise today's news in 5 points", "Find the best price for…"];
 
-export function CardView({ card, onDone }: { card: Card; onDone?: () => void }) {
+export function CardView({ card, onDone, onError, showIcon = true }: { card: Card; onDone?: () => void; onError?: (error: unknown) => void; showIcon?: boolean }) {
   const [answer, setAnswer] = useState("");
   const send = async (body: object) => {
-    await api(`cards/${card.id}`, { body });
-    onDone?.();
+    try {
+      await api(`cards/${card.id}`, { body });
+      onDone?.();
+    } catch (error) {
+      if (onError) onError(error);
+      else throw error;
+    }
   };
   if (card.kind === "question")
     return (
@@ -60,7 +65,7 @@ export function CardView({ card, onDone }: { card: Card; onDone?: () => void }) 
     );
   return (
     <div class="card">
-      <h3>✋ Needs your OK: {card.title}</h3>
+      <h3>{showIcon ? "✋ " : ""}Needs your OK: {card.title}</h3>
       {card.detail ? <pre>{card.detail}</pre> : null}
       <div class="actions">
         <button class="btn small" onClick={() => send({ allow: true })}>

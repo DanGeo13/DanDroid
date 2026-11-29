@@ -399,3 +399,6 @@ html, body { overflow: hidden; }
 .payday-page .tab { min-height: 3rem; white-space: normal; font-weight: 700; }
 .payday-line > div { min-width: 0; overflow-wrap: anywhere; }
 .payday-page h2 { overflow-wrap: anywhere; }
+.payday-payment { margin: .65rem 0; }
+.payday-payment .card pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; }
+.payday-payment .card .btn { min-height: 3rem; }
