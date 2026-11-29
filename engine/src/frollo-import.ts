@@ -3,7 +3,7 @@ import { collection } from "./store.ts";
 import { PaydayInputError } from "./payday.ts";
 
 type Transaction = { id: string; account: string; accountName: string; provider: string; date: string; postedDate: string; amountCents: number; direction: "credit" | "debit"; type: string; description: string; merchant: string; category: string; included: boolean };
-type Ledger = { transactions: Record<string, Transaction>; importedAt: string | null };
+type Ledger = { transactions: Record<string, Transaction>; importedAt: string | null; sourceTimes?: Record<string, number> };
 const ledger = collection<Ledger>("frollo-transactions", { transactions: {}, importedAt: null });
 const required = ["transaction_id", "description", "amount", "currency", "transaction_date", "posted_date", "account_number", "account_name", "credit_debit", "transaction_type", "provider_name", "merchant_name", "category_name", "included"];
 function invalid(message: string): never { throw new PaydayInputError(message); }
@@ -62,17 +62,21 @@ function parse(raw: unknown): Record<string, Transaction> {
   }
   return parsed;
 }
-export function importFrollo(raw: unknown, commit = false) {
+export function importFrollo(raw: unknown, commit = false, sourceAt?: number) {
   const incoming = parse(raw);
   const prior = ledger.get();
   let added = 0, updated = 0, unchanged = 0;
+  const accepted = { ...incoming };
+  const sourceTimes = { ...prior.sourceTimes };
   for (const [key, row] of Object.entries(incoming)) {
+    if (sourceAt !== undefined && (sourceTimes[key] ?? 0) > sourceAt) { delete accepted[key]; unchanged++; continue; }
+    if (sourceAt !== undefined) sourceTimes[key] = sourceAt;
     if (!prior.transactions[key]) added++;
     else if (JSON.stringify(prior.transactions[key]) !== JSON.stringify(row)) updated++;
     else unchanged++;
   }
   if (commit) {
-    ledger.set({ transactions: { ...prior.transactions, ...incoming }, importedAt: new Date().toISOString() });
+    ledger.set({ transactions: { ...prior.transactions, ...accepted }, sourceTimes, importedAt: new Date().toISOString() });
     ledger.flush();
   }
   return { added, updated, unchanged, committed: commit, transactionsInExport: Object.keys(incoming).length };
