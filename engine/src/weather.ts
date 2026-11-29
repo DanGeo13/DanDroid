@@ -83,8 +83,10 @@ function relatedPlans(w: Warning, at = Date.now()): RelatedPlan[] {
   const out: RelatedPlan[] = [];
   for (const s of stops) {
     const t = Date.parse(s.end ?? s.start);
-    if (!s.place?.district || !w.districts.includes(s.place.district) || t < at || Date.parse(s.start) > at + 24 * 3600_000 || seen.has(s.key)) continue;
-    seen.add(s.key);
+    // One "At Home" entry, not one per day.
+    const id = s.home ? `home:${s.place?.id}` : s.key;
+    if (!s.place?.district || !w.districts.includes(s.place.district) || t < at || Date.parse(s.start) > at + 24 * 3600_000 || seen.has(id)) continue;
+    seen.add(id);
     out.push({ key: s.key, title: s.home ? `At ${s.place.name}` : s.title, start: s.start, place: s.place.name });
   }
   return out;

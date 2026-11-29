@@ -102,13 +102,11 @@ export function Today({ onBack, openTracker, openArrange, openPlaces, openWeathe
         </>}
       </section>
       <section class="section plan-links">
+        <SignRow icon={<IconCalendar />} title="Arrange a time" note="Check calendars and suggest a time" onClick={openArrange} />
+        <SignRow icon={<IconDoc />} title="Tracker" note="Bills, payday and savings" onClick={openTracker} />
         <SignRow icon={<IconRing />} title="Places" note="Where your calendar says you'll be" onClick={openPlaces} />
         <SignRow icon={<IconCloudRain />} title="Weather" note="Warnings for places in your plans" onClick={openWeather} />
       </section>
-      <div class="payday-actions">
-        <button class="btn payday-open" onClick={openArrange}><IconCalendar /> Arrange a time <IconArrow /></button>
-        <button class="btn secondary payday-open" onClick={openTracker}><IconDoc /> Open tracker <IconArrow /></button>
-      </div>
     </div>
   </>;
 }

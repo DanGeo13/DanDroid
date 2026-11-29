@@ -475,3 +475,5 @@ html, body { overflow: hidden; }
 .plan-page .inline + .help { margin-top: .6rem; }
 .plan-links { padding-top: .4rem; padding-bottom: .4rem; }
 .payday-page .plan-links { margin-bottom: .8rem; }
+.kv > span { flex: none; }
+.kv > strong { text-align: right; }

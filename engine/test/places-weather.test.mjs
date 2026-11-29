@@ -120,6 +120,7 @@ test("places: calendar plans, venue matching and confirmation; weather: area and
   const weatherAlerts = async () => (await e.call("/api/alerts")).data.filter((a) => a.type === "weather");
   const first = await weatherAlerts();
   assert.equal(first.length, related.length, "one alert per plan affected");
+  assert.equal(related.filter((r) => r === "At Home").length, 1, "home listed once, not once per day");
   assert.ok(first.every((a) => a.tier === "info"), "new weather alerts start quiet (Updates)");
   assert.match(first.find((a) => /Clinic/.test(a.title)).body, /Bureau of Meteorology/);
 

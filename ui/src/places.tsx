@@ -404,7 +404,7 @@ export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; open
               {lead ? (
                 <div class="kv">
                   <span>Warning ends</span>
-                  <strong>{lead.expires ? hm(lead.expires) : "Not stated, see official warning"}</strong>
+                  <strong>{lead.expires ? hm(lead.expires) : "Not stated"}</strong>
                 </div>
               ) : null}
               {w.error ? <p role="alert">{w.error}</p> : null}
