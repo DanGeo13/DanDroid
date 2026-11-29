@@ -7,7 +7,7 @@ const ampUrl = "https://secure.amp.com.au/public/login/#/";
 type Status = "handed-off" | "scheduled";
 type Handoff = { dueDate: string; status: Status };
 const history = collection<Record<string, Handoff>>("payday-handoffs", {});
-type Review = { at: number; dueDate: string; cardId: string; approved: boolean };
+type Review = { at: number; dueDate: string; cardId: string; approved: boolean; amountCents: number; title: string };
 const reviews = new Map<string, Review>();
 const reviewMs = 10 * 60_000;
 
@@ -46,7 +46,7 @@ export function startReview(key: string, input: { dueDate?: unknown; payee?: unk
     "Open My AMP to enter the payment yourself.",
   ].join("\n");
   const request = requestOneTimeApproval(bot.id, "Open My AMP for this bill", detail, AbortSignal.timeout(reviewMs));
-  const review = { at: Date.now(), dueDate: expense.dueDate, cardId: request.cardId, approved: false };
+  const review = { at: Date.now(), dueDate: expense.dueDate, cardId: request.cardId, approved: false, amountCents: expense.amountCents, title: expense.title };
   reviews.set(key, review);
   const expiry = setTimeout(() => {
     if (reviews.get(key) === review) cancelReview(key);
@@ -64,9 +64,9 @@ export function startReview(key: string, input: { dueDate?: unknown; payee?: unk
 }
 
 export function reviewStatus(key: string, dueDate: unknown) {
-  bill(key, dueDate);
+  const expense = bill(key, dueDate);
   const review = reviews.get(key);
-  return { approved: Boolean(review?.approved && review.dueDate === dueDate && Date.now() - review.at < reviewMs) };
+  return { approved: Boolean(review?.approved && review.amountCents === expense.amountCents && review.title === expense.title && review.dueDate === dueDate && Date.now() - review.at < reviewMs) };
 }
 
 function saveStatus(key: string, dueDate: string, status: Status) {

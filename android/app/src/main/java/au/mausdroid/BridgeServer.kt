@@ -86,7 +86,7 @@ class BridgeServer(
                     ok()
                 }
                 "/open-url" -> {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(body.getString("url"))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    ExternalBrowser.open(ctx, Uri.parse(body.getString("url")))
                     ok()
                 }
                 "/tailscale/start" -> { tailscale.start(body.optString("hostname"), body.optString("authKey")); ok() }
