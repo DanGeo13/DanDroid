@@ -86,6 +86,8 @@ async function main() {
   const { ensureImprover, startImprover } = await import("./improve.ts");
   await step("improver", () => ensureImprover());
   await step("scheduler", () => startScheduler());
+  const { startPaydayReminders } = await import("./payday-reminders.ts");
+  await step("tracker-reminders", () => startPaydayReminders());
   await step("improver-reveal", () => startImprover());
   await step("website", () => startRelayClient());
   const ts = settings().tailscale;

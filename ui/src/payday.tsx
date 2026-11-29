@@ -6,17 +6,24 @@ import { IconArrow, IconBack, IconDoc } from "./icons.tsx";
 type Pay = { amountCents: number; firstPayDate: string; cycleDays: number };
 type Expense = { id: string; title: string; kind: "bill" | "maintenance"; amountCents: number; nextDueDate: string | null; frequency: string };
 type Goal = { id: string; title: string; targetCents: number; savedCents: number; perPayCents: number | null; dueDate: string; expenseId?: string; entries: { id: string; amountCents: number; date: string }[] };
-type Overview = { pay: Pay | null; nextPayDate: string | null; leftCents: number | null; recurringCents: number; oneOffCents: number; savingCents: number; expenses: Expense[]; goals: Goal[] };
+type Reminder = { expenseId: string; dueDate: string; at: string };
+type Overview = { reminders?: Reminder[]; pay: Pay | null; nextPayDate: string | null; leftCents: number | null; recurringCents: number; oneOffCents: number; savingCents: number; expenses: Expense[]; goals: Goal[] };
 type Edit = "pay" | "expense" | "goal" | { goal: Goal };
 
 const frequencies = { once: "Once", weekly: "Weekly", fortnightly: "Fortnightly", monthly: "Monthly", quarterly: "Quarterly", yearly: "Yearly" };
 const currency = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" });
 const dollars = (cents: number) => currency.format(cents / 100);
 const dateLabel = (date: string) => new Date(date + "T12:00:00").toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
-function todayDate() {
-  const date = new Date();
+function localDate(date: Date) {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+const todayDate = () => localDate(new Date());
+function reminderInputDate(at?: string) {
+  const date = at ? new Date(at) : new Date(Date.now() + 60 * 60_000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${localDate(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function cents(value: FormDataEntryValue | null) {
@@ -121,9 +128,10 @@ function TrackerForm({ edit, data, busy, onCancel, onSave }: { edit: Edit; data:
   </form>;
 }
 
-export function PaydayTracker({ onBack }: { onBack: () => void }) {
+export function PaydayTracker({ onBack, expenseId }: { onBack: () => void; expenseId?: string }) {
   const { data, error, load } = useOverview();
-  const [tab, setTab] = useState("Payday");
+  const [tab, setTab] = useState(expenseId ? "Bills & maintenance" : "Payday");
+  const [reminding, setReminding] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
@@ -134,6 +142,7 @@ export function PaydayTracker({ onBack }: { onBack: () => void }) {
   function open(edit: Edit | null) {
     setFailure("");
     setConfirmExpense(null);
+    setReminding(null);
     entry.current = null;
     setEdit(edit);
   }
@@ -169,6 +178,10 @@ export function PaydayTracker({ onBack }: { onBack: () => void }) {
     });
   }
 
+  useEffect(() => {
+    if (expenseId && data) document.getElementById(`expense-${expenseId}`)?.scrollIntoView({ block: "nearest" });
+  }, [data, expenseId]);
+
   return <>
     <Header title="Tracker" onBack={onBack} />
     <div class="page payday-page">
@@ -195,7 +208,10 @@ export function PaydayTracker({ onBack }: { onBack: () => void }) {
         ) : tab === "Bills & maintenance" ? (
           <section class="section">
             <h2>Upcoming bills &amp; maintenance</h2>
-            {openExpenses(data.expenses).map((expense) => <div class="payday-expense" key={expense.id}>
+            {openExpenses(data.expenses).map((expense) => {
+              const reminder = data.reminders?.find((item) => item.expenseId === expense.id && item.dueDate === expense.nextDueDate);
+              const path = `payday/expenses/${expense.id}/reminder`;
+              return <div class="payday-expense" key={expense.id} id={`expense-${expense.id}`}>
               <div class="payday-line"><div><strong>{expense.title}</strong><small>{dateLabel(expense.nextDueDate!)} · {expense.kind === "bill" ? "Bill" : "Maintenance"}</small></div><strong>{dollars(expense.amountCents)}</strong></div>
               {confirmExpense === expense.id ? <>
                 <p>Confirm {expense.title} due {dateLabel(expense.nextDueDate!)} as {expense.kind === "bill" ? "paid" : "done"}?</p>
@@ -203,8 +219,30 @@ export function PaydayTracker({ onBack }: { onBack: () => void }) {
                   <button class="btn" disabled={busy} onClick={() => void save(() => api(`payday/expenses/${expense.id}/complete`, { body: { dueDate: expense.nextDueDate } }))}>{expense.kind === "bill" ? "Confirm paid" : "Confirm done"}</button>
                   <button class="btn secondary" disabled={busy} onClick={() => setConfirmExpense(null)}>Cancel</button>
                 </div>
-              </> : <button class="btn secondary" disabled={busy} onClick={() => { setFailure(""); setConfirmExpense(expense.id); }}>{expense.kind === "bill" ? "Mark paid" : "Mark done"}</button>}
-            </div>)}
+              </> : <>
+                {reminder ? <p class="help">Reminder set for {new Date(reminder.at).toLocaleString("en-AU")}</p> : null}
+                {reminding === expense.id ? <form onSubmit={(event) => {
+                  event.preventDefault();
+                  const selected = new FormData(event.currentTarget).get("remindAt");
+                  void save(async () => {
+                    const when = new Date(String(selected));
+                    if (!Number.isFinite(when.getTime()) || when.getTime() <= Date.now()) throw new Error("Choose a reminder time in the future.");
+                    return api(path, { body: { dueDate: expense.nextDueDate, at: when.toISOString() } });
+                  });
+                }}>
+                  <Field name="remindAt" label="Reminder date and time"><input id="remindAt" name="remindAt" type="datetime-local" defaultValue={reminderInputDate(reminder?.at)} required /></Field>
+                  <div class="payday-actions">
+                    <button class="btn" disabled={busy}>Set reminder</button>
+                    <button type="button" class="btn secondary" disabled={busy} onClick={() => setReminding(null)}>Cancel</button>
+                    {reminder ? <button type="button" class="btn secondary" disabled={busy} onClick={() => void save(() => api(path, { method: "DELETE", body: { dueDate: expense.nextDueDate } }))}>Remove reminder</button> : null}
+                  </div>
+                </form> : <div class="payday-actions">
+                  <button class="btn secondary" disabled={busy} onClick={() => { open(null); setReminding(expense.id); }}>{reminder ? "Change reminder" : "Remind me"}</button>
+                  <button class="btn secondary" disabled={busy} onClick={() => { open(null); setConfirmExpense(expense.id); }}>{expense.kind === "bill" ? "Mark paid" : "Mark done"}</button>
+                </div>}
+              </>}
+            </div>;
+            })}
             {!openExpenses(data.expenses).length ? <p>No outstanding expenses.</p> : null}
             <button class="btn" disabled={busy} onClick={() => open("expense")}>Add an expense</button>
           </section>
