@@ -11,7 +11,7 @@ const email = (s: unknown) => typeof s === "string" && /^[a-z0-9.!#$%&'*+/=?^_`{
 export function emailImportStatus() { return { ...state.get(), processed: state.get().processed.length }; }
 export async function configureEmailImport(raw: any) {
   if (running) throw new PaydayInputError("Wait for the current email check to finish.", 409);
-  const mailbox = email(raw?.mailbox), sender = email(raw?.sender);
+  const mailbox = email(raw?.mailbox), sender = email(raw?.sender ?? "no-reply@frollo.com.au");
   if (!mailbox || !sender || typeof raw?.accountId !== "string" || typeof raw?.enabled !== "boolean") throw new PaydayInputError("Choose the connected mailbox, exact export sender and on/off setting.");
   const domain = sender.split("@")[1];
   if (!["frollo.com.au", "frollo.us"].some(d => domain === d || domain.endsWith("." + d))) throw new PaydayInputError("Use the original Frollo export sender, not a forwarded email.");
