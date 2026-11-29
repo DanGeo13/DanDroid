@@ -41,6 +41,7 @@ import * as brief from "./brief.ts";
 import * as audio from "./audio-overview.ts";
 import * as rd from "./reply-desk.ts";
 import * as res from "./resources.ts";
+import * as payday from "./payday.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
@@ -439,6 +440,13 @@ route("POST", "/api/replies/:id/whatsapp", async (req, [id]) => (await rd.openWh
 route("POST", "/api/replies/:id/copied", async (req, [id]) => (await rd.copied(id, String(req.body?.text ?? "")), json({ ok: true })));
 
 // Resources: links and documents, by keyword; archived ones still searchable.
+route("GET", "/api/payday", () => json(payday.overview()));
+route("POST", "/api/payday/settings", (req) => json(payday.setPay(req.body)));
+route("POST", "/api/payday/expenses", (req) => json(payday.addExpense(req.body), 201));
+route("POST", "/api/payday/expenses/:id/complete", (req, [id]) => json(payday.completeExpense(id, req.body)));
+route("POST", "/api/payday/goals", (req) => json(payday.addGoal(req.body), 201));
+route("POST", "/api/payday/goals/:id/entries", (req, [id]) => json(payday.addEntry(id, req.body), 201));
+
 route("GET", "/api/resources", (req) => json({ items: res.listResources({ query: req.query.get("q") ?? undefined, keyword: req.query.get("keyword") ?? undefined, archived: req.query.get("archived") === "1" ? true : req.query.get("archived") === "all" ? "all" : false }), keywords: res.keywordGroups(req.query.get("archived") === "1") }));
 route("POST", "/api/resources", (req) => json(res.saveResource(req.body ?? {})));
 route("POST", "/api/resources/delete", async (req) => json(await res.deleteResources({ ids: req.body?.ids, keyword: req.body?.keyword, query: req.body?.query })));
@@ -913,7 +921,7 @@ export async function handle(req: Req): Promise<Res> {
     }
     return json({ error: "Not found" }, 404);
   } catch (e) {
-    const status = e instanceof HttpError ? e.status : 500;
+    const status = e instanceof HttpError || e instanceof payday.PaydayInputError ? e.status : 500;
     return json({ error: errorText(e) }, status);
   }
 }
