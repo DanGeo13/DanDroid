@@ -14,7 +14,7 @@ Records successful message identities only after import. Retrying after an inter
 
 ## Still required before rollout
 
-A setup/status screen or integration with the existing routine tools is not yet built. Configure and test through the authenticated API in development first. Verify the actual export sender, Composio MIME/profile/attachment response shapes, and a real message in the intended mailbox. Unsupported responses stop with an error; do not infer success from a successful Gmail connection.
+Tracker → Imports provides mailbox connection selection, an email address field, sender, an opt-in hourly switch, Save settings, Check emails now, Refresh status and Stop email checks. Stop works even after the Gmail connection is revoked. Selecting a connection does not enable anything until settings are saved. Unsaved changes disable Check emails now. Verify the Composio MIME/profile/attachment response shapes, and a real message in the intended mailbox. Unsupported responses stop with an error; do not infer success from a successful Gmail connection.
 
 Test on the phone before enabling periodic checks. The hourly timer needs DanDroid's engine to be running; it is not a guaranteed Android wake alarm. Frollo export-screen automation and unlock handoff remain separate, unverified work. This feature consumes export emails; it does not request new exports.
 

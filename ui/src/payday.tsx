@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
+import { FrolloImport } from "./frollo.tsx";
 import { CardView } from "./chat.tsx";
 import type { Card } from "./types.ts";
 import { IconArrow, IconBack, IconBell, IconCalendar, IconCloudRain, IconDoc, IconRing } from "./icons.tsx";
@@ -266,11 +267,11 @@ export function PaydayTracker({ onBack, expenseId }: { onBack: () => void; expen
     <Header title="Tracker" onBack={onBack} />
     <div class="page payday-page">
       <div class="tabs" aria-label="Tracker sections">
-        {["Payday", "Bills & maintenance", "Savings"].map((label) => <button key={label} class={tab === label ? "tab on" : "tab"} aria-pressed={tab === label} disabled={busy} onClick={() => { setTab(label); open(null); }}>{label}</button>)}
+        {["Payday", "Bills & maintenance", "Savings", "Imports"].map((label) => <button key={label} class={tab === label ? "tab on" : "tab"} aria-pressed={tab === label} disabled={busy} onClick={() => { setTab(label); open(null); }}>{label}</button>)}
       </div>
       {error || !data ? <Status error={error} load={load} /> : <>
         {failure ? <p role="alert">{failure}</p> : null}
-        {edit ? <TrackerForm key={typeof edit === "string" ? edit : edit.goal.id} edit={edit} data={data} busy={busy} onCancel={() => open(null)} onSave={submit} /> : tab === "Payday" ? (
+        {tab === "Imports" ? <FrolloImport /> : edit ? <TrackerForm key={typeof edit === "string" ? edit : edit.goal.id} edit={edit} data={data} busy={busy} onCancel={() => open(null)} onSave={submit} /> : tab === "Payday" ? (
           <section class="section">
             <h2>Payday budget</h2>
             {data.pay && data.leftCents !== null ? <>

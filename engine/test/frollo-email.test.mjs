@@ -38,7 +38,8 @@ test('Frollo email checks pin the mailbox, verify original sender, import once a
  messageId='newer';timestamp+=2000;
  assert.equal((await e.call(path+'/check','POST',{})).data.imported,1);
  assert.equal((await e.call('/api/payday/transactions/summary')).data.confirmedSpendingCents,9900);
- assert.equal((await e.call(path,'PUT',{...setup,accountId:'right',enabled:false})).status,200);
+ c.state.accounts=[]; // Stopping must work even after Gmail disconnects.
+ assert.equal((await e.call(path,'DELETE')).status,200);
  assert.equal((await e.call(path+'/check','POST',{})).data.disabled,true);
  assert.ok(!c.calls.some(x=>/SEND_EMAIL|MODIFY|TRASH/.test(x.path)));
 });
