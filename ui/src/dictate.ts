@@ -24,3 +24,47 @@ export function dictate(): Promise<string> {
     return r.text ?? "";
   });
 }
+
+export type InstructionRecordingState = "recording" | "processing" | "done" | "cancelled" | "error";
+export interface InstructionRecording {
+  finish: () => void;
+  cancel: () => void;
+}
+
+export function startInstructionRecording(report: (state: InstructionRecordingState, value: string | null) => void): InstructionRecording | undefined {
+  const phone = window as typeof window & {
+    MausDroidShell?: {
+      manualDictationAvailable?: () => boolean;
+      startInstructionDictation: (id: string) => void;
+      finishInstructionDictation: (id: string) => void;
+      cancelInstructionDictation: (id: string) => void;
+    };
+    mausdroidInstructionDictation?: (id: string, state: InstructionRecordingState, value: string | null) => void;
+  };
+  const shell = phone.MausDroidShell;
+  if (!shell?.manualDictationAvailable?.()) return undefined;
+  if (phone.mausdroidInstructionDictation) throw new Error("Finish your current recording first.");
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const clear = () => {
+    if (phone.mausdroidInstructionDictation === receive) delete phone.mausdroidInstructionDictation;
+  };
+  const receive = (receivedId: string, state: InstructionRecordingState, value: string | null) => {
+    if (receivedId !== id) return;
+    if (state !== "recording" && state !== "processing") clear();
+    report(state, value);
+  };
+  phone.mausdroidInstructionDictation = receive;
+  try {
+    shell.startInstructionDictation(id);
+  } catch (e) {
+    clear();
+    throw e;
+  }
+  return {
+    finish: () => shell.finishInstructionDictation(id),
+    cancel: () => {
+      clear();
+      shell.cancelInstructionDictation(id);
+    },
+  };
+}
