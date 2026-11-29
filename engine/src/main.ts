@@ -88,6 +88,8 @@ async function main() {
   await step("scheduler", () => startScheduler());
   const { startCommitmentSync } = await import("./calendar-commitments.ts");
   await step("calendar-commitments", () => startCommitmentSync());
+  const { startPaydayReminders } = await import("./payday-reminders.ts");
+  await step("tracker-reminders", () => startPaydayReminders());
   await step("improver-reveal", () => startImprover());
   await step("website", () => startRelayClient());
   const ts = settings().tailscale;

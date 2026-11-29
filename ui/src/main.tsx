@@ -29,7 +29,7 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday" } | { kind: "arrange" };
+type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" };
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -197,6 +197,7 @@ function Home({ poll }: { poll: boolean }) {
       if (link.startsWith("call:")) setView({ kind: "call", callId: link.slice(5) });
       if (link.startsWith("improve:")) setView({ kind: "improve" });
       if (link.startsWith("replydesk:")) setView({ kind: "replydesk", id: link.slice(10) || undefined });
+      if (link.startsWith("payday:")) setView({ kind: "payday", expenseId: link.slice(7) || undefined });
       if (link.startsWith("resources:")) setView({ kind: "resources" });
     };
     // The Android app hands over shared files (already saved) and text.
@@ -416,7 +417,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "arrange" ? (
           <ArrangeTime onBack={goBack} openSettings={() => setView({ kind: "settings", tab: "Connected apps" })} />
         ) : view.kind === "payday" ? (
-          <PaydayTracker onBack={goBack} />
+          <PaydayTracker key={view.expenseId ?? "tracker"} onBack={goBack} expenseId={view.expenseId} />
         ) : view.kind === "resources" ? (
           <Resources onBack={goBack} />
         ) : view.kind === "improve" ? (

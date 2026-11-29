@@ -40,7 +40,7 @@ export type Tier = "act" | "info" | "log";
 const LOG_TYPES = new Set(["phone-notification", "share", "staff-update", "app-event"]);
 export function tierOf(a: Pick<Alert, "type" | "priority" | "cardId">): Tier {
   if (LOG_TYPES.has(a.type)) return "log";
-  if (a.cardId || a.type === "approval" || a.type === "reply-desk" || a.priority === "high") return "act";
+  if (a.cardId || a.type === "approval" || a.type === "reply-desk" || a.type === "payday-reminder" || a.priority === "high") return "act";
   if (a.priority === "low") return "log";
   if (a.type === "call") return "act"; // a missed call from a bot
   return "info";
@@ -79,6 +79,8 @@ export interface AlertInput {
   link?: string;
   /** Record and trigger routines, but don't show a phone notification. */
   silentRecord?: boolean;
+  /** Recover the same alert after a scheduler restart, even if it was read. */
+  durableEvent?: boolean;
 }
 
 export async function notifyUser(a: AlertInput) {
@@ -98,13 +100,18 @@ export async function notifyUser(a: AlertInput) {
     link: a.link,
   };
   alert.tier = tierOf(alert);
+  if (a.durableEvent && alert.eventId) {
+    const previous = alerts.get().find((row) => row.eventId === alert.eventId);
+    if (previous) return withTier(previous);
+  }
   // The same thing again while the first is still unread: no second alert or buzz.
   const dupe = alerts.get().find((x) => !x.read && x.title === alert.title && x.body === alert.body && Date.now() - new Date(x.at).getTime() < 6 * 3600_000);
-  if (dupe && !alert.cardId) return withTier(dupe);
+  if (dupe && !alert.cardId && !a.durableEvent) return withTier(dupe);
   alerts.update((l) => {
     l.push(alert);
     if (l.length > 500) l.splice(0, l.length - 500);
   });
+  if (a.durableEvent) alerts.flush();
   emit("alert", { alert });
   for (const l of alertListeners) {
     try {

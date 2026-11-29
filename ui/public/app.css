@@ -407,3 +407,6 @@ html, body { overflow: hidden; }
 .arrange-page .card pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; }
 .arrange-page .card .btn { min-height: 3rem; }
 .arrange-inputs { border: 0; padding: 0; margin: 0; min-width: 0; }
+.payday-payment { margin: .65rem 0; }
+.payday-payment .card pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; }
+.payday-payment .card .btn { min-height: 3rem; }
