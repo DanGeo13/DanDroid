@@ -16,6 +16,9 @@ const hm = (iso: string) => {
   return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")}${d.getHours() < 12 ? " am" : " pm"}`;
 };
 const shortName = (title: string) => title.replace(/\s+for\s+.*$/i, "");
+const isToday = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
+/** "9:30 am", or "Tomorrow 9:30 am" for a plan that isn't today. */
+const when = (iso: string) => (isToday(iso) ? hm(iso) : `Tomorrow ${hm(iso)}`);
 const confidenceLabel = { confirmed: "confirmed", likely: "likely", unknown: "to confirm" } as const;
 const fail = (e: unknown) => toast(`Couldn't do that: ${(e as Error).message}`);
 
@@ -390,7 +393,7 @@ export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; open
               <section class="section" key={x.id}>
                 <h2>{w.affecting.length > 1 ? `Related plans · ${shortName(x.title)}` : "Related plans"}</h2>
                 {x.related.map((r) => (
-                  <SignRow key={r.key} icon={<IconRing />} title={`${r.key.startsWith("home:") ? "All day" : hm(r.start)} · ${r.title}`} note={r.place} onClick={openPlaces} />
+                  <SignRow key={r.key} icon={<IconRing />} title={`${r.key.startsWith("home:") ? "All day" : when(r.start)} · ${r.title}`} note={r.place} onClick={openPlaces} />
                 ))}
               </section>
             ))}
@@ -424,7 +427,7 @@ export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; open
               <section class="section">
                 <h2>Tomorrow</h2>
                 {w.tomorrow.map((r) => (
-                  <SignRow key={r.key} icon={<IconRing />} title={`${hm(r.start)} · ${r.title}`} note={`${r.place} · checked again ${w.enabled ? "every hour" : "when you tap Check now"}`} onClick={openPlaces} />
+                  <SignRow key={r.key} icon={<IconRing />} title={`${hm(r.start)} · ${r.title}`} note={w.affecting.some((x) => x.related.some((y) => y.key === r.key)) ? `${r.place} · in the current warning area` : `${r.place} · checked again ${w.enabled ? "every hour" : "when you tap Check now"}`} onClick={openPlaces} />
                 ))}
               </section>
             ) : null}
