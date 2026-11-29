@@ -86,6 +86,8 @@ async function main() {
   const { ensureImprover, startImprover } = await import("./improve.ts");
   await step("improver", () => ensureImprover());
   await step("scheduler", () => startScheduler());
+  const { startWeather } = await import("./weather.ts");
+  await step("weather", () => startWeather());
   const { startCommitmentSync } = await import("./calendar-commitments.ts");
   await step("calendar-commitments", () => startCommitmentSync());
   const { startPaydayReminders } = await import("./payday-reminders.ts");

@@ -46,6 +46,8 @@ import * as res from "./resources.ts";
 import * as payday from "./payday.ts";
 import * as paydayReminders from "./payday-reminders.ts";
 import * as paydayPayments from "./payday-payments.ts";
+import * as places from "./places.ts";
+import * as weather from "./weather.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
@@ -444,6 +446,35 @@ route("POST", "/api/replies/:id/whatsapp", async (req, [id]) => (await rd.openWh
 route("POST", "/api/replies/:id/copied", async (req, [id]) => (await rd.copied(id, String(req.body?.text ?? "")), json({ ok: true })));
 
 // Resources: links and documents, by keyword; archived ones still searchable.
+// Places and weather (Stage 2). Plans come from the calendar; position is only a one-time check Dan starts.
+const placeErr = (e: unknown) => {
+  if (e instanceof places.PlaceError) throw new HttpError(400, e.message);
+  throw e;
+};
+route("GET", "/api/places", () => json({ places: places.listPlaces(), settings: places.placeSettings(), districts: places.NSW_DISTRICTS }));
+route("POST", "/api/places", (req) => { try { return json(places.savePlace(req.body), 201); } catch (e) { return placeErr(e); } });
+route("PUT", "/api/places/settings", (req) => json(places.setPlaceSettings(req.body)));
+route("PUT", "/api/places/:id", (req, [id]) => { try { return json(places.savePlace({ ...req.body, id })); } catch (e) { return placeErr(e); } });
+route("DELETE", "/api/places/:id", (_r, [id]) => (places.deletePlace(id), json({ ok: true })));
+route("GET", "/api/places/expected", async (req) => {
+  const day = req.query.get("day") === "tomorrow" ? "tomorrow" : "today";
+  const cached = places.cachedDay(day);
+  const fresh = req.query.get("refresh") === "1" || !cached || Date.now() - Date.parse(cached.checkedAt) > 15 * 60_000;
+  return json(fresh ? await places.expectedDay(day) : cached);
+});
+route("POST", "/api/places/venue", (req) => { try { places.confirmVenue(String(req.body?.key ?? ""), req.body ?? {}); return json({ ok: true }); } catch (e) { return placeErr(e); } });
+route("POST", "/api/places/check-location", async (req) => {
+  const r = await location.getLocation("Places: check location once", 60_000);
+  if (r.error || typeof r.latitude !== "number" || typeof r.longitude !== "number") return json({ ok: false, problem: location.describeLocationError(r) ?? "The phone couldn't get a location." });
+  if (req.body?.saveTo) {
+    try { places.setPlacePosition(String(req.body.saveTo), r.latitude, r.longitude); } catch (e) { return placeErr(e); }
+  }
+  const at = places.placeAt(r.latitude, r.longitude);
+  return json({ ok: true, at: at ? { id: at.id, name: at.name } : null, accuracy_m: r.accuracy_m ?? null, savedTo: req.body?.saveTo ?? null });
+});
+route("GET", "/api/weather", () => json(weather.weatherView()));
+route("POST", "/api/weather/refresh", async () => json(await weather.checkWeather()));
+route("PUT", "/api/weather/settings", (req) => json(weather.setWeatherEnabled(req.body?.enabled !== false)));
 route("GET", "/api/payday", () => json({ ...payday.overview(), reminders: paydayReminders.reminders(), payments: paydayPayments.paymentStatuses() }));
 route("POST", "/api/payday/settings", (req) => json(payday.setPay(req.body)));
 route("POST", "/api/payday/expenses", (req) => json(payday.addExpense(req.body), 201));

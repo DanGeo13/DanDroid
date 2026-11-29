@@ -1,0 +1,406 @@
+import { useEffect, useState } from "preact/hooks";
+import { api } from "./api.ts";
+import { toast } from "./actions.tsx";
+import { IconArrow, IconBack, IconBell, IconGlobe, IconPlus } from "./icons.tsx";
+
+type Stop = { key: string; start: string; title: string; venue?: string; place?: { id: string; name: string; district?: string }; confidence: "confirmed" | "likely" | "unknown"; ambiguous?: string[]; note: string; home?: boolean; calendar?: string };
+type Day = { day: "today" | "tomorrow"; date: string; stops: Stop[]; checkedAt: string; unchecked: string[]; problem?: string };
+type Place = { id: string; name: string; aliases: string[]; address?: string; district?: string; bufferMinutes: number; lat?: number; lon?: number; home?: boolean };
+type Related = { key: string; title: string; start: string; place: string };
+type WarningView = { id: string; title: string; link: string; issued?: string; districts: string[]; related: Related[] };
+type Weather = { enabled: boolean; checkedAt: string | null; ok: boolean; error?: string; stale: boolean; placesWithDistrict: number; affecting: WarningView[]; other: WarningView[]; sourceUrl: string };
+
+const hm = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")}${d.getHours() < 12 ? " am" : " pm"}`;
+};
+const shortName = (title: string) => title.replace(/\s+for\s+.*$/i, "");
+
+function Header({ title, sub, onBack }: { title: string; sub: string; onBack: () => void }) {
+  return (
+    <div class="topbar">
+      <button class="icon-btn" onClick={onBack} aria-label="Back">
+        <IconBack />
+      </button>
+      <h1>
+        <span>
+          {title}
+          <span class="sub">{sub}</span>
+        </span>
+      </h1>
+    </div>
+  );
+}
+
+/** Places: where your calendar says you'll be, venues to confirm, saved places and a one-time location check. */
+export function Places({ onBack, openWeather }: { onBack: () => void; openWeather: () => void }) {
+  const [day, setDay] = useState<"today" | "tomorrow">("today");
+  const [data, setData] = useState<Day | null>(null);
+  const [places, setPlaces] = useState<{ places: Place[]; districts: string[] } | null>(null);
+  const [editing, setEditing] = useState<Place | "new" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [located, setLocated] = useState<string>("");
+  const loadDay = (refresh = false) => void api<Day>(`places/expected?day=${day}${refresh ? "&refresh=1" : ""}`).then(setData).catch((e) => setData({ day, date: "", stops: [], checkedAt: "", unchecked: [], problem: (e as Error).message }));
+  const loadPlaces = () => void api("places").then(setPlaces).catch(() => {});
+  useEffect(() => loadDay(), [day]);
+  useEffect(loadPlaces, []);
+  const toConfirm = (data?.stops ?? []).filter((s) => !s.home && (s.ambiguous?.length || s.confidence === "unknown"));
+  const choose = async (stop: Stop, value: { placeId?: string; venue?: string }) => {
+    setBusy(true);
+    try {
+      await api("places/venue", { body: { key: stop.key, ...value } });
+      toast("Venue saved");
+      loadDay();
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const checkOnce = async (saveTo?: string) => {
+    setBusy(true);
+    try {
+      const r = await api("places/check-location", { body: saveTo ? { saveTo } : {} });
+      setLocated(!r.ok ? r.problem : saveTo ? "Saved this position for the place." : r.at ? `You're at ${r.at.name}.` : "You're not at a saved place.");
+      if (saveTo) loadPlaces();
+    } catch (e) {
+      setLocated((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Header title="Places" sub="Based on events in your calendar" onBack={onBack} />
+      <div class="page plan-page">
+        <div class="seg" role="tablist" aria-label="Day">
+          {(["today", "tomorrow"] as const).map((d) => (
+            <button role="tab" aria-selected={day === d} class={day === d ? "on" : ""} onClick={() => setDay(d)}>
+              {d === "today" ? "Today" : "Tomorrow"}
+            </button>
+          ))}
+        </div>
+
+        <section class="section">
+          <h2>Expected locations</h2>
+          {!data ? (
+            <p class="muted" role="status">Reading your calendar…</p>
+          ) : data.problem ? (
+            <p role="alert">{data.problem}</p>
+          ) : !data.stops.length ? (
+            <p class="muted">Nothing with a time in your calendar {day === "today" ? "today" : "tomorrow"}.</p>
+          ) : (
+            <ol class="timeline">
+              {data.stops.map((s) => (
+                <li key={s.key} class={s.confidence}>
+                  <span class="t">{s.home ? "" : hm(s.start)}</span>
+                  <span class="mark" aria-hidden="true" />
+                  <span class="what">
+                    <strong>{s.home ? s.title : s.place?.name && s.place.name !== s.title ? `${s.title} · ${s.place.name}` : s.title}</strong>
+                    <small>
+                      {s.venue && !s.place ? `${s.venue} · ` : ""}
+                      {s.note}
+                      {s.confidence === "unknown" && !s.home ? " · to confirm" : ""}
+                    </small>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {data?.unchecked?.length ? <p class="help">Couldn't fully read: {data.unchecked.join(", ")}. Some plans may be missing.</p> : null}
+          {data?.checkedAt ? (
+            <button class="linkish" onClick={() => loadDay(true)}>
+              Checked {hm(data.checkedAt)} · check again
+            </button>
+          ) : null}
+        </section>
+
+        {toConfirm.length ? (
+          <section class="section">
+            <h2>Venue to confirm</h2>
+            {toConfirm.map((s) => (
+              <VenueChooser key={s.key} stop={s} places={places?.places ?? []} busy={busy} onChoose={(v) => choose(s, v)} />
+            ))}
+          </section>
+        ) : null}
+
+        <section class="section">
+          <div class="section-head">
+            <h2>Saved places</h2>
+            <button class="btn small" onClick={() => setEditing("new")}>
+              <IconPlus /> Add place
+            </button>
+          </div>
+          {editing ? (
+            <PlaceForm place={editing === "new" ? null : editing} districts={places?.districts ?? []} onDone={() => (setEditing(null), loadPlaces(), loadDay(true))} />
+          ) : null}
+          {!places?.places.length && !editing ? <p class="muted">Add Home and the places you go often. Give each a weather district so DanDroid can match warnings.</p> : null}
+          {places?.places.map((p) => (
+            <div class="place-row" key={p.id}>
+              <button class="place-main" onClick={() => setEditing(p)}>
+                <strong>
+                  {p.name}
+                  {p.home ? <span class="pill">Home</span> : null}
+                </strong>
+                <small>
+                  {[p.address, p.district ? `${p.district} district` : "No weather district", `${p.bufferMinutes} min buffer`, p.lat !== undefined ? "position saved" : ""].filter(Boolean).join(" · ")}
+                </small>
+              </button>
+              <button class="btn secondary small" disabled={busy} onClick={() => void checkOnce(p.id)} aria-label={`Save my current position for ${p.name}`}>
+                I'm here
+              </button>
+            </div>
+          ))}
+        </section>
+
+        <section class="section">
+          <h2>Location sharing</h2>
+          <div class="kv">
+            <span>Default</span>
+            <strong>Calendar and saved places</strong>
+          </div>
+          <p class="help">DanDroid never tracks you. Check your phone's location once when you want to know which saved place you're at.</p>
+          <button class="btn" disabled={busy} onClick={() => void checkOnce()}>
+            Check location once
+          </button>
+          {located ? (
+            <p role="status" class="located">
+              {located}
+            </p>
+          ) : null}
+        </section>
+
+        <button class="btn secondary wide" onClick={openWeather}>
+          <IconBell /> Weather warnings for these plans <IconArrow />
+        </button>
+      </div>
+    </>
+  );
+}
+
+function VenueChooser({ stop, places, busy, onChoose }: { stop: Stop; places: Place[]; busy: boolean; onChoose: (v: { placeId?: string; venue?: string }) => void }) {
+  const [typed, setTyped] = useState("");
+  const [placeId, setPlaceId] = useState("");
+  const byName = (n: string) => places.find((p) => p.name.toLowerCase() === n.toLowerCase());
+  return (
+    <div class="venue">
+      <strong>
+        {stop.title} · {hm(stop.start)}
+      </strong>
+      <small>{stop.note}</small>
+      {stop.ambiguous?.length ? (
+        <div class="inline" style={{ marginTop: ".45rem" }}>
+          {stop.ambiguous.map((option) => {
+            const p = byName(option);
+            return (
+              <button class="btn secondary small" disabled={busy} onClick={() => onChoose(p ? { placeId: p.id } : { venue: option })}>
+                {option}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      <div class="venue-other">
+        {places.length ? (
+          <select aria-label="Choose a saved place" value={placeId} onChange={(e) => setPlaceId((e.target as HTMLSelectElement).value)}>
+            <option value="">Choose a saved place</option>
+            {places.map((p) => (
+              <option value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        ) : null}
+        <input aria-label="Or type the venue" placeholder="Or type the venue" value={typed} maxLength={200} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} />
+        <button class="btn small" disabled={busy || (!placeId && !typed.trim())} onClick={() => onChoose(placeId ? { placeId } : { venue: typed.trim() })}>
+          Choose venue
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PlaceForm({ place, districts, onDone }: { place: Place | null; districts: string[]; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const save = async (form: HTMLFormElement) => {
+    const f = new FormData(form);
+    setBusy(true);
+    try {
+      const body = { name: f.get("name"), aliases: f.get("aliases"), address: f.get("address"), district: f.get("district") || undefined, bufferMinutes: Number(f.get("buffer") || 10), home: f.get("home") === "on" };
+      await api(place ? `places/${place.id}` : "places", { method: place ? "PUT" : "POST", body });
+      toast("Place saved");
+      onDone();
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!place || !confirm(`Remove ${place.name}?`)) return;
+    await api(`places/${place.id}`, { method: "DELETE" }).catch(() => {});
+    onDone();
+  };
+  return (
+    <form class="place-form" onSubmit={(e) => (e.preventDefault(), void save(e.currentTarget))}>
+      <div class="field">
+        <label for="pl-name">Name</label>
+        <input id="pl-name" name="name" required maxLength={80} value={place?.name ?? ""} placeholder="Home, School, Gym…" />
+      </div>
+      <div class="field">
+        <label for="pl-aliases">Other names your calendar uses (optional)</label>
+        <input id="pl-aliases" name="aliases" maxLength={300} value={place?.aliases.join(", ") ?? ""} placeholder="work, staff room" />
+      </div>
+      <div class="field">
+        <label for="pl-address">Address (optional)</label>
+        <input id="pl-address" name="address" maxLength={200} value={place?.address ?? ""} />
+      </div>
+      <div class="field">
+        <label for="pl-district">Weather district</label>
+        <select id="pl-district" name="district" value={place?.district ?? ""}>
+          <option value="">Not set (no weather warnings)</option>
+          {districts.map((d) => (
+            <option value={d}>{d}</option>
+          ))}
+        </select>
+      </div>
+      <div class="field">
+        <label for="pl-buffer">Minutes to park and walk in</label>
+        <input id="pl-buffer" name="buffer" type="number" min={0} max={120} value={place?.bufferMinutes ?? 10} />
+      </div>
+      <label class="toggle">
+        <span>This is home (where days start)</span>
+        <input type="checkbox" name="home" checked={Boolean(place?.home)} />
+      </label>
+      <div class="inline" style={{ marginTop: ".6rem" }}>
+        <button class="btn" disabled={busy}>
+          Save place
+        </button>
+        <button type="button" class="btn secondary" disabled={busy} onClick={onDone}>
+          Cancel
+        </button>
+        {place ? (
+          <button type="button" class="btn secondary" disabled={busy} onClick={() => void remove()}>
+            Remove
+          </button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+/** Weather: Bureau of Meteorology warnings that overlap places in your plans. */
+export function WeatherScreen({ onBack, openPlaces }: { onBack: () => void; openPlaces: () => void }) {
+  const [w, setW] = useState<Weather | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => void api<Weather>("weather").then(setW).catch(() => {});
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      setW(await api<Weather>("weather/refresh", { body: {} }));
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+  const lead = w?.affecting[0];
+  return (
+    <>
+      <Header title="Weather" sub="Warnings for places in your plans" onBack={onBack} />
+      <div class="page plan-page">
+        {!w ? (
+          <p class="muted" role="status">Loading…</p>
+        ) : (
+          <>
+            {lead ? (
+              <a class="callout" href={lead.link} target="_blank" rel="noopener">
+                <span class="sq">
+                  <IconBell />
+                </span>
+                <span class="what">
+                  <b>{shortName(lead.title)}</b>
+                  <span class="status">Warning · {lead.related.length === 1 ? "1 plan" : `${lead.related.length} plans`}</span>
+                  <span>Official warning area includes {[...new Set(lead.related.map((r) => r.place))].join(", ")}</span>
+                </span>
+                <span class="go">
+                  <IconArrow />
+                </span>
+              </a>
+            ) : (
+              <div class="callout calm" role="status">
+                <span class="what">
+                  <b>{!w.checkedAt ? "Not checked yet" : w.stale ? "Warnings unknown right now" : "No warnings for your plans"}</b>
+                  <span>{!w.checkedAt ? "Tap Check now." : w.stale ? "The last check failed or is old. This isn't an all clear." : "For the places in your plans over the next 24 hours."}</span>
+                </span>
+              </div>
+            )}
+
+            {w.affecting.map((x) => (
+              <section class="section" key={x.id}>
+                <h2>{shortName(x.title)}</h2>
+                <p class="help">{x.title}</p>
+                {x.related.map((r) => (
+                  <div class="payday-line" key={r.key}>
+                    <div>
+                      <strong>
+                        {r.key.startsWith("home:") ? "All day" : hm(r.start)} · {r.title}
+                      </strong>
+                      <small>{r.place}</small>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            ))}
+
+            <section class="section">
+              <h2>Bureau of Meteorology</h2>
+              <div class="kv">
+                <span>Checked</span>
+                <strong>{w.checkedAt ? hm(w.checkedAt) : "Not yet"}</strong>
+              </div>
+              {w.error ? <p role="alert">{w.error}</p> : null}
+              {w.stale && w.checkedAt ? <p class="help">This check is out of date, so warnings are unknown.</p> : null}
+              <div class="inline">
+                <a class="btn" href={lead?.link ?? w.sourceUrl} target="_blank" rel="noopener">
+                  <IconGlobe /> Read official warnings
+                </a>
+                <button class="btn secondary" disabled={busy} onClick={() => void refresh()}>
+                  {busy ? "Checking…" : "Check now"}
+                </button>
+              </div>
+              <p class="help">Warnings from the Bureau of Meteorology's NSW feed. Always follow the official warning.</p>
+            </section>
+
+            {w.placesWithDistrict === 0 ? (
+              <section class="section">
+                <h2>Add a weather district</h2>
+                <p class="help">Give your saved places a weather district so DanDroid can match warnings to your plans.</p>
+                <button class="btn secondary" onClick={openPlaces}>
+                  Open places
+                </button>
+              </section>
+            ) : null}
+
+            {w.other.length ? (
+              <section class="section">
+                <h2>Other NSW warnings</h2>
+                {w.other.slice(0, 8).map((x) => (
+                  <a class="plain-row" key={x.id} href={x.link} target="_blank" rel="noopener">
+                    {x.title}
+                  </a>
+                ))}
+              </section>
+            ) : null}
+
+            <label class="toggle">
+              <span>Check warnings every hour</span>
+              <input type="checkbox" checked={w.enabled} onChange={(e) => void api<Weather>("weather/settings", { method: "PUT", body: { enabled: (e.target as HTMLInputElement).checked } }).then(setW)} />
+            </label>
+          </>
+        )}
+      </div>
+    </>
+  );
+}

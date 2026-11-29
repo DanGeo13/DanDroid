@@ -14,6 +14,7 @@ import { ReplyDesk } from "./reply.tsx";
 import { ArrangeTime } from "./arrange.tsx";
 import { PaydayTracker, Today } from "./payday.tsx";
 import { Resources } from "./resources.tsx";
+import { Places, WeatherScreen } from "./places.tsx";
 import { Alerts } from "./alerts.tsx";
 
 applyAppearance(loadAppearance());
@@ -29,7 +30,7 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" };
+type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" };
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -198,6 +199,8 @@ function Home({ poll }: { poll: boolean }) {
       if (link.startsWith("improve:")) setView({ kind: "improve" });
       if (link.startsWith("replydesk:")) setView({ kind: "replydesk", id: link.slice(10) || undefined });
       if (link.startsWith("payday:")) setView({ kind: "payday", expenseId: link.slice(7) || undefined });
+      if (link.startsWith("weather:")) setView({ kind: "weather" });
+      if (link.startsWith("places:")) setView({ kind: "places" });
       if (link.startsWith("resources:")) setView({ kind: "resources" });
     };
     // The Android app hands over shared files (already saved) and text.
@@ -358,11 +361,11 @@ function Home({ poll }: { poll: boolean }) {
 
         </div>
         <nav class="signnav" aria-label="Main">
-          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
+          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
             <IconInbox />
             Home
           </button>
-          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
+          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
             <IconCalendar />
             Today
           </button>
@@ -413,7 +416,11 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "alerts" ? (
           <Alerts onBack={goBack} openLink={(link) => (window as any).mausdroidLink(link)} openBot={(id) => setView({ kind: "chat", botId: id })} openSettings={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "today" ? (
-          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} />
+          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} openPlaces={() => setView({ kind: "places" })} openWeather={() => setView({ kind: "weather" })} />
+        ) : view.kind === "places" ? (
+          <Places onBack={goBack} openWeather={() => setView({ kind: "weather" })} />
+        ) : view.kind === "weather" ? (
+          <WeatherScreen onBack={goBack} openPlaces={() => setView({ kind: "places" })} />
         ) : view.kind === "arrange" ? (
           <ArrangeTime onBack={goBack} openSettings={() => setView({ kind: "settings", tab: "Connected apps" })} />
         ) : view.kind === "payday" ? (
