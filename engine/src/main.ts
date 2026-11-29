@@ -92,6 +92,8 @@ async function main() {
   await step("calendar-commitments", () => startCommitmentSync());
   const { startPaydayReminders } = await import("./payday-reminders.ts");
   await step("tracker-reminders", () => startPaydayReminders());
+  const { startExportEmailChecks } = await import("./frollo-email.ts");
+  await step("frollo-email", () => startExportEmailChecks());
   await step("improver-reveal", () => startImprover());
   await step("website", () => startRelayClient());
   const ts = settings().tailscale;

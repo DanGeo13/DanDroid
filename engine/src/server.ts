@@ -45,6 +45,7 @@ import * as rd from "./reply-desk.ts";
 import * as res from "./resources.ts";
 import * as payday from "./payday.ts";
 import * as frollo from "./frollo-import.ts";
+import * as frolloEmail from "./frollo-email.ts";
 import * as paydayReminders from "./payday-reminders.ts";
 import * as paydayPayments from "./payday-payments.ts";
 import * as places from "./places.ts";
@@ -476,6 +477,9 @@ route("POST", "/api/places/check-location", async (req) => {
 route("GET", "/api/weather", () => json(weather.weatherView()));
 route("POST", "/api/weather/refresh", async () => json(await weather.checkWeather()));
 route("PUT", "/api/weather/settings", (req) => json(weather.setWeatherEnabled(req.body?.enabled !== false)));
+route("GET", "/api/payday/transactions/email", () => json(frolloEmail.emailImportStatus()));
+route("PUT", "/api/payday/transactions/email", async (req) => json(await frolloEmail.configureEmailImport(req.body)));
+route("POST", "/api/payday/transactions/email/check", async () => json(await frolloEmail.checkExportEmails()));
 route("POST", "/api/payday/transactions/import", (req) => {
   if (req.body?.commit !== undefined && typeof req.body.commit !== "boolean") throw new payday.PaydayInputError("Commit must be true or false.");
   return json(frollo.importFrollo(req.body?.csv, req.body?.commit === true));

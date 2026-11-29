@@ -1,0 +1,21 @@
+# Frollo export email ingestion (draft)
+
+Builds on the CSV importer. Configuration lives locally, not in the repository. Disabled by default. Uses the existing Composio Gmail connection; no new provider or API subscription is added. Existing provider quotas still apply.
+
+Authenticated API:
+
+- GET /api/payday/transactions/email: setup, processed count, last check and generic error status.
+- PUT /api/payday/transactions/email: {accountId, mailbox, sender, enabled}. Verifies the active connection and Gmail profile against the exact mailbox. Sender must be the original Frollo address on frollo.com.au or frollo.us (including subdomains). Other legitimate sender domains require review before support is added.
+- POST /api/payday/transactions/email/check: bounded check now. When enabled, the engine also checks hourly while running. No checks occur without configuration. No messages are sent, marked read, archived or deleted.
+
+Searches original-sender CSV messages from the past 30 days, up to 5 pages of 20. Requires full MIME headers, exact From address, first Gmail Authentication-Results with matching DMARC pass, valid internalDate and one transactions_YYYYMMDD.csv MIME attachment. Imports only validated CSVs. Attachment download supports inline base64url or provider-returned HTTPS storage URLs on selected hosts, with redirects rejected, timeout and size limits. Links in email bodies are never followed.
+
+Records successful message identities only after import. Retrying after an interrupted checkpoint is safe because CSV imports are idempotent. Each transaction stores its source email timestamp, preventing a late older export from overwriting newer imported values. The account ID scopes processed-message identities.
+
+## Still required before rollout
+
+A setup/status screen or integration with the existing routine tools is not yet built. Configure and test through the authenticated API in development first. Verify the actual export sender, Composio MIME/profile/attachment response shapes, and a real message in the intended mailbox. Unsupported responses stop with an error; do not infer success from a successful Gmail connection.
+
+Test on the phone before enabling periodic checks. The hourly timer needs DanDroid's engine to be running; it is not a guaranteed Android wake alarm. Frollo export-screen automation and unlock handoff remain separate, unverified work. This feature consumes export emails; it does not request new exports.
+
+No user mailbox addresses or actual bank exports are committed. Integration tests use fictional mailbox data and a fake provider. No live mailbox configuration or production activation is performed by this PR.

@@ -1,0 +1,141 @@
+import { createHash } from "node:crypto";
+import { argsFor, executeTool, listConnections } from "./composio.ts";
+import { collection } from "./store.ts";
+import { importFrollo } from "./frollo-import.ts";
+import { PaydayInputError } from "./payday.ts";
+
+type Setup = { accountId: string; mailbox: string; sender: string; enabled: boolean };
+const state = collection<{ setup: Setup | null; processed: string[]; lastCheck: string | null; problem: string | null }>("frollo-email", { setup: null, processed: [], lastCheck: null, problem: null });
+const limit = 10 * 1024 * 1024;
+const email = (s: unknown) => typeof s === "string" && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(s) ? s.toLowerCase() : null;
+export function emailImportStatus() { return { ...state.get(), processed: state.get().processed.length }; }
+export async function configureEmailImport(raw: any) {
+  if (running) throw new PaydayInputError("Wait for the current email check to finish.", 409);
+  const mailbox = email(raw?.mailbox), sender = email(raw?.sender);
+  if (!mailbox || !sender || typeof raw?.accountId !== "string" || typeof raw?.enabled !== "boolean") throw new PaydayInputError("Choose the connected mailbox, exact export sender and on/off setting.");
+  const domain = sender.split("@")[1];
+  if (!["frollo.com.au", "frollo.us"].some(d => domain === d || domain.endsWith("." + d))) throw new PaydayInputError("Use the original Frollo export sender, not a forwarded email.");
+  const connections = await listConnections();
+  if (!connections.some((a: any) => a.id === raw.accountId && a.toolkit === "gmail" && a.status === "ACTIVE")) throw new PaydayInputError("Choose an active Gmail connection.");
+  const profile = await executeTool("GMAIL_GET_PROFILE", await argsFor("GMAIL_GET_PROFILE", { user: { names: ["user_id", "userId"], value: "me" } }), raw.accountId);
+  if (String(profile.emailAddress ?? profile.email_address ?? "").toLowerCase() !== mailbox) throw new PaydayInputError("The connected Gmail profile does not match the export mailbox.");
+  state.set({ ...state.get(), setup: { accountId: raw.accountId, mailbox, sender, enabled: raw.enabled }, problem: null });
+  state.flush();
+  return emailImportStatus();
+}
+function headers(message: any) {
+  const list = message.payload?.headers ?? message.headers;
+  if (!Array.isArray(list)) throw new Error("Gmail did not return full message headers.");
+  return list as { name: string; value: string }[];
+}
+function verifyMessage(message: any, sender: string) {
+  const hs = headers(message);
+  const from = hs.find(h => h.name.toLowerCase() === "from")?.value ?? "";
+  const address = /<([^<>]+)>/.exec(from)?.[1] ?? from.trim();
+  if (address.toLowerCase() !== sender) throw new Error("Export sender does not match.");
+  const domain = sender.split("@")[1];
+  // Use the first Gmail authentication result; never accept a later forged pass.
+  const auth = hs.find(h => h.name.toLowerCase() === "authentication-results" && /^mx\.google\.com\s*;/i.test(h.value))?.value ?? "";
+  const authenticated = /(?:^|;)\s*dmarc=pass\b[^;]*\bheader\.from=([^\s;]+)/i.exec(auth)?.[1]?.toLowerCase();
+  if (authenticated !== domain) throw new Error("Gmail has not verified the Frollo sender (DMARC).");
+}
+function attachments(part: any): any[] {
+  if (!part || typeof part !== "object") return [];
+  return [...(part.filename && /^transactions_\d{8}\.csv$/i.test(part.filename) ? [part] : []), ...(Array.isArray(part.parts) ? part.parts.flatMap(attachments) : [])];
+}
+async function attachmentText(data: any) {
+  if (typeof data?.data === "string") {
+    if (data.data.length > Math.ceil(limit * 4 / 3) + 8 || !/^[a-zA-Z0-9_+\/-]*={0,2}$/.test(data.data)) throw new Error("Invalid or oversized attachment.");
+    const bytes = Buffer.from(data.data, "base64url");
+    if (bytes.length > limit) throw new Error("Export exceeds 10 MB.");
+    return bytes.toString("utf8");
+  }
+  // Only provider-returned file URLs are accepted, never links from message text.
+  const link = data?.download_url ?? data?.s3url ?? data?.s3_url;
+  if (typeof link !== "string") throw new Error("Gmail attachment response is unsupported. Export was not imported.");
+  const url = new URL(link);
+  if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") || !/(?:^|\.)(?:amazonaws\.com|blob\.core\.windows\.net|composio\.dev)$/.test(url.hostname)) throw new Error("Untrusted attachment download host.");
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
+  if (!response.ok || !response.body) throw new Error("Export download failed.");
+  const chunks: Uint8Array[] = []; let size = 0;
+  for await (const chunk of response.body as any) {
+    size += chunk.length;
+    if (size > limit) throw new Error("Export exceeds 10 MB.");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+let running: Promise<any> | null = null;
+export function checkExportEmails() {
+  if (running) return running;
+  running = check().finally(() => { running = null; });
+  return running;
+}
+async function check() {
+  const setup = state.get().setup;
+  if (!setup?.enabled) return { imported: 0, disabled: true };
+  let imported = 0;
+  try {
+    // Reverify account identity every run; aliases are not mailbox identity.
+    const profile = await executeTool("GMAIL_GET_PROFILE", await argsFor("GMAIL_GET_PROFILE", { user: { names: ["user_id", "userId"], value: "me" } }), setup.accountId);
+    if (String(profile.emailAddress ?? profile.email_address ?? "").toLowerCase() !== setup.mailbox) throw new Error("Export mailbox identity changed. Reconfigure the connection.");
+    let page: string | undefined;
+    const pages = new Set<string>();
+    const candidates: any[] = [];
+    for (let count = 0; count < 5; count++) {
+      const args = await argsFor("GMAIL_FETCH_EMAILS", {
+        user: { names: ["user_id", "userId"], value: "me" },
+        query: { names: ["query", "q"], value: `from:${setup.sender} has:attachment filename:csv newer_than:30d -in:spam -in:trash` },
+        max: { names: ["max_results", "maxResults"], value: 20 },
+        page: { names: ["page_token", "pageToken"], value: page },
+      });
+      if (!args.query && !args.q) throw new Error("Gmail search schema is unsupported.");
+      const result = await executeTool("GMAIL_FETCH_EMAILS", args, setup.accountId);
+      const messages = result.messages ?? result.emails;
+      if (!Array.isArray(messages)) throw new Error("Gmail search response is unsupported.");
+      candidates.push(...messages);
+      page = result.nextPageToken ?? result.next_page_token;
+      if (!page || !messages.length) break;
+      if (pages.has(page)) throw new Error("Gmail returned a repeated page token.");
+      pages.add(page);
+    }
+      for (const candidate of candidates.sort((a, b) => Number(a.internalDate ?? 0) - Number(b.internalDate ?? 0))) {
+        const messageId = candidate.messageId ?? candidate.message_id ?? candidate.id;
+        if (typeof messageId !== "string" || !messageId) continue;
+        const key = createHash("sha256").update(JSON.stringify([setup.accountId, messageId])).digest("hex");
+        if (state.get().processed.includes(key)) continue;
+        const message = await executeTool("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", await argsFor("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", {
+          user: { names: ["user_id", "userId"], value: "me" }, id: { names: ["message_id", "messageId"], value: messageId }, format: { names: ["format"], value: "full" },
+        }), setup.accountId);
+        verifyMessage(message, setup.sender);
+        const sourceAt = Number(message.internalDate);
+        if (!Number.isSafeInteger(sourceAt) || sourceAt <= 0) throw new Error("Gmail did not return the export message timestamp.");
+        const parts = attachments(message.payload);
+        if (parts.length !== 1) throw new Error("Expected exactly one Frollo transaction CSV attachment.");
+        const part = parts[0];
+        if (part.body?.size > limit) throw new Error("Export exceeds 10 MB.");
+        const attachmentId = part.body?.attachmentId ?? part.body?.attachment_id;
+        if (typeof part.body?.data !== "string" && !attachmentId) throw new Error("Gmail did not return an attachment identifier.");
+        const data = typeof part.body?.data === "string" ? part.body : await executeTool("GMAIL_GET_ATTACHMENT", await argsFor("GMAIL_GET_ATTACHMENT", {
+          user: { names: ["user_id", "userId"], value: "me" }, message: { names: ["message_id", "messageId"], value: messageId }, attachment: { names: ["attachment_id", "attachmentId"], value: attachmentId }, filename: { names: ["file_name", "filename"], value: part.filename },
+        }), setup.accountId);
+        if (typeof part.body?.data !== "string" && !attachmentId) throw new Error("Gmail did not return an attachment identifier.");
+        importFrollo(await attachmentText(data), true, sourceAt);
+        state.set({ ...state.get(), processed: [...state.get().processed, key].slice(-10_000) });
+        state.flush(); imported++;
+      }
+    state.set({ ...state.get(), lastCheck: new Date().toISOString(), problem: null });
+    state.flush();
+    return { imported };
+  } catch {
+    state.set({ ...state.get(), lastCheck: new Date().toISOString(), problem: "Frollo email check failed. Check mailbox, sender verification and attachment support, then retry." });
+    state.flush();
+    throw new PaydayInputError(state.get().problem!, 409);
+  }
+}
+let timer: NodeJS.Timeout | undefined;
+export function startExportEmailChecks() {
+  if (timer) return;
+  timer = setInterval(() => { void checkExportEmails().catch(() => {}); }, 60 * 60_000);
+  timer.unref();
+}
