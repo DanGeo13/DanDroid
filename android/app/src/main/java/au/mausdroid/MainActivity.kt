@@ -36,12 +36,17 @@ import java.net.URL
 class MainActivity : Activity() {
     companion object {
         private const val DICTATE = 4712
+        private const val INSTRUCTION_MIC = 4713
         const val PICK_FILES = 41
     }
 
     private lateinit var web: WebView
     private var pendingBot: String? = null
     private var loaded = false
+
+    private var waitingForInstructionMic: String? = null
+    private var instructionScreenVisible = false
+    private val instructionDictation by lazy { InstructionDictation(this, ::reportInstructionDictation) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,6 +99,10 @@ class MainActivity : Activity() {
                 // Links in chats open in your normal browser.
                 startActivity(Intent(Intent.ACTION_VIEW, u))
                 return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                if (loaded) stopInstructionDictation()
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -271,6 +280,14 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == INSTRUCTION_MIC) {
+            val id = waitingForInstructionMic ?: return
+            waitingForInstructionMic = null
+            if (!instructionScreenVisible) reportInstructionDictation(id, "cancelled", null)
+            else if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) instructionDictation.start(id)
+            else reportInstructionPermission(id)
+            return
+        }
         if (requestCode != 12) return
         val granted = grantResults.any { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
         val canAskAgain = shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_FINE_LOCATION)
@@ -337,6 +354,30 @@ class MainActivity : Activity() {
                 }
             }
             return true
+        }
+
+        @JavascriptInterface
+        fun manualDictationAvailable(): Boolean = InstructionDictation.available(this@MainActivity)
+
+        @JavascriptInterface
+        fun startInstructionDictation(id: String) = runOnUiThread {
+            if (!instructionScreenVisible) {
+                reportInstructionDictation(id, "cancelled", null)
+            } else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                instructionDictation.start(id)
+            } else if (waitingForInstructionMic == null) {
+                waitingForInstructionMic = id
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), INSTRUCTION_MIC)
+            } else reportInstructionPermission(id)
+        }
+
+        @JavascriptInterface
+        fun finishInstructionDictation(id: String) = runOnUiThread { instructionDictation.finish(id) }
+
+        @JavascriptInterface
+        fun cancelInstructionDictation(id: String) = runOnUiThread {
+            if (waitingForInstructionMic == id) waitingForInstructionMic = null
+            instructionDictation.cancel(id)
         }
 
         /** Google's speech pop-up; the words come back through window.mausdroidDictation(text, error). */
@@ -458,6 +499,35 @@ class MainActivity : Activity() {
             lastBackAt = now
             Toast.makeText(this, "Press back again to leave — your bots keep working", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun reportInstructionDictation(id: String, state: String, value: String?) {
+        val quote = org.json.JSONObject::quote
+        val payload = value?.let(quote) ?: "null"
+        web.evaluateJavascript(
+            "window.mausdroidInstructionDictation && window.mausdroidInstructionDictation(${quote(id)}, ${quote(state)}, $payload)",
+            null,
+        )
+    }
+
+    private fun reportInstructionPermission(id: String) =
+        reportInstructionDictation(id, "error", "Allow microphone access for DanDroid in Android settings.")
+
+    private fun stopInstructionDictation() {
+        waitingForInstructionMic?.let { id -> reportInstructionDictation(id, "cancelled", null) }
+        waitingForInstructionMic = null
+        instructionDictation.cancel()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        instructionScreenVisible = true
+    }
+
+    override fun onStop() {
+        instructionScreenVisible = false
+        stopInstructionDictation()
+        super.onStop()
     }
 
     override fun onResume() {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
-import { dictate } from "./dictate.ts";
+import { dictate, startInstructionRecording, type InstructionRecording } from "./dictate.ts";
 import { IconBack } from "./icons.tsx";
 import { ResponseActions, copyText, toast } from "./actions.tsx";
 
@@ -31,7 +31,10 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
   const [snooze, setSnooze] = useState(false);
   const [remindAt, setRemindAt] = useState("");
   const [direction, setDirection] = useState("");
-  const [listening, setListening] = useState(false);
+  const [listening, setListening] = useState<"starting" | "recording" | "processing" | "legacy" | null>(null);
+  const recording = useRef<InstructionRecording>();
+  const [dictationFailed, setDictationFailed] = useState(false);
+  useEffect(() => () => recording.current?.cancel(), []);
   const [draftError, setDraftError] = useState("");
   const tried = useRef<string>();
   const requestDrafts = async (automatic = false, mode?: "revise" | "new") => {
@@ -108,16 +111,38 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
       void requestDrafts();
     }
   };
-  const speakDirection = async () => {
-    setListening(true);
+  const appendDirection = (words: string) => {
+    if (words.trim()) setDirection((previous) => [previous, words.trim()].filter(Boolean).join(" "));
+  };
+  const speakDirection = async (usePhoneDictation = false) => {
+    setListening("starting");
+    if (!usePhoneDictation) setDictationFailed(false);
     try {
-      const words = (await dictate()).trim();
-      if (words) setDirection((previous) => [previous, words].filter(Boolean).join(" "));
+      recording.current = usePhoneDictation ? undefined : startInstructionRecording((state, value) => {
+        if (state === "recording" || state === "processing") {
+          setListening(state);
+          return;
+        }
+        recording.current = undefined;
+        setListening(null);
+        if (state === "done" && value) appendDirection(value);
+        if (state === "error") {
+          setDictationFailed(true);
+          if (value) toast(value);
+        }
+      });
+      if (recording.current) return;
+      setListening("legacy");
+      appendDirection(await dictate());
     } catch (e) {
       toast((e as Error).message);
-    } finally {
-      setListening(false);
     }
+    setListening(null);
+  };
+  const cancelRecording = () => {
+    recording.current?.cancel();
+    recording.current = undefined;
+    setListening(null);
   };
   const setReminder = (body: { snooze: string } | { until: string }) => act("remind", async () => {
     await api(`replies/${id}/mark`, { body: { status: "snoozed", ...body } });
@@ -143,7 +168,7 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
             <button class="btn secondary" disabled={Boolean(busy)} onClick={draft}>{busy === "draft" ? "Drafting…" : "Drafts"}</button>
             <button class="btn secondary" disabled={Boolean(busy) || it.status === "handled"} onClick={handled}>Handled</button>
             <button class="btn secondary" disabled={Boolean(busy)} aria-expanded={snooze} onClick={() => setSnooze(!snooze)}>Remind me</button>
-            <button class="btn secondary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Details</button>
+            <button class="btn secondary" aria-expanded={expanded} disabled={Boolean(listening)} onClick={() => setExpanded(!expanded)}>Details</button>
           </div>
           {!expanded ? <div class="reply-card-preview">{preview}</div> : null}
         </>
@@ -213,12 +238,22 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
             <label class="field">How should the reply change?
               <textarea rows={2} value={direction} placeholder="Make it shorter, or suggest a different time" onInput={(e) => setDirection(e.currentTarget.value)} />
             </label>
+            {listening && listening !== "legacy" ? (
+              <div role="status">
+                <p class="help">{listening === "starting" ? "Opening the microphone…" : listening === "recording" ? "Recording for up to 2 minutes. Tap Done when you’ve finished." : "Transcribing your instructions…"}</p>
+                <div class="reply-buttons">
+                  <button class="btn" disabled={listening !== "recording"} onClick={() => recording.current?.finish()}>Done</button>
+                  <button class="btn secondary" onClick={cancelRecording}>Cancel</button>
+                </div>
+              </div>
+            ) : null}
             <div class="reply-buttons">
-              <button class="btn secondary small" disabled={listening || Boolean(busy)} onClick={() => void speakDirection()}>
+              {!listening || listening === "legacy" ? <button class="btn secondary small" disabled={Boolean(listening) || Boolean(busy)} onClick={() => void speakDirection()}>
                 {listening ? "Listening…" : "Speak instructions"}
-              </button>
-              <button class="btn secondary small" disabled={!text.trim() || !direction.trim() || Boolean(busy)} onClick={() => void requestDrafts(false, "revise")}>Refine reply</button>
-              <button class="btn secondary small" disabled={Boolean(busy)} onClick={() => void requestDrafts(false, "new")}>Try a different reply</button>
+              </button> : null}
+              {dictationFailed && !listening ? <button class="btn secondary small" disabled={Boolean(busy)} onClick={() => void speakDirection(true)}>Use phone dictation</button> : null}
+              <button class="btn secondary small" disabled={!text.trim() || !direction.trim() || Boolean(busy) || Boolean(listening)} onClick={() => void requestDrafts(false, "revise")}>Refine reply</button>
+              <button class="btn secondary small" disabled={Boolean(busy) || Boolean(listening)} onClick={() => void requestDrafts(false, "new")}>Try a different reply</button>
             </div>
           </div>
           {it.source?.kind === "email" ? (
