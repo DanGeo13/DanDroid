@@ -3,7 +3,8 @@ import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
 import { CardView } from "./chat.tsx";
 import type { Card } from "./types.ts";
-import { IconArrow, IconBack, IconCalendar, IconDoc } from "./icons.tsx";
+import { IconArrow, IconBack, IconBell, IconCalendar, IconCloudRain, IconDoc, IconRing } from "./icons.tsx";
+import { SignRow } from "./places.tsx";
 
 type Pay = { amountCents: number; firstPayDate: string; cycleDays: number };
 type Expense = { id: string; title: string; kind: "bill" | "maintenance"; amountCents: number; nextDueDate: string | null; frequency: string };
@@ -67,8 +68,15 @@ function Status({ error, load }: { error: string; load: () => void }) {
 
 const openExpenses = (expenses: Expense[]) => expenses.filter((expense) => expense.nextDueDate !== null).sort((a, b) => a.nextDueDate!.localeCompare(b.nextDueDate!));
 
-export function Today({ onBack, openTracker, openArrange }: { onBack: () => void; openTracker: () => void; openArrange: () => void }) {
+export function Today({ onBack, openTracker, openArrange, openPlaces, openWeather }: { onBack: () => void; openTracker: () => void; openArrange: () => void; openPlaces: () => void; openWeather: () => void }) {
   const { data, error, load } = useOverview();
+  const [warning, setWarning] = useState<{ title: string; places: string[]; plans: number } | null>(null);
+  useEffect(() => {
+    void api("weather").then((w) => {
+      const x = w?.affecting?.[0];
+      setWarning(x ? { title: String(x.title).replace(/\s+for\s+.*$/i, ""), places: [...new Set<string>(x.related.map((r: any) => r.place))], plans: x.related.length } : null);
+    }).catch(() => {});
+  }, []);
   const upcoming: { title: string; date: string; amountCents?: number }[] = [];
   const next = data && openExpenses(data.expenses)[0];
   if (next?.nextDueDate) upcoming.push({ title: next.title, date: next.nextDueDate, amountCents: next.amountCents });
@@ -78,6 +86,11 @@ export function Today({ onBack, openTracker, openArrange }: { onBack: () => void
     <Header title="Today" onBack={onBack} />
     <div class="page payday-page">
       <p class="muted payday-date">{new Date().toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "long" })}</p>
+      {warning ? <button class="callout" onClick={openWeather}>
+        <span class="sq"><IconBell /></span>
+        <span class="what"><b>{warning.title}</b><span class="status">Weather · {warning.plans === 1 ? "1 plan" : `${warning.plans} plans`}</span><span>Near {warning.places.join(", ")}</span></span>
+        <span class="go"><IconArrow /></span>
+      </button> : null}
       <section class="section">
         <h2>Coming up</h2>
         {error || !data ? <Status error={error} load={load} /> : <>
@@ -88,10 +101,12 @@ export function Today({ onBack, openTracker, openArrange }: { onBack: () => void
           {!next ? <p>No upcoming bills or maintenance.</p> : null}
         </>}
       </section>
-      <div class="payday-actions">
-        <button class="btn payday-open" onClick={openArrange}><IconCalendar /> Arrange a time <IconArrow /></button>
-        <button class="btn secondary payday-open" onClick={openTracker}><IconDoc /> Open tracker <IconArrow /></button>
-      </div>
+      <section class="section plan-links">
+        <SignRow icon={<IconCalendar />} title="Arrange a time" note="Check calendars and suggest a time" onClick={openArrange} />
+        <SignRow icon={<IconDoc />} title="Tracker" note="Bills, payday and savings" onClick={openTracker} />
+        <SignRow icon={<IconRing />} title="Places" note="Where your calendar says you'll be" onClick={openPlaces} />
+        <SignRow icon={<IconCloudRain />} title="Weather" note="Warnings for places in your plans" onClick={openWeather} />
+      </section>
     </div>
   </>;
 }
