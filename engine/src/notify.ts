@@ -40,7 +40,7 @@ export type Tier = "act" | "info" | "log";
 const LOG_TYPES = new Set(["phone-notification", "share", "staff-update", "app-event"]);
 export function tierOf(a: Pick<Alert, "type" | "priority" | "cardId">): Tier {
   if (LOG_TYPES.has(a.type)) return "log";
-  if (a.cardId || a.type === "approval" || a.type === "reply-desk" || a.type === "payday-reminder" || a.priority === "high") return "act";
+  if (a.cardId || a.type === "approval" || a.type === "reply-desk" || a.type === "payday-reminder" || a.type === "usage-limit" || a.priority === "high") return "act";
   if (a.priority === "low") return "log";
   if (a.type === "call") return "act"; // a missed call from a bot
   return "info";
