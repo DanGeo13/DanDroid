@@ -477,3 +477,16 @@ html, body { overflow: hidden; }
 .payday-page .plan-links { margin-bottom: .8rem; }
 .kv > span { flex: none; }
 .kv > strong { text-align: right; }
+
+/* Jobs view */
+.job-card { padding: .7rem .8rem; }
+.job-card h3 { margin: .25rem 0; }
+.job-card p { margin: .25rem 0; font-size: .88rem; }
+.job-meta { font-size: .78rem; color: var(--muted); }
+.job-bar { height: .35rem; border-radius: .2rem; background: var(--panel2); overflow: hidden; position: relative; margin: .4rem 0; }
+.job-bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 35%; background: var(--accent); border-radius: .2rem; animation: job-slide 1.4s ease-in-out infinite; }
+@keyframes job-slide { 0% { left: -35%; } 100% { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .job-bar::after { animation: none; left: 0; width: 100%; opacity: .5; } }
+.job-attempts { margin: .3rem 0 0; padding-left: 0; list-style: none; }
+.job-attempts li { padding: .25rem 0; border-top: 1px solid var(--panel2); font-size: .82rem; }
+.job-note { padding: .4rem .55rem; border-radius: .3rem; background: color-mix(in srgb, var(--warn) 14%, transparent); font-size: .84rem; }
