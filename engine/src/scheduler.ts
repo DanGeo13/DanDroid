@@ -4,6 +4,7 @@ import { getBot } from "./bots.ts";
 import { notifyUser, onAlert, type Alert } from "./notify.ts";
 import { describeSchedule, withTimeZone } from "./schedule.ts";
 import { clip } from "./util.ts";
+import { shortenInstructions } from "./request-size.ts";
 
 /**
  * Runs routines reliably:
@@ -39,7 +40,7 @@ function deadlineFor(r: Routine, from: Date): Date | null {
 
 function promptFor(r: Routine, run: Run, extra = "") {
   const bits = [
-    r.prompt,
+    shortenInstructions(r.prompt),
     r.schedule.conditions ? `\nOnly act if this condition holds: ${r.schedule.conditions}. If it doesn't, reply "Condition not met" and stop.` : "",
     extra,
     `\n(This is your routine "${r.title}" — ${describeSchedule(r.schedule)}. Run ${run.id}, attempt ${run.attempt}. The person is probably not watching: if there's something they should know, use notify_user; otherwise reply briefly with what you did.)`,

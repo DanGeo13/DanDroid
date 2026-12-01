@@ -19,6 +19,8 @@ import { bridge, bridgeAvailable } from "./bridge.ts";
 import type { Block, ModelTurn, Msg } from "./types.ts";
 import { noteFailure, noteUsage } from "./usage-limits.ts";
 import { toBlocks, type Attachment } from "./files.ts";
+import { logRequest, prepareRequest } from "./request-size.ts";
+import { getRun } from "./routines.ts";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
@@ -117,22 +119,6 @@ export function systemPrompt(bot: Bot, extra = ""): string {
     playbookContext(bot),
     extra,
   ].join(" ");
-}
-
-/** Keeps the model's history under a size budget, cutting only at a typed user message. */
-function trimHistory(h: Msg[], maxChars = 400_000): Msg[] {
-  const size = (m: Msg) => JSON.stringify(m).length;
-  let total = h.reduce((a, m) => a + size(m), 0);
-  let start = 0;
-  while (total > maxChars && start < h.length - 2) {
-    total -= size(h[start]);
-    start++;
-    while (start < h.length && !(h[start].role === "user" && h[start].content.some((b) => b.type === "text"))) {
-      total -= size(h[start]);
-      start++;
-    }
-  }
-  return h.slice(start);
 }
 
 async function modelTurn(p: ProviderConfig, model: string, system: string, msgs: Msg[], tools: Tool[], signal: AbortSignal, onText: (d: string) => void): Promise<ModelTurn> {
@@ -253,6 +239,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
   h.push({ role: "user", content });
   const tools = await toolsFor(bot);
   const model = bot.model ?? p.defaultModel;
+  const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
 
   for (let step = 0; step < MAX_STEPS; step++) {
     if (signal.aborted) break;
@@ -260,12 +247,18 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     emit("message", { botId: bot.id, message: reply });
     let text = "";
     let turn: ModelTurn;
+    const system = systemPrompt(bot);
+    // Count before sending: older chat is summarised if it is too big; the latest message and this turn's tool work stay as they are.
+    const req = prepareRequest({ system, history: h, tools });
+    const entry = { bot: bot.name, provider: p.id, model, routineId };
+    logRequest({ ...entry, tokens: req.tokens, outcome: req.outcome });
     try {
-      turn = await modelTurn(p, model, systemPrompt(bot), trimHistory(h), tools, signal, (d) => {
+      turn = await modelTurn(p, model, system, req.messages, req.tools.map((spec) => ({ spec }) as Tool), signal, (d) => {
         text += d;
         emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
       });
     } catch (e) {
+      if (!signal.aborted) logRequest({ ...entry, tokens: req.tokens, outcome: "failed" });
       patchMessage(bot.id, reply.id, { text: text || `⚠️ ${errorText(e)}`, status: signal.aborted ? "stopped" : "error" });
       emit("message.updated", { botId: bot.id, messageId: reply.id });
       setHistory(bot.id, h);
