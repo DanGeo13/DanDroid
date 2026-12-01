@@ -26,8 +26,8 @@ Actions → **release** → Run workflow, from `main`, channel `test` (default) 
    - an **approval code** such as `gate-2cbbf14042309ad4`. It's computed from the version, source commit, bundle
      name, size and SHA-256, destination and expected channel revision.
 
-   Nothing is signed or published. It stops if any test fails or is cancelled, if the version isn't newer, or if
-   the APK would change.
+   Nothing is signed or published. It stops if any test fails or is cancelled, or if
+   the APK would change. On the live channel it also stops if the version isn't newer than the one published.
 2. **sign**, in environment **`release-signing`** (approval 1, the artifact approval). Read the preview. Approve
    only if it's what you expect, and **paste the approval code into the approval comment**. The job then
    re-checks:
@@ -136,7 +136,10 @@ existing ungated paths before the new workflow exists on `main`.
 
    From here on, nothing but the publisher app can write the channel, and the app's key exists only behind
    approval in `update-channel`.
-6. **Delete the repository-level `MAUSDROID_UPDATE_KEY_PEM` secret.** Settings → Secrets and variables → Actions
+6. **Only if step 3 used your own copy of the key text:** GitHub never shows a saved secret again, so if this
+   secret is the only copy you can use, deleting it would leave phones unable to accept any future update. If you
+   have no copy, stop here and decide how to recover one first. **Then delete the repository-level
+   `MAUSDROID_UPDATE_KEY_PEM` secret.** Settings → Secrets and variables → Actions
    → Repository secrets. The copy in `release-signing` stays. Also delete the `ci/check-secrets` branch (its
    workflow reads secrets on every push to it).
 7. **Protect the workflow source on `main`.** New branch ruleset targeting the default branch:
@@ -177,7 +180,8 @@ repository.
 ## Acceptance test (test channel only; never against `updates`)
 
 Run it after steps 1–10. It writes only to `updates-gate-test`, signed with a temporary key made inside the run.
-The production key isn't given to test runs.
+The production key isn't given to test runs. The test channel may repeat the version already published, so no
+version bump is needed.
 
 1. Actions → release → Run workflow → branch `main`, channel **test**. Wait for *prepare*: the summary shows the
    preview and the code.
@@ -191,9 +195,10 @@ The production key isn't given to test runs.
      bundles pruned to 3
    - the record shows the code and "single-person approval"
    - `updates` is unchanged
-5. Optional: start a run from a **non-main** branch. Expected: every job is skipped or refused, and environments
-   restricted to `main` refuse it.
-6. Confirm `updates` is still at the same commit as before the test.
+5. Confirm `updates` is still at the same commit as before the test.
+
+Don't start `release` from any other branch: older branches still carry the old, ungated workflow. Steps 5 and 6 of
+the checklist leave it with no key and no write access, but there's no reason to run it.
 
 Engine builds aren't byte-for-byte reproducible, so each new run normally gets a new SHA-256 and code. That's
 intended: approval belongs to one prepared artifact.

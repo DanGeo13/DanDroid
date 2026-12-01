@@ -60,6 +60,7 @@ function world() {
   sh(work, "add", ".");
   gitc(work, "Release 0.17.15");
   sh(work, "push", "-q", channel, "HEAD:refs/heads/updates-gate-test");
+  sh(work, "push", "-q", channel, "HEAD:refs/heads/updates"); // read-only stand-in for the live channel (prepare never writes)
 
   const bundle = path.join(dir, "engine-0.17.16.zip");
   fs.writeFileSync(bundle, crypto.randomBytes(2048));
@@ -122,7 +123,10 @@ test("release gate: prepare refuses failed tests, a missing summary, a version t
   assert.throws(() => makePreview(w, { trustedKeys: [keypair().pub] }), /signature is not valid/);
   fs.writeFileSync(path.join(w.src, "version.json"), JSON.stringify({ engine: "0.17.15", apk: "0.17.4" }));
   gitc(w.src, "not newer");
-  assert.throws(() => makePreview(w, { bundlePath: w.bundle }), /not newer/);
+  const same = path.join(w.dir, "engine-0.17.15.zip");
+  fs.writeFileSync(same, "same version");
+  assert.throws(() => makePreview(w, { bundlePath: same, channel: "live" }), /not newer/, "live never repeats a version");
+  assert.equal(makePreview(w, { bundlePath: same }).version, "0.17.15", "the test channel may repeat a version for acceptance tests");
   fs.writeFileSync(path.join(w.src, "version.json"), JSON.stringify({ engine: "0.17.16", apk: "0.17.5" }));
   gitc(w.src, "apk bump");
   assert.throws(() => makePreview(w), /engine only/);

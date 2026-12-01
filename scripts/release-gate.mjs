@@ -207,7 +207,8 @@ export function prepare({ repoDir, bundlePath, tapText, channel, repository, rem
   else if (channel === "test") current = JSON.parse(JSON.parse(ch.manifestText).payload);
   else throw new Error("No trusted update key given for the live channel.");
   const currentVersion = current.engine?.version;
-  if (currentVersion && cmpVersion(v.engine, currentVersion) <= 0) throw new Error(`Engine ${v.engine} is not newer than the published ${currentVersion}. Bump version.json first.`);
+  // Live only: never re-release or go backwards. The test channel may repeat a version (acceptance tests).
+  if (channel === "live" && currentVersion && cmpVersion(v.engine, currentVersion) <= 0) throw new Error(`Engine ${v.engine} is not newer than the published ${currentVersion}. Bump version.json first.`);
   if ((current.apk?.versionName ?? null) !== (v.apk ?? null))
     throw new Error(`version.json asks for APK ${v.apk}, the channel offers ${current.apk?.versionName ?? "none"}. This gate releases the engine only; APK releases are not supported yet.`);
 
