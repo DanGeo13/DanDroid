@@ -28,4 +28,6 @@ export interface ModelRequest {
   tools: ToolSpec[];
   signal: AbortSignal;
   onText: (delta: string) => void;
+  /** Most tokens the AI may write back (sent to OpenRouter only). */
+  maxTokens?: number;
 }
