@@ -17,6 +17,7 @@ import * as composio from "./composio.ts";
 import * as skills from "./skills.ts";
 import * as routines from "./routines.ts";
 import * as improve from "./improve.ts";
+import * as jobs from "./jobs.ts";
 import * as callSession from "./call-session.ts";
 import * as share from "./share.ts";
 import * as botAdmin from "./bot-admin.ts";
@@ -907,6 +908,11 @@ route("POST", "/api/improve/:id/answer", async (req, [id]) => {
 route("POST", "/api/improve/:id/approve", async (_r, [id]) => json(await improve.approve(id)));
 route("POST", "/api/improve/:id/snooze", (_r, [id]) => json(badRequest(() => improve.snooze(id))));
 route("POST", "/api/improve/:id/dismiss", (_r, [id]) => json(badRequest(() => improve.dismiss(id))));
+// Jobs: read-only monitoring. The only writes are Jobs' own flags (On hold, Verified); nothing is started, approved or installed.
+route("GET", "/api/jobs", () => json(jobs.overview()));
+route("PUT", "/api/jobs/:key/hold", (req, [key]) => json(badRequest(() => jobs.hold(decodeURIComponent(key), String(req.body?.reason ?? "")))));
+route("DELETE", "/api/jobs/:key/hold", (_r, [key]) => json(badRequest(() => jobs.clearHold(decodeURIComponent(key)))));
+route("POST", "/api/jobs/:id/verified", (_r, [id]) => json(badRequest(() => jobs.verify(id))));
 route("GET", "/api/routines", (req) => json(routines.listRoutines(req.query.get("bot") ?? undefined).map(routines.routineDetails)));
 route("POST", "/api/routines", (req) => json(routines.routineDetails(badRequest(() => routines.createRoutine(req.body)) as routines.Routine)));
 route("PATCH", "/api/routines/:id", (req, [id]) => json(routines.routineDetails(badRequest(() => routines.updateRoutine(id, req.body ?? {})) as routines.Routine)));

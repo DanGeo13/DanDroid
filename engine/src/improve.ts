@@ -21,6 +21,7 @@ import { bridge, bridgeAvailable } from "./bridge.ts";
 import { voiceSummary } from "./voice-check.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { settings, updateSettings } from "./settings.ts";
+import * as jobLog from "./job-log.ts";
 
 /**
  * The Improver: a bot that checks DanDroid once a night (10 minutes at most,
@@ -520,6 +521,7 @@ export function dismiss(pid: string): Proposal {
   const p = getProposal(pid);
   if (!p || !["shown", "waiting", "building"].includes(p.status)) throw new Error("This suggestion is already decided.");
   if (p.build?.prNumber) void selfupdate.closeBuild(p.build.prNumber).catch(() => {});
+  if (p.status === "building") jobLog.endAttempt(pid, p.build?.attempt, "cancelled", "Dismissed by you.");
   return patch(pid, { status: "declined", decidedAt: now() })!;
 }
 
@@ -551,6 +553,7 @@ async function startCodeBuild(p: Proposal, direct: boolean): Promise<Proposal> {
     return patch(p.id, { status: "failed", decidedAt: now(), result: `Couldn't start the cloud build: ${(e as Error).message}` })!;
   }
   const out = patch(p.id, { status: "building", decidedAt: now(), build: { startedAt: now(), direct, attempt: 1, progress: "Starting", answers: [], agent }, result: `Building in the cloud: ${selfupdate.AGENT_NAMES[agent]} is making the change and running every test (usually 5–20 minutes).` })!;
+  jobLog.startAttempt(p.id, 1, out.build!.startedAt, agent);
   progressNote(out, `Started in the cloud with ${selfupdate.AGENT_NAMES[agent]} on GitHub — I'll keep you posted.`);
   watchBuilds();
   return out;
@@ -577,7 +580,9 @@ export async function answerBuild(pid: string, answers: string): Promise<Proposa
   } catch (e) {
     throw new Error(`Couldn't send the answers: ${(e as Error).message}`);
   }
+  jobLog.endAttempt(pid, p.build.attempt ?? 1, "needed-answers", `Asked for answers; carried on as round ${attempt}.`);
   const out = patch(pid, { build: { ...p.build, attempt, questions: undefined, answers: all, progress: "Carrying on with your answers", startedAt: now() } })!;
+  jobLog.startAttempt(pid, attempt, out.build!.startedAt, p.build.agent ?? codingAgent() ?? "claude");
   progressNote(out, "Got your answers — carrying on.");
   watchBuilds();
   return out;
@@ -613,9 +618,11 @@ export async function checkBuilds() {
     let st: selfupdate.BuildState;
     try {
       st = await selfupdate.buildState(p.id, p.build?.attempt ?? 1, p.title);
-    } catch {
+    } catch (e) {
+      jobLog.markCheckFailed(p.id, (e as Error).message);
       continue; // try again next time
     }
+    jobLog.markChecked(p.id);
     const build = { ...p.build!, prNumber: st.prNumber, prUrl: st.prUrl, runUrl: st.runUrl ?? p.build?.runUrl };
     if (st.state === "question") {
       if (p.build?.questions) continue; // already asked
@@ -638,17 +645,25 @@ export async function checkBuilds() {
     }
     if (st.state === "ready") {
       const auto = p.build?.direct && !settingsFile.get().askBeforeInstall;
+      jobLog.endAttempt(p.id, p.build?.attempt, "succeeded", "Built and every test passed.", { prUrl: st.prUrl, runUrl: build.runUrl });
       const ready = patch(p.id, { build: { ...build, progress: "Ready" }, status: "shown", result: "Built and every test passed." })!;
       progressNote(p, auto ? "built and every test passed — installing." : "built and every test passed — tap Install in Improvements.");
       if (auto) await installBuild(ready);
       else void notifyUser({ title: `${bot?.emoji ?? "🛠️"} Improvement ready to install`, body: p.title, botId: bot?.id, type: "improvement", link: "improve:" });
     } else if (st.state === "failed") {
+      jobLog.endAttempt(p.id, p.build?.attempt, "failed", st.detail ?? "The cloud build failed.", { runUrl: build.runUrl });
       patch(p.id, { build, status: "failed", result: st.detail ?? "The cloud build failed." });
       progressNote(p, `couldn't be built — ${st.detail ?? "the cloud build failed"}`);
       void notifyUser({ title: `${bot?.emoji ?? "🛠️"} Improvement couldn't be built`, body: `${p.title} — ${st.detail ?? ""}`.slice(0, 300), botId: bot?.id, type: "improvement", link: "improve:" });
-    } else if (st.state === "merged") patch(p.id, { build, status: "applied", result: "Installed." });
-    else if (st.state === "closed") patch(p.id, { build, status: "declined", result: "The change was closed without installing." });
+    } else if (st.state === "merged") {
+      jobLog.endAttempt(p.id, p.build?.attempt, "succeeded", "Built and merged.", { prUrl: st.prUrl });
+      patch(p.id, { build, status: "applied", result: "Installed." });
+    } else if (st.state === "closed") {
+      jobLog.endAttempt(p.id, p.build?.attempt, "cancelled", "The change was closed without installing.", { prUrl: st.prUrl });
+      patch(p.id, { build, status: "declined", result: "The change was closed without installing." });
+    }
     else if (build.runUrl !== p.build?.runUrl) patch(p.id, { build });
+    if (st.state === "building" && Date.now() - new Date(p.build!.startedAt).getTime() > 90 * 60_000) jobLog.endAttempt(p.id, p.build?.attempt, "failed", "The cloud build took longer than 90 minutes.");
     if (st.state === "building" && Date.now() - new Date(p.build!.startedAt).getTime() > 90 * 60_000) patch(p.id, { build, status: "failed", result: "The cloud build took longer than 90 minutes." });
   }
 }
@@ -698,6 +713,9 @@ export function withdraw(refs: string[]): Proposal[] {
   return hit.map((p) => ({ ...p, status: "declined" as Status }));
 }
 
+/** Each card knows its Jobs entry and how many attempts it has (the Jobs screen links back). */
+const withJob = (p: Proposal) => ({ ...p, job: { key: `imp:${p.id}`, attempts: jobLog.attemptsOf(p.id).length || (p.build ? 1 : 0) } });
+
 /** For the screen. */
 export function overview() {
   const s = settingsFile.get();
@@ -707,11 +725,11 @@ export function overview() {
     settings: s,
     bot: improverBot() ? { id: improverBot()!.id, name: improverBot()!.name, emoji: improverBot()!.emoji, model: improverBot()!.model, providerId: improverBot()!.providerId } : null,
     routine: r ? { id: r.id, enabled: r.enabled, nextRunAt: r.nextRunAt ?? null, lastResult: r.lastResult ?? null } : null,
-    shown: all.filter((p) => p.status === "shown"),
+    shown: all.filter((p) => p.status === "shown").map(withJob),
     waiting: all.filter((p) => p.status === "waiting").length,
-    history: all.filter((p) => !["shown", "waiting", "building"].includes(p.status)).slice(0, 30),
+    history: all.filter((p) => !["shown", "waiting", "building"].includes(p.status)).slice(0, 30).map(withJob),
     lastNight: listNights()[0] ?? null,
-    building: all.filter((p) => p.status === "building"),
+    building: all.filter((p) => p.status === "building").map(withJob),
     versions: selfupdate.engineVersions(),
   };
 }

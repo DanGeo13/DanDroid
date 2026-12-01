@@ -48,7 +48,20 @@ function Change({ p }: { p: any }) {
   return null;
 }
 
-function SuggestionCard({ p, onDone }: { p: any; onDone: () => void }) {
+/** Link from an Improvements card to its Jobs entry and its attempts. */
+function JobLink({ p, openJobs }: { p: any; openJobs: (key: string) => void }) {
+  if (!p.job) return null;
+  return (
+    <p class="help">
+      <a href="#" onClick={(e) => (e.preventDefault(), openJobs(p.job.key))}>
+        See in Jobs
+      </a>{" "}
+      · {p.job.attempts} {p.job.attempts === 1 ? "attempt" : "attempts"}
+    </p>
+  );
+}
+
+function SuggestionCard({ p, onDone, openJobs }: { p: any; onDone: () => void; openJobs: (key: string) => void }) {
   const [busy, setBusy] = useState(false);
   const act = async (what: "approve" | "snooze" | "dismiss") => {
     setBusy(true);
@@ -62,7 +75,7 @@ function SuggestionCard({ p, onDone }: { p: any; onDone: () => void }) {
     onDone();
   };
   return (
-    <div class="card improve-card">
+    <div class="card improve-card" id={`imp-${p.id}`}>
       <div class="inline" style={{ gap: ".4rem", flexWrap: "wrap" }}>
         <span class="pill">{AREA[p.area] ?? p.area}</span>
         <span class={`pill ${p.risk === "low" ? "ok" : p.risk === "high" ? "bad" : "warn"}`}>{p.risk} risk</span>
@@ -76,6 +89,7 @@ function SuggestionCard({ p, onDone }: { p: any; onDone: () => void }) {
       </p>
       {p.evidence ? <p class="muted" style={{ fontSize: ".8rem" }}>Evidence: {p.evidence}</p> : null}
       <Change p={p} />
+      <JobLink p={p} openJobs={openJobs} />
       {p.area === "code" && p.build?.prUrl ? (
         <p class="help">
           Built in the cloud and every test passed. <a href={p.build.prUrl} target="_blank" rel="noopener">See the changes</a>. Approve installs it; DanDroid restarts with it in a few minutes, and you can roll back below.
@@ -293,7 +307,7 @@ function Settings({ o, onDone }: { o: any; onDone: () => void }) {
 }
 
 /** One cloud build: its progress, and any questions with an answer box. */
-function BuildItem({ p, onDone }: { p: any; onDone: () => void }) {
+function BuildItem({ p, onDone, openJobs }: { p: any; onDone: () => void; openJobs: (key: string) => void }) {
   const [ans, setAns] = useState("");
   const [busy, setBusy] = useState(false);
   const send = async () => {
@@ -309,7 +323,7 @@ function BuildItem({ p, onDone }: { p: any; onDone: () => void }) {
     onDone();
   };
   return (
-    <div style={{ padding: ".4rem 0", borderBottom: "1px solid var(--panel2)" }}>
+    <div id={`imp-${p.id}`} style={{ padding: ".4rem 0", borderBottom: "1px solid var(--panel2)" }}>
       <span class={`pill ${p.build?.questions ? "bad" : "warn"}`}>{p.build?.questions ? "needs your answers" : "building"}</span> <b>{p.title}</b>{" "}
       {p.build?.runUrl ? (
         <a href={p.build.runUrl} target="_blank" rel="noopener">
@@ -320,6 +334,7 @@ function BuildItem({ p, onDone }: { p: any; onDone: () => void }) {
         {p.build?.progress ?? "Starting"} · started {when(p.build?.startedAt)}
         {p.build?.attempt > 1 ? ` · round ${p.build.attempt}` : ""}
       </div>
+      <JobLink p={p} openJobs={openJobs} />
       {p.build?.questions ? (
         <>
           <pre style={{ whiteSpace: "pre-wrap" }}>{p.build.questions}</pre>
@@ -381,7 +396,7 @@ export function Versions({ v, onDone }: { v?: EngineVersions; onDone: () => void
   );
 }
 
-export function Improve({ onBack, openBot }: { onBack: () => void; openBot: (id: string) => void }) {
+export function Improve({ onBack, openBot, openJobs, focus }: { onBack: () => void; openBot: (id: string) => void; openJobs: (key?: string) => void; focus?: string }) {
   const [o, setO] = useState<any | null>(null);
   const [mode, setMode] = useState<"view" | "settings">("view");
   const load = () => api("improve").then(setO).catch((e) => toast(`⚠️ ${(e as Error).message}`));
@@ -398,6 +413,9 @@ export function Improve({ onBack, openBot }: { onBack: () => void; openBot: (id:
       toast(`⚠️ ${(e as Error).message}`);
     }
   };
+  useEffect(() => {
+    if (o && focus) document.getElementById(`imp-${focus}`)?.scrollIntoView({ block: "start" });
+  }, [!!o, focus]);
   const revealNow = async () => {
     await api("improve/reveal", { method: "POST" }).catch(() => {});
     void load();
@@ -437,18 +455,21 @@ export function Improve({ onBack, openBot }: { onBack: () => void; openBot: (id:
                   Show now ({o.waiting} waiting)
                 </button>
               ) : null}
+              <button class="btn secondary small" onClick={() => openJobs()}>
+                Jobs
+              </button>
               {o.bot ? (
                 <button class="btn secondary small" onClick={() => openBot(o.bot.id)}>
                   Open {o.bot.name}'s chat
                 </button>
               ) : null}
             </div>
-            {o.shown.length ? o.shown.map((p: any) => <SuggestionCard p={p} onDone={load} />) : <div class="empty">No suggestions to review right now.</div>}
+            {o.shown.length ? o.shown.map((p: any) => <SuggestionCard p={p} onDone={load} openJobs={openJobs} />) : <div class="empty">No suggestions to review right now.</div>}
             {o.building?.length ? (
               <div class="section">
                 <h2>Building in the cloud</h2>
                 {o.building.map((p: any) => (
-                  <BuildItem p={p} onDone={load} />
+                  <BuildItem p={p} onDone={load} openJobs={openJobs} />
                 ))}
                 <button class="btn secondary small" onClick={async () => (await api("improve/check-builds", { body: {} }).catch(() => {}), load())}>
                   Check now
@@ -460,12 +481,13 @@ export function Improve({ onBack, openBot }: { onBack: () => void; openBot: (id:
               <div class="section">
                 <h2>Earlier</h2>
                 {o.history.map((p: any) => (
-                  <details class="row-detail">
+                  <details class="row-detail" id={`imp-${p.id}`}>
                     <summary>
                       <span class={`pill ${STATUS[p.status]?.[1] ?? ""}`}>{STATUS[p.status]?.[0] ?? p.status}</span> {p.title}
                     </summary>
                     <p class="muted">{p.change}</p>
                     {p.result ? <pre>{p.result}</pre> : null}
+                    <JobLink p={p} openJobs={openJobs} />
                   </details>
                 ))}
               </div>

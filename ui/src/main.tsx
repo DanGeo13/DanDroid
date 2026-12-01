@@ -9,6 +9,7 @@ import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
 import { Improve } from "./improve.tsx";
+import { Jobs } from "./jobs.tsx";
 import { CallScreen } from "./call.tsx";
 import { ReplyDesk } from "./reply.tsx";
 import { ArrangeTime } from "./arrange.tsx";
@@ -30,7 +31,7 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve" } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" };
+type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve"; focus?: string } | { kind: "jobs"; focus?: string } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" };
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -197,6 +198,7 @@ function Home({ poll }: { poll: boolean }) {
       else if (link.startsWith("audio:")) setView({ kind: "briefing", audioId: link.slice(6) || undefined });
       if (link.startsWith("call:")) setView({ kind: "call", callId: link.slice(5) });
       if (link.startsWith("improve:")) setView({ kind: "improve" });
+      if (link.startsWith("jobs:")) setView({ kind: "jobs" });
       if (link.startsWith("replydesk:")) setView({ kind: "replydesk", id: link.slice(10) || undefined });
       if (link.startsWith("payday:")) setView({ kind: "payday", expenseId: link.slice(7) || undefined });
       if (link.startsWith("weather:")) setView({ kind: "weather" });
@@ -428,7 +430,9 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "resources" ? (
           <Resources onBack={goBack} />
         ) : view.kind === "improve" ? (
-          <Improve onBack={() => setView({ kind: "list" })} openBot={(id) => setView({ kind: "chat", botId: id })} />
+          <Improve onBack={() => setView({ kind: "list" })} openBot={(id) => setView({ kind: "chat", botId: id })} openJobs={(key) => setView({ kind: "jobs", focus: key })} focus={view.focus} />
+        ) : view.kind === "jobs" ? (
+          <Jobs onBack={() => setView({ kind: "list" })} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
           <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "settings" ? (
