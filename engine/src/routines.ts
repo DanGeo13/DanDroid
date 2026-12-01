@@ -33,6 +33,8 @@ export interface Routine {
   deadline?: string;
   /** Minutes after a run starts when research tools stop (weekly audit: 5). */
   researchCutoffMinutes?: number;
+  /** Tools this routine's runs may be given (names; "x*" = all starting with x). Leave out for the built-in list or all of the bot's tools. */
+  allowedTools?: string[];
   /** Built-in routine (e.g. the weekly audit); only its owner bot or the person can change it. */
   system?: string;
 }

@@ -16,6 +16,7 @@ import { runRoutineNow } from "../scheduler.ts";
 import { describeSchedule } from "../schedule.ts";
 import { currentRunTags } from "../agent.ts";
 import { getRun } from "../routines.ts";
+import { filterTools, routineAllowlist } from "../request-size.ts";
 import { requestApproval } from "../approvals.ts";
 import * as calendar from "../calendar.ts";
 import * as brief from "../brief.ts";
@@ -260,6 +261,15 @@ let extraTools: Tool[] | null = null;
 /** Built-in tools plus the routine tools (built on first use). */
 const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools()])];
 
+/** While a routine run is in progress: the tools that routine needs (a smaller list, never more tools than the bot has). */
+function runAllowlist(bot: Bot): string[] | null {
+  for (const tag of currentRunTags(bot.id)) {
+    const run = getRun(tag);
+    if (run) return routineAllowlist(getRoutine(run.routineId));
+  }
+  return null;
+}
+
 export async function toolsFor(bot: Bot): Promise<Tool[]> {
   const list = allBuiltins().filter((t) => t.group === "core" || bot.tools[t.group as keyof Bot["tools"]]);
   // Only the call bot (Maus) can phone the person.
@@ -288,7 +298,7 @@ export async function toolsFor(bot: Bot): Promise<Tool[]> {
       /* Composio unreachable: the bot works without apps this turn */
     }
   }
-  return list;
+  return filterTools(list, runAllowlist(bot));
 }
 
 export function describeSkills(names: string[]): string {
