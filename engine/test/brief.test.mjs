@@ -72,3 +72,55 @@ test("School days from confirmed term dates; holidays and pupil-free days", () =
   const unset = B.dayStatus(d("2026-11-26"), { terms: [], days: [] });
   assert.equal(unset.unconfirmed, true, "assumptions are flagged");
 });
+
+// ---- Staff Update must match the current school year, term and week (mocked Drive results) ----
+const terms = { terms: [{ name: "Term 4", start: "2026-10-12", end: "2026-12-16", confirmed: true }], days: [] };
+const wk = (date, t = terms) => B.currentSchoolWeek(new Date(`${date}T08:00:00`), t);
+const file = (id, name, mod) => ({ id, name, mimeType: doc, modifiedTime: new Date(mod).toISOString(), webViewLink: `https://x/${id}` });
+
+test("Staff Update: current week is worked out from term dates, never guessed", () => {
+  assert.deepEqual(wk("2026-11-26").current, { year: 2026, term: 4, week: 7 });
+  assert.deepEqual(wk("2026-12-03").current, { year: 2026, term: 4, week: 8 });
+  assert.equal(wk("2026-11-26", { terms: [], days: [] }).current, null);
+  assert.equal(wk("2026-11-26", { terms: [{ ...terms.terms[0], confirmed: false }], days: [] }).current, null);
+  assert.equal(wk("2026-12-25").current, null, "holidays");
+});
+
+test("Staff Update: matching current update wins even when an older one was modified more recently", () => {
+  const files = [
+    file("old", "Staff Update Term 4 Week 7 2026", "2026-12-02T09:00:00Z"),
+    file("cur", "Staff Update Term 4 Week 8 2026", "2026-11-30T09:00:00Z"),
+  ];
+  const p = B.matchStaffUpdate(files, { year: 2026, term: 4, week: 8 });
+  assert.equal(p.best.id, "cur");
+  assert.equal(p.previousReference, null);
+  assert.deepEqual(p.warnings, []);
+});
+
+test("Staff Update: Week 8 missing -> null, warning names Week 8, Week 7 only as previousReference", () => {
+  const files = [file("w7", "Staff Update Term 4 Week 7 2026", "2026-11-23T09:00:00Z"), file("w6", "Staff Update Term 4 Week 6 2026", "2026-11-16T09:00:00Z")];
+  const p = B.matchStaffUpdate(files, { year: 2026, term: 4, week: 8 });
+  assert.equal(p.best, null);
+  assert.deepEqual(p.warnings, ["Staff Update for Term 4 Week 8 not found in connected sources"]);
+  assert.equal(p.previousReference.name, "Staff Update Term 4 Week 7 2026");
+  assert.deepEqual([p.previousReference.year, p.previousReference.term, p.previousReference.week], [2026, 4, 7]);
+  assert.match(p.previousReference.label, /2026 Term 4 Week 7/);
+  assert.equal(p.alternatives.length, 0);
+});
+
+test("Staff Update: wrong year, term-only, week-only and yearless titles don't match", () => {
+  const cur = { year: 2026, term: 4, week: 7 };
+  const wrongYear = B.matchStaffUpdate([file("a", "Staff Update Term 4 Week 7 2025", "2026-11-23T09:00:00Z")], cur);
+  assert.equal(wrongYear.best, null);
+  assert.equal(wrongYear.previousReference.year, 2025, "labelled with its real year");
+  for (const name of ["Staff Update Term 4 Week 6 2026", "Staff Update Term 3 Week 7 2026", "Staff Update Week 7 2026", "Staff Update T4W7"])
+    assert.equal(B.matchStaffUpdate([file("b", name, "2026-11-23T09:00:00Z")], cur).best, null, name);
+});
+
+test("Staff Update: unverifiable school week presents nothing as current and says why", () => {
+  const p = B.matchStaffUpdate([file("a", "Staff Update Term 4 Week 7 2026", "2026-11-23T09:00:00Z")], null, "No term dates are set up.");
+  assert.equal(p.best, null);
+  assert.equal(p.previousReference, null);
+  assert.match(p.warnings[0], /current school week couldn't be verified/);
+  assert.ok(!/not found in connected sources/.test(p.warnings[0]));
+});
