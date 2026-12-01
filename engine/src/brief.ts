@@ -2,7 +2,7 @@ import { argsFor, executeTool, listConnections } from "./composio.ts";
 import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { clip, id as newId, now } from "./util.ts";
-import { dayStatus, extractThursday, pickSportSheet, rankStaffUpdates, type DayStatus, type DriveFile, type TermDates } from "./brief-logic.ts";
+import { currentSchoolWeek, dayStatus, extractThursday, matchStaffUpdate, pickSportSheet, rankStaffUpdates, type DayStatus, type DriveFile, type TermDates } from "./brief-logic.ts";
 import * as calendar from "./calendar.ts";
 import { listAlerts, notifyUser } from "./notify.ts";
 import { itemAttention, listItems, replyCardPreview } from "./reply-desk.ts";
@@ -290,7 +290,8 @@ export async function prepareBrief(dateStr?: string) {
     searchStaffUpdates(prefs.staffUpdateTerms.length ? prefs.staffUpdateTerms : ["Staff Update"], new Date(date.getTime() - 21 * 86400_000)),
     readSport(prefs, day.week, termNo),
   ]);
-  const pick = rankStaffUpdates(staff.files, date, { term: termNo, week: day.week });
+  const school = currentSchoolWeek(date, terms);
+  const pick = matchStaffUpdate(staff.files, school.current, school.reason);
   warnings.push(...cal.warnings, ...staff.warnings, ...pick.warnings, ...sport.warnings);
   const dest = calendar.getDestination();
   const calendarStatus = dest ? `Events go to ${dest.name} (${dest.accountAlias})${dest.writeTest ? (dest.writeTest.ok ? " — write tested ✓" : " — write test failed") : " — not write-tested yet"}` : "No destination calendar chosen; events can only be proposed.";
@@ -310,6 +311,7 @@ export async function prepareBrief(dateStr?: string) {
     upcomingCalendar: cal.upcoming,
     staffUpdate: pick.best ? { name: pick.best.name, link: pick.best.webViewLink, modified: pick.best.modifiedTime, id: pick.best.id, account: pick.best.account } : null,
     staffUpdateAlternatives: pick.alternatives.map((f) => ({ name: f.name, link: f.webViewLink, modified: f.modifiedTime })),
+    previousReference: pick.previousReference,
     sport: sport.sport,
     notices,
     warnings,

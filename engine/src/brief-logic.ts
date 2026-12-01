@@ -104,6 +104,94 @@ export function rankStaffUpdates(files: DriveFile[], now: Date, current?: { term
   return { best: best ? strip(best) : null, alternatives: scored.filter((f) => f !== best).slice(0, 4).map(strip), warnings };
 }
 
+// ---------------- Staff Update for the current school week ----------------
+
+export interface SchoolWeek {
+  year: number;
+  term: number;
+  week: number;
+}
+
+/**
+ * The school year, term and week for a date, from confirmed Term Dates only.
+ * Returns a reason instead when it can't be verified (never guesses).
+ */
+export function currentSchoolWeek(date: Date, t: TermDates): { current: SchoolWeek | null; reason?: string } {
+  const key = ymd(date);
+  if (!t.terms.length) return { current: null, reason: "No term dates are set up." };
+  const term = t.terms.find((x) => key >= x.start && key <= x.end);
+  if (!term) return { current: null, reason: "Today isn't inside a term in your term dates." };
+  if (!term.confirmed) return { current: null, reason: `${term.name} dates aren't confirmed.` };
+  const termNo = Number(term.name.match(/\d+/)?.[0]);
+  const year = Number(term.start.slice(0, 4));
+  if (!termNo || !year) return { current: null, reason: `The term number or year couldn't be read from "${term.name}".` };
+  const week = Math.floor((parse(key).getTime() - parse(term.start).getTime()) / (7 * 86400_000)) + 1;
+  if (date.getDay() === 0 || date.getDay() === 6) return { current: null, reason: "Today is a weekend." };
+  return { current: { year, term: termNo, week } };
+}
+
+/** Year, term and week as written in a title (each undefined when absent). */
+export function staffUpdateLabel(text: string): { year?: number; term?: number; week?: number } {
+  const year = text.match(/\b(20\d{2})\b/);
+  const w = weekOf(text);
+  return { year: year ? Number(year[1]) : undefined, term: w?.term, week: w?.week };
+}
+
+const isDraftCopy = (name: string) => /copy of|draft|template|old\b/i.test(name);
+const cmpWeek = (a: SchoolWeek, b: SchoolWeek) => a.year - b.year || a.term - b.term || a.week - b.week;
+
+export interface PreviousReference {
+  name: string;
+  link?: string;
+  modified: string;
+  year: number;
+  term: number;
+  week: number;
+  label: string;
+}
+
+export interface CurrentStaffUpdatePick {
+  best: DriveFile | null;
+  alternatives: DriveFile[];
+  previousReference: PreviousReference | null;
+  warnings: string[];
+}
+
+/**
+ * The Staff Update whose year, term AND week all equal the current school week.
+ * Never falls back to an older or newer file; an older one can only come back
+ * as a labelled previousReference.
+ */
+export function matchStaffUpdate(files: DriveFile[], current: SchoolWeek | null, unverifiedReason?: string): CurrentStaffUpdatePick {
+  if (!current) {
+    return { best: null, alternatives: [], previousReference: null, warnings: [`The current school week couldn't be verified${unverifiedReason ? ` (${unverifiedReason})` : ""}, so no Staff Update was matched. Check your term dates in Morning Brief settings.`] };
+  }
+  const titled = files
+    .filter((f) => !/folder|shortcut/.test(f.mimeType) && TITLE.test(f.name))
+    .map((f) => ({ f, label: staffUpdateLabel(f.name) }));
+  const matches = titled
+    .filter(({ label: l }) => l.year === current.year && l.term === current.term && l.week === current.week)
+    .map(({ f }) => f)
+    .sort((a, b) => Number(isDraftCopy(a.name)) - Number(isDraftCopy(b.name)) || new Date(b.modifiedTime).getTime() - new Date(a.modifiedTime).getTime());
+  const best = matches[0] ?? null;
+  const warnings: string[] = [];
+  let previousReference: PreviousReference | null = null;
+  if (best) {
+    if (isDraftCopy(best.name)) warnings.push(`Only a copy or draft of the Term ${current.term} Week ${current.week} Staff Update was found ("${best.name}"); check it's the real one.`);
+  } else {
+    warnings.push(`Staff Update for Term ${current.term} Week ${current.week} not found in connected sources`);
+    const older = titled
+      .flatMap(({ f, label: l }) => (l.year && l.term && l.week && !isDraftCopy(f.name) ? [{ f, w: { year: l.year, term: l.term, week: l.week } }] : []))
+      .filter(({ w }) => cmpWeek(w, current) < 0)
+      .sort((a, b) => cmpWeek(b.w, a.w) || new Date(b.f.modifiedTime).getTime() - new Date(a.f.modifiedTime).getTime())[0];
+    if (older) {
+      const { f, w } = older;
+      previousReference = { name: f.name, link: f.webViewLink, modified: f.modifiedTime, ...w, label: `Older Staff Update: ${w.year} Term ${w.term} Week ${w.week}. Not this week's; reference only.` };
+    }
+  }
+  return { best, alternatives: matches.slice(1, 5), previousReference, warnings };
+}
+
 // ---------------- Sport matrix ----------------
 
 /** "  Copy of  Week 5 " → "week 5" (lower case, single spaces, no "Copy of"). */

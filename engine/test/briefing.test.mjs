@@ -28,9 +28,9 @@ function world() {
       GOOGLEDRIVE_FIND_FILE(a) {
         if (a.q.includes("fullText")) return { files: [{ id: "minutes", name: "Meeting minutes", mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-11-25T01:00:00Z" }] };
         return { files: [
-          { id: "su7", name: "Staff Update T4W7", mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-11-23T21:00:00Z", webViewLink: "https://docs.google.com/document/d/su7" },
-          { id: "su6", name: "Staff Update T4W6", mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-11-16T21:00:00Z" },
-          { id: "copy", name: "Copy of Staff Update T4W7", mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-11-24T21:00:00Z" },
+          { id: "su7", name: "Staff Update T4W7 2026", mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-11-23T21:00:00Z", webViewLink: "https://docs.google.com/document/d/su7" },
+          { id: "su6", name: "Staff Update T4W6 2026", mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-11-16T21:00:00Z" },
+          { id: "copy", name: "Copy of Staff Update T4W7 2026", mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-11-24T21:00:00Z" },
         ] };
       },
       GOOGLESHEETS_GET_SPREADSHEET_INFO() {
@@ -74,7 +74,7 @@ test("Morning Brief: facts, warnings, publish, approve proposals", async () => {
     const p = (await e.call("/api/brief/prepare", "POST", { date: "2026-11-26" })).data;
     assert.equal(p.day.schoolDay, true);
     assert.equal(p.day.week, 7);
-    assert.equal(p.staffUpdate.name, "Staff Update T4W7", "this week's, not last week's or a copy");
+    assert.equal(p.staffUpdate.name, "Staff Update T4W7 2026", "this week's, not last week's or a copy");
     assert.equal(p.staffUpdate.link, "https://docs.google.com/document/d/su7", "source link kept");
     assert.equal(p.sport.sheet, "Week 7");
     assert.deepEqual(p.sport.rows, [["D. Geoghegan", "Soccer - Oval"]]);
