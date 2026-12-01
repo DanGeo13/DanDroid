@@ -12,6 +12,7 @@ import { describeSkills, gate, memoryContext, toolsFor, type Tool } from "./tool
 import { playbookContext } from "./playbook.ts";
 import { accessNote, LATEST_ACCESS_UPDATE } from "./access-updates.ts";
 import { clip, errorText } from "./util.ts";
+import { outputCap, sanitiseError, ShownError, taskKind, type TaskKind } from "./output-cap.ts";
 import { config } from "./config.ts";
 import { fmtLong } from "./time.ts";
 import { mcpTokenFor } from "./mcp-server.ts";
@@ -20,7 +21,7 @@ import type { Block, ModelTurn, Msg } from "./types.ts";
 import { noteFailure, noteUsage } from "./usage-limits.ts";
 import { toBlocks, type Attachment } from "./files.ts";
 import { logRequest, prepareRequest } from "./request-size.ts";
-import { getRun } from "./routines.ts";
+import { getRoutine, getRun } from "./routines.ts";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
@@ -121,8 +122,11 @@ export function systemPrompt(bot: Bot, extra = ""): string {
   ].join(" ");
 }
 
-async function modelTurn(p: ProviderConfig, model: string, system: string, msgs: Msg[], tools: Tool[], signal: AbortSignal, onText: (d: string) => void): Promise<ModelTurn> {
-  const req = { model, system, messages: msgs, tools: tools.map((t) => t.spec), signal, onText };
+/** OpenRouter gets an explicit reply-length cap from the task (the others are unchanged). */
+const capFor = (p: ProviderConfig, kind: TaskKind) => (p.baseUrl?.includes("openrouter.ai") ? outputCap(kind) : undefined);
+
+async function modelTurn(p: ProviderConfig, model: string, system: string, msgs: Msg[], tools: Tool[], signal: AbortSignal, onText: (d: string) => void, kind: TaskKind = taskKind({ hasTools: tools.length > 0 })): Promise<ModelTurn> {
+  const req = { model, system, messages: msgs, tools: tools.map((t) => t.spec), signal, onText, maxTokens: capFor(p, kind) };
   const key = getSecret(`provider:${p.id}`);
   if (p.needsKey && !key) throw new Error(`${p.label} needs an API key (Settings → AI).`);
   if (p.kind === "anthropic") return anthropicTurn(req, key!);
@@ -145,7 +149,7 @@ export async function writeDraft(botId: string, prompt: string) {
     }
     return text.trim();
   }
-  const turn = await modelTurn(p, model, system, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], signal, () => {});
+  const turn = await modelTurn(p, model, system, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], signal, () => {}, taskKind({ hasTools: false, draft: true }));
   return turn.blocks.flatMap((block) => block.type === "text" ? [block.text] : []).join("").trim();
 }
 
@@ -203,8 +207,11 @@ async function drain(botId: string) {
         else await runApiTurn(bot, p, batch, ctl.signal);
       } catch (e) {
         if (ctl.signal.aborted) break;
-        const m = addMessage(botId, { role: "assistant", text: `⚠️ ${errorText(e)}`, status: "error" });
-        emit("message", { botId, message: m });
+        // One alert per failed turn: an API turn has already shown its error in the chat.
+        if (!(e instanceof ShownError)) {
+          const m = addMessage(botId, { role: "assistant", text: `⚠️ ${errorText(e)}`, status: "error" });
+          emit("message", { botId, message: m });
+        }
         lastReply.set(botId, errorText(e));
         lastFailed.add(botId);
         void noteFailure(providerOf(bot), errorText(e)).catch(() => {});
@@ -240,6 +247,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
   const tools = await toolsFor(bot);
   const model = bot.model ?? p.defaultModel;
   const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
+  const routine = routineId ? getRoutine(routineId) : undefined;
 
   for (let step = 0; step < MAX_STEPS; step++) {
     if (signal.aborted) break;
@@ -256,20 +264,28 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
       turn = await modelTurn(p, model, system, req.messages, req.tools.map((spec) => ({ spec }) as Tool), signal, (d) => {
         text += d;
         emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
-      });
+      }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }));
     } catch (e) {
       if (!signal.aborted) logRequest({ ...entry, tokens: req.tokens, outcome: "failed" });
-      patchMessage(bot.id, reply.id, { text: text || `⚠️ ${errorText(e)}`, status: signal.aborted ? "stopped" : "error" });
+      const shown = sanitiseError(errorText(e));
+      patchMessage(bot.id, reply.id, { text: text || `⚠️ ${shown}`, status: signal.aborted ? "stopped" : "error" });
       emit("message.updated", { botId: bot.id, messageId: reply.id });
       setHistory(bot.id, h);
       if (signal.aborted) return;
-      throw e;
+      throw new ShownError(shown);
     }
-    const finalText = turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("");
+    let finalText = turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("");
+    // Cut off by the length cap: say so, and don't treat it as a finished answer (no half-written action ran).
+    const cutOff = turn.stopReason === "max_tokens";
+    if (cutOff) finalText = `${finalText}${finalText ? "\n\n" : ""}⚠️ This reply was cut off because it hit the length limit. Ask me to continue or to do it in smaller parts.`;
     patchMessage(bot.id, reply.id, { text: finalText, status: "done" });
     if (finalText.trim()) lastReply.set(bot.id, finalText);
     emit("message.updated", { botId: bot.id, messageId: reply.id, text: finalText, status: finalText ? "done" : "empty" });
     h.push({ role: "assistant", content: turn.blocks });
+    if (cutOff) {
+      lastFailed.add(bot.id);
+      break;
+    }
 
     const calls = turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[];
     if (!calls.length) break;

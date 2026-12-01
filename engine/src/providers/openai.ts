@@ -1,5 +1,6 @@
 import type { Block, ModelRequest, ModelTurn } from "../types.ts";
 import { readSSE } from "../sse.ts";
+import { friendlyCapError, readCapError, retryCap } from "../output-cap.ts";
 
 /**
  * OpenAI-compatible Chat Completions. Covers OpenAI, Gemini's OpenAI
@@ -40,20 +41,33 @@ export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: str
     headers["HTTP-Referer"] = "https://github.com/DanGeo13/DanDroid";
     headers["X-Title"] = "DanDroid";
   }
-  const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-    method: "POST",
-    signal: req.signal,
-    headers,
-    body: JSON.stringify({
-      model: req.model,
-      stream: true,
-      messages: toOpenAI(req.system, req.messages),
-      tools: req.tools.length
-        ? req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }))
-        : undefined,
-    }),
-  });
-  if (!res.ok) throw new Error(`Model endpoint: HTTP ${res.status} ${(await res.text()).slice(0, 400)}`);
+  const openRouter = baseUrl.includes("openrouter.ai");
+  const send = (maxTokens: number | undefined) =>
+    fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+      method: "POST",
+      signal: req.signal,
+      headers,
+      body: JSON.stringify({
+        model: req.model,
+        stream: true,
+        ...(openRouter && maxTokens ? { max_tokens: maxTokens } : {}),
+        messages: toOpenAI(req.system, req.messages),
+        tools: req.tools.length
+          ? req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }))
+          : undefined,
+      }),
+    });
+  let res = await send(req.maxTokens);
+  if (!res.ok) {
+    const body = await res.text();
+    if (!openRouter) throw new Error(`Model endpoint: HTTP ${res.status} ${body.slice(0, 400)}`);
+    // One retry of this same request (nothing else is re-run) when OpenRouter says how much it can afford.
+    const err = readCapError(res.status, body);
+    const lower = err?.kind === "affordable" && req.maxTokens ? retryCap(req.maxTokens, err.tokens) : null;
+    if (lower === null) throw new Error(friendlyCapError(res.status, body));
+    res = await send(lower);
+    if (!res.ok) throw new Error(friendlyCapError(res.status, await res.text()));
+  }
 
   let text = "";
   const calls: { id: string; name: string; args: string }[] = [];
@@ -94,8 +108,9 @@ export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: str
     }
     blocks.push({ type: "tool_use", id: c.id, name: c.name, input });
   }
-  const stopReason = calls.length ? "tool_use" : finish === "length" ? "max_tokens" : "end";
-  return { blocks, stopReason, usage };
+  // Cut off by the length limit: the answer isn't complete and a half-written tool call must never run.
+  if (finish === "length") return { blocks: blocks.filter((b) => b.type !== "tool_use"), stopReason: "max_tokens", usage };
+  return { blocks, stopReason: calls.length ? "tool_use" : "end", usage };
 }
 
 export async function openaiModels(baseUrl: string, apiKey?: string): Promise<string[]> {
