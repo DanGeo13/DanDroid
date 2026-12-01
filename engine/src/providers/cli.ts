@@ -31,7 +31,7 @@ export interface CliRun {
 }
 
 export interface CliEvent {
-  kind: "text" | "delta" | "tool" | "tool_result" | "session" | "done" | "error";
+  kind: "text" | "delta" | "tool" | "tool_result" | "session" | "usage" | "done" | "error";
   text?: string;
   /** Links a tool call to its result. */
   toolId?: string;
@@ -39,6 +39,8 @@ export interface CliEvent {
   name?: string;
   input?: unknown;
   sessionId?: string;
+  /** "usage": what the program says about your usage limit. */
+  usage?: { used?: number; resetsAt?: number; window?: string; limited?: boolean; warning?: boolean };
 }
 
 const engineFor = (sub: SubId): CliRun["engine"] => (sub === "chatgpt" ? "codex" : "claude");
@@ -110,6 +112,13 @@ export function parseCliLine(engine: CliRun["engine"], line: string, acc: { text
     if (ev.type === "user")
       for (const b of ev.message?.content ?? [])
         if (b.type === "tool_result") out.push({ kind: "tool_result", toolId: b.tool_use_id, isError: Boolean(b.is_error), text: typeof b.content === "string" ? b.content : (Array.isArray(b.content) ? b.content.map((c: any) => c.text ?? "").join("\n") : JSON.stringify(b.content)).slice(0, 2000) });
+    if (ev.type === "rate_limit_event" && ev.rate_limit_info) {
+      const i = ev.rate_limit_info;
+      const num = (v: unknown) => (typeof v === "number" && isFinite(v) ? v : undefined);
+      const u = num(i.utilization);
+      const at = num(i.resetsAt);
+      out.push({ kind: "usage", usage: { used: u === undefined ? undefined : u > 1 ? u / 100 : u, resetsAt: at === undefined ? undefined : at < 1e11 ? at * 1000 : at, window: typeof i.rateLimitType === "string" ? i.rateLimitType : undefined, limited: i.status === "rejected", warning: i.status === "allowed_warning" } });
+    }
     if (ev.type === "result") {
       if (ev.session_id) out.push({ kind: "session", sessionId: ev.session_id });
       out.push(ev.is_error ? { kind: "error", text: ev.result ?? "Claude reported an error" } : { kind: "done" });

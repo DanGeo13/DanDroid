@@ -17,6 +17,7 @@ import { fmtLong } from "./time.ts";
 import { mcpTokenFor } from "./mcp-server.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import type { Block, ModelTurn, Msg } from "./types.ts";
+import { noteFailure, noteUsage } from "./usage-limits.ts";
 import { toBlocks, type Attachment } from "./files.ts";
 
 const MAX_STEPS = 40;
@@ -80,6 +81,14 @@ export function resolveProvider(bot: Bot): ProviderConfig {
   const p = id ? provider(id) : undefined;
   if (!p || !p.enabled) throw new Error("No AI is set up for this bot yet. Open Settings → AI and sign in to Claude or ChatGPT.");
   return p;
+}
+
+function providerOf(bot: Bot): ProviderConfig | undefined {
+  try {
+    return resolveProvider(bot);
+  } catch {
+    return undefined;
+  }
 }
 
 function approvalContext(bot: Bot): string {
@@ -212,6 +221,7 @@ async function drain(botId: string) {
         emit("message", { botId, message: m });
         lastReply.set(botId, errorText(e));
         lastFailed.add(botId);
+        void noteFailure(providerOf(bot), errorText(e)).catch(() => {});
       }
       if (ctl.signal.aborted) break;
       announceEnd(botId, lastReply.get(botId) ?? "", { tags, failed: lastFailed.has(botId), aborted: false });
@@ -335,6 +345,10 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
   let produced = false;
   const pass = async () => {
   for await (const ev of runCli(p, run, signal)) {
+    if (ev.kind === "usage" && ev.usage) {
+      void noteUsage(p, ev.usage).catch(() => {});
+      continue;
+    }
     if (ev.kind !== "session") produced = true;
     if (ev.kind === "session" && ev.sessionId) updateBot(bot.id, { cliSession: ev.sessionId });
     else if (ev.kind === "delta" && ev.text) {
