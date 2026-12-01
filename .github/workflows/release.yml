@@ -1,114 +1,167 @@
-# Builds DanDroid and publishes over-the-air updates to the `updates` branch.
-# Engine/UI changes ship as a signed engine bundle (no reinstall).
-# A new APK is built only when version.json's "apk" number changes.
-#
-# Repository secrets needed (Settings → Secrets and variables → Actions):
-#   MAUSDROID_UPDATE_KEY_PEM   contents of update-signing-key.pem
-#   MAUSDROID_KEYSTORE_B64     base64 of mausdroid-release.jks
-#   MAUSDROID_KEYSTORE_PASSWORD
+# Gated engine release for DanDroid. Started by hand only (Actions → release → Run workflow, from main).
+# Starting it is NOT approval. Three jobs:
+#   1. prepare  read-only, no secrets: builds and tests the engine bundle once, then shows the release preview
+#               (version, source commit, every change, tests incl. skips, full SHA-256, destination, the channel
+#               revision it expects) and an approval code. Nothing is signed or published.
+#   2. sign     waits for approval in the `release-signing` environment. The approval comment must contain the
+#               preview's approval code. Re-checks everything, then signs the manifest for that exact bundle.
+#               Has the signing key; cannot write to the repository.
+#   3. publish  waits for approval in the `update-channel` environment. Re-checks everything, then writes only the
+#               approved bundle + manifest with a fast-forward push, as the dedicated publisher app.
+#               Has write access; never sees the signing key.
+# The bundle is never rebuilt after approval. If anything changed, the run stops and must be prepared again.
+# `channel: test` (the default) writes to the `updates-gate-test` branch, signed with a temporary key made inside the
+# run (the production key is never given to a test run); phones never read that branch. Only `channel: live` writes `updates`. See docs/RELEASING.md.
+# APK releases are not handled by this workflow yet (see docs/RELEASING.md).
 name: release
-# Runs only when started by hand (Actions → release → Run workflow), so nothing reaches the phone
-# until Dan says "Release". Merging to main never publishes on its own.
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "test = updates-gate-test branch, temporary key (phones ignore it); live = the real updates branch"
+        type: choice
+        options: [test, live]
+        default: test
 
-permissions:
-  contents: write
+permissions: {}
 
-concurrency: release
+concurrency:
+  group: release-gate
+  cancel-in-progress: false
+
+env:
+  CHANNEL: ${{ inputs.channel }}
+  CHANNEL_REMOTE: https://github.com/${{ github.repository }}.git
 
 jobs:
-  release:
+  prepare:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      approval_code: ${{ steps.preview.outputs.approval_code }}
     steps:
+      - name: Only from main
+        run: '[ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases run only from main"; exit 1; }'
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
-      - uses: actions/setup-go@v5
-        with: { go-version: "1.24.6", cache-dependency-path: tsbridge/go.sum }
-
-      - name: Check secrets
-        env:
-          K: ${{ secrets.MAUSDROID_UPDATE_KEY_PEM }}
-        run: |
-          if [ -z "$K" ]; then echo "::error::Add the MAUSDROID_UPDATE_KEY_PEM secret (see docs/RELEASING.md)"; exit 1; fi
-
-      - name: Engine + UI
+      - name: Build the engine bundle (once)
         run: ./scripts/package-engine.sh
-
       - name: Engine tests (Node 18 without Intl/WebAssembly/TextDecoder, like the phone)
         run: |
+          set -o pipefail
+          mkdir -p dist/gate
           curl -sSL https://nodejs.org/dist/v18.20.4/node-v18.20.4-linux-x64.tar.xz | tar xJ -C /tmp
-          cd engine && ENGINE_NODE=/tmp/node-v18.20.4-linux-x64/bin/node ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phone-like.cjs" node --test --test-concurrency=1 test/*.test.mjs
-
-      - name: Is a new APK needed?
-        id: apk
-        run: |
-          WANT=$(node -p 'require("./version.json").apk')
-          HAVE=$(curl -sf https://raw.githubusercontent.com/${{ github.repository }}/updates/update.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(JSON.parse(s).payload).apk?.versionName??"")}catch{console.log("")}})' || true)
-          echo "want=$WANT have=$HAVE"
-          if [[ "$HAVE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "previous=$HAVE" >> "$GITHUB_OUTPUT"; fi
-          if [ "$WANT" != "$HAVE" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Build APK
-        if: steps.apk.outputs.build == 'true'
+          cd engine && ENGINE_NODE=/tmp/node-v18.20.4-linux-x64/bin/node ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phone-like.cjs" \
+            node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout \
+              --test-reporter=tap --test-reporter-destination=../dist/gate/tests.tap test/*.test.mjs
+      - name: Release preview (nothing is signed or published)
+        id: preview
         env:
-          KS_B64: ${{ secrets.MAUSDROID_KEYSTORE_B64 }}
-          MAUSDROID_KEYSTORE_PASSWORD: ${{ secrets.MAUSDROID_KEYSTORE_PASSWORD }}
-          MAUSDROID_KEY_PASSWORD: ${{ secrets.MAUSDROID_KEYSTORE_PASSWORD }}
-          MAUSDROID_KEY_ALIAS: mausdroid
-          PREVIOUS_APK_VERSION: ${{ steps.apk.outputs.previous }}
+          GATE_READ_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$KS_B64" ] || [ -z "$MAUSDROID_KEYSTORE_PASSWORD" ]; then
-            echo "::error::Restore MAUSDROID_KEYSTORE_B64 and MAUSDROID_KEYSTORE_PASSWORD to sign an in-place APK update (see docs/RELEASING.md)"
-            exit 1
-          fi
-          echo "$KS_B64" | base64 -d > /tmp/release.jks
-          export MAUSDROID_KEYSTORE_FILE=/tmp/release.jks
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
-          ./scripts/fetch-native.sh
-          cd android && ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../dist/DanDroid.apk
-          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          new_certs=$("$apksigner" verify --print-certs ../dist/DanDroid.apk)
-          if [ -n "$PREVIOUS_APK_VERSION" ]; then
-            curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/updates/DanDroid-$PREVIOUS_APK_VERSION.apk" -o /tmp/previous.apk
-            old_certs=$("$apksigner" verify --print-certs /tmp/previous.apk)
-            cert_sha() { awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }' | sort; }
-            previous_sha=$(cert_sha <<< "$old_certs")
-            if [ -z "$previous_sha" ] || [ "$previous_sha" != "$(cert_sha <<< "$new_certs")" ]; then
-              echo "::error::The APK signer differs from the currently published APK. Restore the original Android signing keystore."
-              exit 1
-            fi
-          fi
+          V=$(node -p 'require("./version.json").engine')
+          if [ "$CHANNEL" = live ]; then KEYS="--trusted-key-file updates-public-key.txt"; else KEYS=""; fi
+          node scripts/release-gate.mjs prepare --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" $KEYS \
+            --bundle "dist/updates/engine-$V.zip" --tests dist/gate/tests.tap --out dist/gate
+          cat dist/gate/release-preview.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p candidate && cp "dist/updates/engine-$V.zip" dist/gate/release-preview.json candidate/
+      - uses: actions/upload-artifact@v4
+        with: { name: release-candidate, path: candidate/, retention-days: 7, if-no-files-found: error }
 
-      - name: Sign update manifest
+  sign:
+    needs: prepare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - name: Only from main
+        run: '[ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases run only from main"; exit 1; }'
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: release-candidate, path: candidate }
+      - name: Read this run's approvals and the environment's rules
         env:
-          MAUSDROID_UPDATE_KEY_PEM: ${{ secrets.MAUSDROID_UPDATE_KEY_PEM }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -f dist/DanDroid.apk ]; then node scripts/publish-update.mjs dist/DanDroid.apk; else
-            # Keep offering the current APK in the manifest.
-            curl -sf https://raw.githubusercontent.com/${{ github.repository }}/updates/update.json -o /tmp/prev.json || true
-            KEEP_APK_FROM=/tmp/prev.json node scripts/publish-update.mjs
-          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > /tmp/approvals.json || echo null > /tmp/approvals.json
+          gh api "repos/$GITHUB_REPOSITORY/environments/release-signing" > /tmp/env-signing.json || echo '{"unavailable":true}' > /tmp/env-signing.json
+      - name: Check the approval and the prepared bundle, then sign
+        env:
+          GATE_READ_TOKEN: ${{ github.token }}
+          # Only live runs receive the production key; test runs sign with a temporary key.
+          GATE_SIGNING_KEY_PEM: ${{ inputs.channel == 'live' && secrets.MAUSDROID_UPDATE_KEY_PEM || '' }}
+        run: |
+          KEY=updates-public-key.txt
+          V=$(node -p 'require("./candidate/release-preview.json").version')
+          node scripts/release-gate.mjs sign --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" --trusted-key-file "$KEY" \
+            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" \
+            --approvals /tmp/approvals.json --environment-config /tmp/env-signing.json --out signed
+      - uses: actions/upload-artifact@v4
+        with: { name: signed-manifest, path: signed/, retention-days: 7, if-no-files-found: error }
 
-      - name: Publish to the updates branch
+  publish:
+    needs: [prepare, sign]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: update-channel
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - name: Only from main
+        run: '[ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases run only from main"; exit 1; }'
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: release-candidate, path: candidate }
+      - uses: actions/download-artifact@v4
+        with: { name: signed-manifest, path: signed }
+      - name: Read this run's approvals and the environments' rules
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "mausdroid-release"
-          git config user.email "actions@users.noreply.github.com"
-          git fetch origin updates --depth=1 || true
-          mkdir -p /tmp/pub && cd /tmp/pub
-          if git -C "$GITHUB_WORKSPACE" rev-parse --verify origin/updates >/dev/null 2>&1; then
-            git -C "$GITHUB_WORKSPACE" worktree add /tmp/pub/w origin/updates && cd w && git switch -c updates-tmp
-          else
-            git -C "$GITHUB_WORKSPACE" worktree add --orphan -b updates-tmp /tmp/pub/w && cd w
-          fi
-          cp "$GITHUB_WORKSPACE"/dist/updates/* .
-          # Keep only the newest 3 engine bundles and APKs.
-          ls -t engine-*.zip 2>/dev/null | tail -n +4 | xargs -r git rm -q --ignore-unmatch
-          ls -t DanDroid-*.apk 2>/dev/null | tail -n +4 | xargs -r git rm -q --ignore-unmatch
-          git add -A && git commit -qm "Release $(node -p 'require(process.env.GITHUB_WORKSPACE+"/version.json").engine')" || echo "nothing new"
-          git push origin HEAD:updates
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > /tmp/approvals.json || echo null > /tmp/approvals.json
+          gh api "repos/$GITHUB_REPOSITORY/environments/release-signing" > /tmp/env-signing.json || echo '{"unavailable":true}' > /tmp/env-signing.json
+          gh api "repos/$GITHUB_REPOSITORY/environments/update-channel" > /tmp/env-publish.json || echo '{"unavailable":true}' > /tmp/env-publish.json
+      - name: Re-check before the publisher credential exists
+        env:
+          GATE_READ_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p 'require("./candidate/release-preview.json").version')
+          node scripts/release-gate.mjs check --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" \
+            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" --approvals /tmp/approvals.json \
+            --environment-config /tmp/env-signing.json --publish-environment-config /tmp/env-publish.json
+      - name: Publisher credential (dedicated app, contents write on this repository only)
+        id: publisher
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.DANDROID_PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.DANDROID_PUBLISHER_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Write the approved bundle and manifest (fast-forward only)
+        env:
+          GATE_READ_TOKEN: ${{ github.token }}
+          GATE_PUSH_TOKEN: ${{ steps.publisher.outputs.token }}
+          RELEASE_GATE_LIVE: ${{ inputs.channel == 'live' && '1' || '0' }}
+        run: |
+          KEY=updates-public-key.txt
+          V=$(node -p 'require("./candidate/release-preview.json").version')
+          node scripts/release-gate.mjs publish --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" --trusted-key-file "$KEY" \
+            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" \
+            --manifest signed/update.json --record signed/release-record.json --approvals /tmp/approvals.json \
+            --environment-config /tmp/env-signing.json --publish-environment-config /tmp/env-publish.json
