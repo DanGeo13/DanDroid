@@ -4,7 +4,7 @@ import { api, listen, type EngineEvent } from "./api.ts";
 import { Avatar, Chat } from "./chat.tsx";
 import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconCalendar, IconMic, IconGear, IconInbox, IconLink, IconNews, IconPlus, IconSearch, IconWrench } from "./icons.tsx";
+import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconCalendar, IconCar, IconMic, IconGear, IconInbox, IconLink, IconPlus, IconSearch, IconWrench } from "./icons.tsx";
 import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
@@ -369,13 +369,13 @@ function Home({ poll }: { poll: boolean }) {
             <IconInbox />
             Home
           </button>
-          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" || view.kind === "journeys" || view.kind === "journey" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
+          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
             <IconCalendar />
             Today
           </button>
-          <button onClick={() => setView({ kind: "briefing" })}>
-            <IconNews />
-            Brief
+          <button class={view.kind === "journeys" || view.kind === "journey" ? "on" : undefined} aria-current={view.kind === "journeys" || view.kind === "journey" ? "page" : undefined} onClick={() => { if (view.kind !== "journeys") setView({ kind: "journeys" }); }}>
+            <IconCar />
+            Journeys
           </button>
           <button onClick={() => setView({ kind: "call", botId: (bots.find((b) => b.pinned) ?? bots[0])?.id })}>
             <IconMic />
@@ -420,7 +420,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "alerts" ? (
           <Alerts onBack={goBack} openLink={(link) => (window as any).mausdroidLink(link)} openBot={(id) => setView({ kind: "chat", botId: id })} openSettings={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "today" ? (
-          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} openPlaces={() => setView({ kind: "places" })} openWeather={() => setView({ kind: "weather" })} openJourneys={() => setView({ kind: "journeys" })} />
+          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} openPlaces={() => setView({ kind: "places" })} openWeather={() => setView({ kind: "weather" })} openJourneys={() => setView({ kind: "journeys" })} openBriefing={() => setView({ kind: "briefing" })} />
         ) : view.kind === "journeys" ? (
           <Journeys onBack={goBack} openJourney={(key) => setView({ kind: "journey", key })} openPlaces={() => setView({ kind: "places" })} />
         ) : view.kind === "journey" ? (
