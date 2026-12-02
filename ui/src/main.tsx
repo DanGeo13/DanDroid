@@ -421,7 +421,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "alerts" ? (
           <Alerts onBack={goBack} openLink={(link) => (window as any).mausdroidLink(link)} openBot={(id) => setView({ kind: "chat", botId: id })} openSettings={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "today" ? (
-          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} openPlaces={() => setView({ kind: "places" })} openWeather={() => setView({ kind: "weather" })} openJourneys={() => setView({ kind: "journeys" })} openBriefing={() => setView({ kind: "briefing" })} />
+          <Today onBack={goBack} openTracker={() => setView({ kind: "payday" })} openArrange={() => setView({ kind: "arrange" })} openPlaces={() => setView({ kind: "places" })} openWeather={() => setView({ kind: "weather" })} openJourneys={() => setView({ kind: "journeys" })} openBriefing={() => setView({ kind: "briefing" })} openJourney={(key) => setView({ kind: "journey", key })} />
         ) : view.kind === "journeys" ? (
           <Journeys onBack={goBack} openJourney={(key) => setView({ kind: "journey", key })} openPlaces={() => setView({ kind: "places" })} />
         ) : view.kind === "journey" ? (
