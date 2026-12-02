@@ -314,9 +314,10 @@ route("GET", "/api/models/:provider", (_r, [pid]) => {
   if (!p) throw new HttpError(404, "No such AI");
   return json({ provider: p.id, defaultModel: p.defaultModel, groups: models.modelGroups(p) });
 });
-route("GET", "/api/models/smart", () => json(smartModels.smartModelSettings()));
+route("GET", "/api/models/smart", () => json({ ...smartModels.smartModelSettings(), free: Object.fromEntries(settings().providers.map((p) => [p.id, smartModels.freeModels(p)])) }));
 route("PUT", "/api/models/smart", (req) => {
   try {
+    if (req.body?.provider) return json({ ladder: smartModels.saveLadder(String(req.body.provider), req.body?.ladder ?? {}) });
     return json({ chatgpt: smartModels.saveChatgptLadder(req.body?.chatgpt ?? {}) });
   } catch (e) {
     throw new HttpError(400, (e as Error).message);

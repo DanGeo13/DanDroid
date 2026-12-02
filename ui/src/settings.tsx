@@ -346,34 +346,16 @@ function AiTab() {
         <ProviderRow p={p} key={p.id} isDefault={s.defaultProvider === p.id} reload={reload} />
       ))}
       <AddEndpoint onAdded={reload} />
-      <SmartModels />
+      <SmartModels providers={s.providers} />
     </>
   );
 }
 
-/** Smart model choice: what "Smart" means for Claude (fixed) and ChatGPT (Dan sets the models). */
-function SmartModels() {
+/** Smart model choice: what "Smart" means for Claude (fixed) and every other AI (Dan sets the models, free ones optional). */
+function SmartModels({ providers }: { providers: Provider[] }) {
   const [d, reload] = useLoad<any>("models/smart");
-  const [f, setF] = useState<{ light: string; standard: string; heavy: string } | null>(null);
-  useEffect(() => {
-    if (d && !f) setF({ light: d.chatgpt.light ?? "", standard: d.chatgpt.standard ?? "", heavy: d.chatgpt.heavy ?? "" });
-  }, [d]);
-  if (!d || !f) return null;
-  const save = async () => {
-    try {
-      await api("models/smart", { method: "PUT", body: { chatgpt: f } });
-      toast("Saved");
-      reload();
-    } catch (e) {
-      toast(`Couldn't save: ${(e as Error).message}`);
-    }
-  };
-  const row = (k: "light" | "standard" | "heavy", label: string, hint: string) => (
-    <div class="field" key={k}>
-      <label for={`sm-${k}`}>{label}</label>
-      <input id={`sm-${k}`} value={f[k]} maxLength={60} placeholder={hint} onInput={(e) => setF({ ...f, [k]: (e.target as HTMLInputElement).value })} />
-    </div>
-  );
+  const others = providers.filter((p: any) => p.subId !== "claude" && (p.enabled || p.subId === "chatgpt"));
+  if (!d) return null;
   return (
     <div class="section">
       <h2>Smart model choice</h2>
@@ -381,12 +363,9 @@ function SmartModels() {
       <div class="kv"><span>Claude: quick</span><strong>{d.claude.light.label}</strong></div>
       <div class="kv"><span>Claude: everyday</span><strong>{d.claude.standard.label}</strong></div>
       <div class="kv"><span>Claude: hardest (maximum)</span><strong>{d.claude.heavy.label}</strong></div>
-      <h3 style={{ fontSize: ".95rem", margin: ".8rem 0 .2rem" }}>ChatGPT models</h3>
-      <p class="help">Type the exact model names your ChatGPT plan offers, cheapest first (use Check on a bot to test one). Leave blank to keep ChatGPT's default.</p>
-      {row("light", "Quick requests (cheapest)", "e.g. the mini model")}
-      {row("standard", "Everyday", "")}
-      {row("heavy", "Hardest (your maximum)", "e.g. gpt-6.1")}
-      <button class="btn" onClick={() => void save()}>Save ChatGPT models</button>
+      {others.map((p: any) => (
+        <LadderForm key={p.id} p={p} ladder={d.ladders?.[p.id] ?? {}} free={d.free?.[p.id] ?? []} onSaved={reload} />
+      ))}
       {d.recent?.length ? (
         <details class="row-detail">
           <summary>Recent choices</summary>
@@ -398,6 +377,44 @@ function SmartModels() {
         </details>
       ) : null}
     </div>
+  );
+}
+
+function LadderForm({ p, ladder, free, onSaved }: { p: any; ladder: any; free: string[]; onSaved: () => void }) {
+  const [f, setF] = useState({ light: ladder.light ?? "", standard: ladder.standard ?? "", heavy: ladder.heavy ?? "", preferFree: Boolean(ladder.preferFree) });
+  const save = async () => {
+    try {
+      await api("models/smart", { method: "PUT", body: { provider: p.id, ladder: f } });
+      toast("Saved");
+      onSaved();
+    } catch (e) {
+      toast(`Couldn't save: ${(e as Error).message}`);
+    }
+  };
+  const list = `ladder-${p.id}`;
+  const row = (k: "light" | "standard" | "heavy", label: string, hint: string) => (
+    <div class="field" key={k}>
+      <label for={`${list}-${k}`}>{label}</label>
+      <input id={`${list}-${k}`} list={list} value={f[k]} maxLength={100} placeholder={hint} onInput={(e) => setF({ ...f, [k]: (e.target as HTMLInputElement).value })} />
+    </div>
+  );
+  return (
+    <details class="row-detail">
+      <summary>{p.label}{ladder.light || ladder.heavy || ladder.preferFree ? " · set" : ""}</summary>
+      <p class="help">Type the exact model names this service offers, cheapest first (use Check on a bot to test one). Leave blank to keep its default.</p>
+      <datalist id={list}>{[...(p.models ?? []), ...(p.customModels ?? [])].map((m: string) => <option value={m} />)}</datalist>
+      {row("light", "Quick requests (cheapest)", p.subId === "chatgpt" ? "e.g. the mini model" : "")}
+      {row("standard", "Everyday", "")}
+      {row("heavy", "Hardest (your maximum)", p.subId === "chatgpt" ? "e.g. gpt-6.1" : "")}
+      <label class="toggle">
+        <span>
+          Use free models for quick and everyday requests
+          <small class="muted block">{free.length ? `${free.length} free model${free.length === 1 ? "" : "s"} offered (e.g. ${free[0]}). If a free one is busy, that request uses your paid model instead.` : "This service lists no free models (refresh its model list if it should)."}</small>
+        </span>
+        <input type="checkbox" checked={f.preferFree} disabled={!free.length} onChange={(e) => setF({ ...f, preferFree: (e.target as HTMLInputElement).checked })} />
+      </label>
+      <button class="btn small" onClick={() => void save()}>Save {p.label} models</button>
+    </details>
   );
 }
 

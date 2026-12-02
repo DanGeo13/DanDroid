@@ -8,13 +8,17 @@ import type { ProviderConfig } from "./settings.ts";
  *  - light: short, simple requests, and routines that have already run successfully (repeat jobs)
  *  - standard: everything else
  *  - heavy: coding/building, research and long reports, or a long request
- * Claude: Haiku → Sonnet → Opus 5.5 at medium effort (the maximum). ChatGPT: the models Dan sets (cheapest → best);
- * until he does, ChatGPT keeps its default. Other AIs use their own default model.
+ * Claude: Haiku → Sonnet → Opus 5.5 at medium effort (the maximum). Every other AI (ChatGPT, OpenRouter, Groq, local…):
+ * the models Dan sets (cheapest → best), optionally free models for quick and everyday requests (with a paid fallback
+ * when a free model is busy). Until he sets any, that AI keeps its default model.
  */
 export const AUTO = "auto";
 export type Tier = "light" | "standard" | "heavy";
-export interface ModelChoice { model: string; effort?: string; tier: Tier; reason: string }
-export interface Ladder { light?: string; standard?: string; heavy?: string }
+export interface ModelChoice { model: string; effort?: string; tier: Tier; reason: string; free?: boolean; fallback?: string }
+export interface Ladder { light?: string; standard?: string; heavy?: string; preferFree?: boolean }
+
+/** Free models in an AI's model list (OpenRouter marks them ":free"). Never invented: only what the service listed. */
+export const freeModels = (p: { models?: string[]; customModels?: string[] }) => [...(p.models ?? []), ...(p.customModels ?? [])].filter((m) => /:free$/i.test(m));
 
 export const CLAUDE_LADDER: Record<Tier, { model: string; effort?: string; label: string }> = {
   light: { model: "haiku", label: "Haiku" },
@@ -22,23 +26,28 @@ export const CLAUDE_LADDER: Record<Tier, { model: string; effort?: string; label
   heavy: { model: "opus", effort: "medium", label: "Opus 5.5 (medium effort)" },
 };
 
-const store = collection<{ chatgpt: Ladder; log: { at: string; botId: string; provider: string; tier: Tier; model: string; reason: string }[]; effortUnsupported?: boolean }>("smart-models", { chatgpt: {}, log: [] });
+const store = collection<{ chatgpt?: Ladder; ladders: Record<string, Ladder>; log: { at: string; botId: string; provider: string; tier: Tier; model: string; reason: string }[]; effortUnsupported?: boolean }>("smart-models", { ladders: {}, log: [] });
 store.update((s) => {
-  s.chatgpt ??= {};
+  s.ladders ??= {};
+  if (s.chatgpt && !s.ladders.chatgpt) s.ladders.chatgpt = s.chatgpt;
+  delete s.chatgpt;
   s.log ??= [];
 });
 
-export const smartModelSettings = () => ({ chatgpt: store.get().chatgpt, claude: CLAUDE_LADDER, recent: store.get().log.slice(-20).reverse() });
+export const smartModelSettings = () => ({ ladders: store.get().ladders, chatgpt: store.get().ladders.chatgpt ?? {}, claude: CLAUDE_LADDER, recent: store.get().log.slice(-20).reverse() });
 
-export function saveChatgptLadder(input: any): Ladder {
+export const saveChatgptLadder = (input: any) => saveLadder("chatgpt", input);
+
+export function saveLadder(providerId: string, input: any): Ladder {
+  if (!/^[A-Za-z0-9_-]{1,60}$/.test(providerId) || providerId === "claude") throw new Error("Unknown AI.");
   const clean = (v: unknown) => {
     const t = String(v ?? "").trim();
     if (!t) return undefined;
-    if (!/^[A-Za-z0-9._:-]{1,60}$/.test(t)) throw new Error(`"${t}" doesn't look like a model name.`);
+    if (!/^[A-Za-z0-9._:/@-]{1,100}$/.test(t)) throw new Error(`"${t}" doesn't look like a model name.`);
     return t;
   };
-  const l: Ladder = { light: clean(input?.light), standard: clean(input?.standard), heavy: clean(input?.heavy) };
-  store.update((s) => void (s.chatgpt = l));
+  const l: Ladder = { light: clean(input?.light), standard: clean(input?.standard), heavy: clean(input?.heavy), preferFree: input?.preferFree === true };
+  store.update((s) => void (s.ladders[providerId] = l));
   return l;
 }
 
@@ -80,12 +89,19 @@ export function pickModel(p: ProviderConfig, text: string, ctx: { routineId?: st
   if (p.subId === "claude") {
     const l = CLAUDE_LADDER[c.tier];
     choice = { model: l.model, effort: store.get().effortUnsupported ? undefined : l.effort, tier: c.tier, reason: c.reason };
-  } else if (p.subId === "chatgpt") {
-    const l = store.get().chatgpt;
+  } else {
+    const l = store.get().ladders[p.id] ?? {};
+    const free = l.preferFree ? freeModels(p) : [];
+    // Free models for quick and everyday requests when asked for; hard jobs keep the paid maximum.
+    const at = (t: Tier) => (t !== "heavy" && free.length ? free[0] : l[t]);
     // Use the nearest configured model at or below the tier, then above it.
     const order: Tier[] = c.tier === "heavy" ? ["heavy", "standard", "light"] : c.tier === "standard" ? ["standard", "light", "heavy"] : ["light", "standard", "heavy"];
-    const m = order.map((t) => l[t]).find(Boolean);
-    if (m) choice = { model: m, tier: c.tier, reason: c.reason };
+    const m = order.map(at).find(Boolean);
+    if (m) {
+      const isFree = /:free$/i.test(m);
+      const paid = order.map((t) => l[t]).find((x) => x && !/:free$/i.test(x)) ?? (l.heavy && !/:free$/i.test(l.heavy) ? l.heavy : undefined);
+      choice = { model: m, tier: c.tier, reason: isFree ? `${c.reason}, free model` : c.reason, ...(isFree ? { free: true, fallback: paid ?? p.defaultModel } : {}) };
+    }
   }
   if (choice) {
     store.update((s) => {

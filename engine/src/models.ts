@@ -58,7 +58,10 @@ export function modelGroups(p: ProviderConfig): ModelGroup[] {
   const groups: ModelGroup[] = [];
   if (p.subId === "claude") groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: Haiku, Sonnet or Opus 5.5 (medium) for each request" }] }, ...CLAUDE_MODELS);
   else if (p.subId === "chatgpt") groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: your cheapest to best ChatGPT models, per request (set in Settings → AI)" }] }, { label: "ChatGPT", models: [{ id: "default", label: "Codex default (best for your plan)" }] });
-  else if (p.models.length) groups.push({ label: p.kind === "openai" ? "Offered by this service" : "Models", models: p.models.map((id) => ({ id, label: id })) });
+  else {
+    groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: your cheapest to best models (free ones too, if you like), per request" }] });
+    if (p.models.length) groups.push({ label: p.kind === "openai" ? "Offered by this service" : "Models", models: p.models.map((id) => ({ id, label: id })) });
+  }
   if (yours.length) groups.push({ label: "Your models", models: yours });
   return groups;
 }
