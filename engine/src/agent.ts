@@ -1,10 +1,12 @@
 import { AUTO, markEffortUnsupported, pickModel } from "./model-router.ts";
 import { HUMAN_STYLE } from "./speech-style.ts";
 import { speechPrefs } from "./settings.ts";
-import { addMessage, getBot, history, messages, patchMessage, setHistory, updateBot, type Bot } from "./bots.ts";
+import { addMessage, getBot, history, messages, patchMessage, setHistory, updateBot, type Bot, type ChatMessage } from "./bots.ts";
 import { emit } from "./events.ts";
-import { provider, renamedProvider, settings, type ProviderConfig } from "./settings.ts";
-import { getSecret } from "./secrets.ts";
+import { provider, renamedProvider, settings, updateSettings, type ProviderConfig } from "./settings.ts";
+import { getSecret, hasSecret } from "./secrets.ts";
+import { allFailedMessage, classifyFailure, fallbackOrder, runChain, switchNote, type Failure, type ProviderReport } from "./fallback.ts";
+import { pendingCards } from "./approvals.ts";
 import { anthropicTurn } from "./providers/anthropic.ts";
 import { openaiTurn } from "./providers/openai.ts";
 import { runCli } from "./providers/cli.ts";
@@ -33,6 +35,8 @@ export interface TurnInfo {
   tags: string[];
   failed: boolean;
   aborted: boolean;
+  /** Which AI answered (or failed last), each failed attempt and whether a backup AI was used. */
+  provider?: ProviderReport;
 }
 /** Called with the bot's final reply when a turn ends (voice read-aloud, assistant answers, routine runs). */
 type TurnEnd = (botId: string, reply: string, info: TurnInfo) => void;
@@ -49,6 +53,9 @@ export const onTurnStart = (fn: TurnStart) => {
 };
 const lastReply = new Map<string, string>();
 const lastFailed = new Set<string>();
+const lastReport = new Map<string, ProviderReport>();
+/** Tool actions that finished during this request (name and a short result), so a backup AI never repeats them. */
+const completed = new Map<string, string[]>();
 /** Tags of the turn a bot is working on now (tools use this to know which routine run they serve). */
 const currentTags = new Map<string, string[]>();
 export const currentRunTags = (botId: string) => currentTags.get(botId) ?? [];
@@ -183,6 +190,8 @@ async function drain(botId: string) {
       if (!bot) break;
       lastReply.delete(botId);
       lastFailed.delete(botId);
+      lastReport.delete(botId);
+      completed.delete(botId);
       // An existing chat catches up on access changes once, so it doesn't act on outdated "blocked" results.
       if (bot.accessSeen !== LATEST_ACCESS_UPDATE) {
         const note = accessNote(bot.accessSeen);
@@ -203,9 +212,7 @@ async function drain(botId: string) {
         }
       }
       try {
-        const p = resolveProvider(bot);
-        if (p.kind === "subscription") await runCliTurn(bot, p, batch.map((b) => b.text).join("\n\n"), ctl.signal, batch.flatMap((b) => b.attachments ?? []));
-        else await runApiTurn(bot, p, batch, ctl.signal);
+        await runWithBackups(bot, chainFor(resolveProvider(bot)), batch, ctl.signal);
       } catch (e) {
         if (ctl.signal.aborted) break;
         // One alert per failed turn: an API turn has already shown its error in the chat.
@@ -218,7 +225,7 @@ async function drain(botId: string) {
         void noteFailure(providerOf(bot), errorText(e)).catch(() => {});
       }
       if (ctl.signal.aborted) break;
-      announceEnd(botId, lastReply.get(botId) ?? "", { tags, failed: lastFailed.has(botId), aborted: false });
+      announceEnd(botId, lastReply.get(botId) ?? "", { tags, failed: lastFailed.has(botId), aborted: false, provider: lastReport.get(botId) });
       tags = [];
     }
   } finally {
@@ -237,54 +244,186 @@ async function drain(botId: string) {
   }
 }
 
-async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal) {
-  const h = history(bot.id);
-  const content: Block[] = [];
-  for (const b of batch) {
-    content.push({ type: "text", text: b.text || "(see attached)" });
-    content.push(...toBlocks(b.attachments ?? []));
+/** The bot's own AI first, then the backups from AI settings (only ones that are on and have their key). */
+function chainFor(primary: ProviderConfig): ProviderConfig[] {
+  const s = settings();
+  return fallbackOrder(primary, s.providers, s.providerOrder, (id) => hasSecret(`provider:${id}`));
+}
+
+/** What one try with one AI has done so far, shared across the tries of a request. */
+interface Attempt {
+  /** More than one AI is in play: a failed try says nothing in the chat; the switch note or the final message does. */
+  quiet: boolean;
+  /** Something the person can already see came from this try (words or tool work). */
+  visible: boolean;
+  /** The empty reply bubble of a failed try, reused for the next try or turned into the note. */
+  bubble?: string;
+  /** The history has the person's message in it already. */
+  pushed: boolean;
+  /** The next API try is told what an earlier program-run try already finished. */
+  needsNote: boolean;
+  model?: string;
+}
+
+const modelFor = (bot: Bot, p: ProviderConfig, primary: boolean) => (primary ? (bot.model === AUTO ? "auto" : bot.model ?? p.defaultModel) : p.defaultModel);
+
+function handoff(botId: string): string {
+  const done = (completed.get(botId) ?? []).slice(-20);
+  return done.length ? `[Already done for this request, don't do these again, use their results instead: ${done.join("; ")}]` : "";
+}
+
+/** Says why the bot changed AI: the failed try's empty bubble becomes the note. */
+function announceSwitch(bot: Bot, st: Attempt, from: ProviderConfig, to: ProviderConfig, f: Failure) {
+  const text = switchNote(from.label, to.label, f);
+  if (st.bubble) {
+    patchMessage(bot.id, st.bubble, { role: "note", text, status: "done" } as Partial<ChatMessage>);
+    emit("message.updated", { botId: bot.id, messageId: st.bubble });
+    st.bubble = undefined;
+  } else {
+    const m = addMessage(bot.id, { role: "note", text, status: "done" });
+    emit("message", { botId: bot.id, message: m });
   }
-  h.push({ role: "user", content });
+}
+
+/**
+ * Runs the request on the bot's own AI and moves to the next one when it can't do the work.
+ * The history is kept between tries, so a finished tool action is reported to the next AI, never run again,
+ * and an approval card waiting for an answer stays exactly as it is.
+ */
+async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal) {
+  const st: Attempt = { quiet: chain.length > 1, visible: false, pushed: false, needsNote: false };
+  const text = batch.map((b) => b.text).join("\n\n");
+  const res = await runChain({
+    chain,
+    signal,
+    modelOf: () => st.model,
+    canRetry: () => !st.visible,
+    // A waiting approval belongs to the program that asked for it: don't walk away from it.
+    canSwitch: () => !pendingCards().some((c) => c.botId === bot.id),
+    onSwitch: (from, to, f) => announceSwitch(bot, st, from, to, f),
+    attempt: async (p, i) => {
+      st.visible = false;
+      st.model = modelFor(bot, p, i === 0);
+      if (p.kind === "subscription") {
+        const note = handoff(bot.id);
+        try {
+          await runCliTurn(bot, p, note ? `${text}\n\n${note}` : text, signal, batch.flatMap((b) => b.attachments ?? []), { foreign: p.subId !== chain[0].subId, st });
+        } catch (e) {
+          if (note || (completed.get(bot.id) ?? []).length) st.needsNote = true;
+          throw e;
+        }
+      } else await runApiTurn(bot, p, batch, signal, st, i === 0);
+    },
+  });
+  const report: ProviderReport = { provider: res.used.id, model: st.model, fallback: res.used.id !== chain[0].id, failed: res.failed };
+  lastReport.set(bot.id, report);
+  updateSettings((s) => {
+    s.lastProvider[bot.id] = { ...report, failed: report.failed.slice(-5), at: new Date().toISOString() };
+  });
+  if (res.ok || signal.aborted) return;
+  for (const f of res.failed) void noteFailure(provider(f.provider), f.error).catch(() => {});
+  if (!st.quiet) throw res.error;
+  // Every AI failed: one plain message, naming who was tried.
+  const msg = allFailedMessage(res.failed.map((f) => provider(f.provider)?.label ?? f.provider));
+  if (st.bubble) {
+    patchMessage(bot.id, st.bubble, { role: "assistant", text: `⚠️ ${msg}`, status: "error" });
+    emit("message.updated", { botId: bot.id, messageId: st.bubble });
+  } else {
+    const m = addMessage(bot.id, { role: "assistant", text: `⚠️ ${msg}`, status: "error" });
+    emit("message", { botId: bot.id, message: m });
+  }
+  throw new ShownError(msg);
+}
+
+async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal, st: Attempt, primary: boolean) {
+  const h = history(bot.id);
+  if (!st.pushed) {
+    const content: Block[] = [];
+    for (const b of batch) {
+      content.push({ type: "text", text: b.text || "(see attached)" });
+      content.push(...toBlocks(b.attachments ?? []));
+    }
+    h.push({ role: "user", content });
+    st.pushed = true;
+  }
+  // An earlier try used the program-run AI: tell this one what it already finished.
+  const note = st.needsNote ? handoff(bot.id) : "";
+  if (note) {
+    h[h.length - 1]?.content.push({ type: "text", text: note });
+    st.needsNote = false;
+  }
   const tools = await toolsFor(bot);
   const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
   const choice = bot.model === AUTO ? pickModel(p, batch.map((b) => b.text).join("\n"), { routineId, attachments: batch.reduce((n, b) => n + (b.attachments?.length ?? 0), 0), botId: bot.id }) : null;
-  let model = bot.model === AUTO ? (choice?.model ?? p.defaultModel) : bot.model ?? p.defaultModel;
+  // A backup AI doesn't know the bot's saved model: it uses its own default (or its own Smart pick).
+  let model = bot.model === AUTO ? (choice?.model ?? p.defaultModel) : primary ? (bot.model ?? p.defaultModel) : p.defaultModel;
   let usedFallback = false;
   const routine = routineId ? getRoutine(routineId) : undefined;
 
   for (let step = 0; step < MAX_STEPS; step++) {
     if (signal.aborted) break;
-    const reply = addMessage(bot.id, { role: "assistant", text: "", status: "streaming" });
-    emit("message", { botId: bot.id, message: reply });
+    // A failed earlier try left an empty bubble: use it again instead of adding a second one.
+    let reply: ChatMessage;
+    if (st.bubble) {
+      reply = patchMessage(bot.id, st.bubble, { role: "assistant", text: "", status: "streaming" })!;
+      emit("message.updated", { botId: bot.id, messageId: reply.id });
+      st.bubble = undefined;
+    } else {
+      reply = addMessage(bot.id, { role: "assistant", text: "", status: "streaming" });
+      emit("message", { botId: bot.id, message: reply });
+    }
     let text = "";
     let turn: ModelTurn;
     const system = systemPrompt(bot);
     // Count before sending: older chat is summarised if it is too big; the latest message and this turn's tool work stay as they are.
-    const req = prepareRequest({ system, history: h, tools });
+    let req = prepareRequest({ system, history: h, tools });
+    st.model = model;
     const entry = { bot: bot.name, provider: p.id, model, routineId };
     logRequest({ ...entry, tokens: req.tokens, outcome: req.outcome });
     const send = () => modelTurn(p, model, system, req.messages, req.tools.map((spec) => ({ spec }) as Tool), signal, (d) => {
       text += d;
+      st.visible = true;
       emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
     }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }));
     try {
-      try {
-        turn = await send();
-      } catch (e) {
-        // A free model that's busy, rate-limited or unavailable: this request goes to the paid model once.
-        if (!choice?.free || !choice.fallback || usedFallback || text || signal.aborted || !FREE_BUSY.test(errorText(e))) throw e;
-        usedFallback = true;
-        model = choice.fallback;
-        logRequest({ ...entry, model: `${model} (free model busy, paid fallback)`, tokens: req.tokens, outcome: "sent" });
-        turn = await send();
+      let trimmed = false;
+      for (;;) {
+        try {
+          turn = await send();
+          break;
+        } catch (e) {
+          if (text || signal.aborted) throw e;
+          const f = classifyFailure(e);
+          // Too big (413): shorten the older chat once and send again.
+          if (f.kind === "too-large" && !trimmed) {
+            trimmed = true;
+            req = prepareRequest({ system, history: h, tools, limitTokens: Math.max(2000, Math.floor(req.tokens.total / 2)) });
+            logRequest({ ...entry, tokens: req.tokens, outcome: "trimmed" });
+            continue;
+          }
+          // A free model that's busy, rate-limited or unavailable: this request goes to the paid model once.
+          // Not when the account is out of credit: the paid model shares that balance.
+          if (!choice?.free || !choice.fallback || usedFallback || f.kind === "payment" || !FREE_BUSY.test(errorText(e))) throw e;
+          usedFallback = true;
+          model = choice.fallback;
+          st.model = model;
+          logRequest({ ...entry, model: `${model} (free model busy, paid fallback)`, tokens: req.tokens, outcome: "sent" });
+        }
       }
     } catch (e) {
       if (!signal.aborted) logRequest({ ...entry, tokens: req.tokens, outcome: "failed" });
       const shown = sanitiseError(errorText(e));
+      if (st.quiet && !signal.aborted && !text) {
+        // Another AI may take over: keep the empty bubble for the note, say nothing yet.
+        st.bubble = reply.id;
+        setHistory(bot.id, h);
+        throw e;
+      }
       patchMessage(bot.id, reply.id, { text: text || `⚠️ ${shown}`, status: signal.aborted ? "stopped" : "error" });
       emit("message.updated", { botId: bot.id, messageId: reply.id });
       setHistory(bot.id, h);
       if (signal.aborted) return;
+      if (st.quiet) throw e;
       throw new ShownError(shown);
     }
     let finalText = turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("");
@@ -335,11 +474,18 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
     const out = await tool.run({ bot, signal }, call.input);
     const res = typeof out === "string" ? { text: out } : out;
     finish(res.text, Boolean(res.isError), "done");
+    if (!res.isError) noteDone(bot.id, call.name, res.text);
     return { type: "tool_result", toolUseId: call.id, content: clip(res.text), isError: res.isError, images: res.images };
   } catch (e) {
     finish(errorText(e), true, "done");
     return { type: "tool_result", toolUseId: call.id, content: errorText(e), isError: true };
   }
+}
+
+function noteDone(botId: string, name: string, result: string) {
+  const l = completed.get(botId) ?? [];
+  l.push(`${name}: ${clip(result.replace(/\s+/g, " "), 200)}`);
+  completed.set(botId, l.slice(-30));
 }
 
 /** A free model that can't take the request right now (busy, rate-limited, gone or needing credit). */
@@ -356,7 +502,7 @@ function cliModel(bot: Bot, p: ProviderConfig, text: string, attachments: number
   return c ? { model: c.model, effort: c.effort } : { model: p.defaultModel };
 }
 
-async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = []) {
+async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = [], o: { foreign?: boolean; st?: Attempt } = {}) {
   // On the phone the program reaches DanDroid locally; a computer reaches it over Tailscale.
   const onPhone = p.runOn !== "computer" && isSignedIn(p.subId!);
   const mcpBase = onPhone || !settings().tailscale.enabled ? `http://127.0.0.1:${config.port}` : `http://${settings().tailscale.hostname}`;
@@ -366,7 +512,8 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       ? `[Current DanDroid tool access: ${cliToolContext} ${approvalContext(bot)} Use the current tools even if older turns reported an approval failure.]\n\n${text}`
       : text,
     ...cliModel(bot, p, text, attachments.length),
-    resume: bot.cliSession,
+    // A saved conversation belongs to its own program: a backup AI (Claude vs ChatGPT) starts fresh and leaves it alone.
+    resume: o.foreign ? undefined : bot.cliSession,
     mcpUrl: `${mcpBase}/mcp/${bot.id}`,
     mcpToken: mcpTokenFor(bot.id),
     systemPrompt: systemPrompt(bot, cliToolContext),
@@ -382,9 +529,13 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       void noteUsage(p, ev.usage).catch(() => {});
       continue;
     }
-    if (ev.kind !== "session") produced = true;
-    if (ev.kind === "session" && ev.sessionId) updateBot(bot.id, { cliSession: ev.sessionId });
-    else if (ev.kind === "delta" && ev.text) {
+    if (ev.kind !== "session") {
+      produced = true;
+      if (o.st) o.st.visible = true;
+    }
+    if (ev.kind === "session" && ev.sessionId) {
+      if (!o.foreign) updateBot(bot.id, { cliSession: ev.sessionId });
+    } else if (ev.kind === "delta" && ev.text) {
       if (!streaming) {
         streaming = addMessage(bot.id, { role: "assistant", text: "", status: "streaming" });
         emit("message", { botId: bot.id, message: streaming });
@@ -416,6 +567,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       const cur = messages(bot.id, undefined, 200).find((x) => x.id === mid);
       const refused = Boolean(ev.isError) && /permission|not allowed|denied|declined|haven't granted|blocked/i.test(ev.text ?? "");
       patchMessage(bot.id, mid, { tool: { ...(cur?.tool ?? { name: "tool" }), result: clip(ev.text ?? "", 2000), isError: Boolean(ev.isError), status: refused ? "denied" : "done" } as any });
+      if (!ev.isError && !refused) noteDone(bot.id, cur?.tool?.name ?? "tool", ev.text ?? "");
       emit("message.updated", { botId: bot.id, messageId: mid });
     } else if (ev.kind === "error") throw new Error(ev.text);
   }

@@ -276,6 +276,7 @@ route("PUT", "/api/settings/general", (req) => {
   const b = req.body ?? {};
   updateSettings((s) => {
     if ("defaultProvider" in b) s.defaultProvider = b.defaultProvider;
+    if (Array.isArray(b.providerOrder)) s.providerOrder = b.providerOrder.filter((x: unknown) => typeof x === "string");
     if (b.timeZone) s.timeZone = b.timeZone;
     if ("quietHours" in b) s.quietHours = b.quietHours;
     if ("notifyUpdates" in b) s.notifyUpdates = Boolean(b.notifyUpdates);

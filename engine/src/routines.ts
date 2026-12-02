@@ -2,6 +2,7 @@ import { collection } from "./store.ts";
 import { id, now } from "./util.ts";
 import { emit } from "./events.ts";
 import { describeSchedule, nextOccurrence, validateSchedule, type Schedule } from "./schedule.ts";
+import type { ProviderReport } from "./fallback.ts";
 
 export type { Schedule } from "./schedule.ts";
 
@@ -57,6 +58,8 @@ export interface Run {
   error?: string;
   retryAt?: string;
   retried?: boolean;
+  /** Which AI answered (or failed last), each failed attempt's status and a short cleaned error, and whether a backup AI was used. */
+  provider?: ProviderReport;
 }
 
 const file = collection<Routine[]>("routines", []);
