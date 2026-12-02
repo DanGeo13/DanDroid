@@ -5,6 +5,7 @@ import { notifyUser, onAlert, type Alert } from "./notify.ts";
 import { describeSchedule, withTimeZone } from "./schedule.ts";
 import { clip } from "./util.ts";
 import { shortenInstructions } from "./request-size.ts";
+import { afterAiRun, runScript, scriptFailed, scriptSucceeded, usesScript } from "./routine-scripts.ts";
 
 /**
  * Runs routines reliably:
@@ -56,7 +57,8 @@ export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: 
   if (busy) {
     return addRun({ routineId: r.id, botId: r.botId, key, trigger, status: "skipped", attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor, error: `Previous run ${busy.id} was still ${busy.status}.` });
   }
-  const run = addRun({ routineId: r.id, botId: r.botId, key, trigger, status: "queued", attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor });
+  const bySavedScript = usesScript(r, trigger);
+  const run = addRun({ routineId: r.id, botId: r.botId, key, trigger, status: "queued", attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor, via: bySavedScript ? "script" : "ai" });
   active.set(r.id, run.id);
   markRoutineRan(r.id);
   // Timeout: the routine's limit or its hard deadline, whichever comes first.
@@ -68,8 +70,32 @@ export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: 
     run.id,
     setTimeout(() => timedOut(run.id), Math.max(1000, limit - started.getTime())),
   );
+  if (bySavedScript) {
+    void runBySavedScript(r, run, opts.extra);
+    return run;
+  }
   sendToBot(r.botId, promptFor(r, run, opts.extra), `routine: ${r.title}`, [], run.id);
   return run;
+}
+
+/** Runs the saved script (no AI). If it fails, this same run falls back to the AI once. */
+async function runBySavedScript(r: Routine, run: Run, extra?: string) {
+  patchRun(run.id, { status: "running", startedAt: new Date().toISOString() });
+  try {
+    const text = await runScript(r);
+    if (getRun(run.id)?.status !== "running") return; // stopped meanwhile (e.g. timed out)
+    scriptSucceeded(r.id);
+    finish(run.id, "succeeded", text);
+  } catch (e) {
+    if (getRun(run.id)?.status !== "running") return;
+    const note = scriptFailed(r.id, (e as Error).message);
+    patchRun(run.id, { via: "ai", note, status: "queued", startedAt: undefined });
+    try {
+      sendToBot(r.botId, promptFor(r, run, extra), `routine: ${r.title}`, [], run.id);
+    } catch (err) {
+      finish(run.id, "failed", `${note}. ${(err as Error).message}`);
+    }
+  }
 }
 
 /** Built-in routines can say a "successful" run didn't actually do its job. */
@@ -93,6 +119,7 @@ function finish(runId: string, status: Run["status"], text: string) {
   if (active.get(run.routineId) === runId) active.delete(run.routineId);
   const r = getRoutine(run.routineId);
   if (!r) return;
+  if (run.via !== "script" && ["succeeded", "failed", "timed_out"].includes(status)) void afterAiRun(r.id, status === "succeeded").catch(() => {});
   if (status === "failed" || status === "timed_out") {
     const retry = r.retry ?? { max: 1, delayMinutes: 5 };
     const late = r.deadline ? (deadlineFor(r, new Date())?.getTime() ?? Infinity) <= Date.now() + retry.delayMinutes * 60_000 : false;

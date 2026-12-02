@@ -38,7 +38,35 @@ export interface Routine {
   allowedTools?: string[];
   /** Built-in routine (e.g. the weekly audit); only its owner bot or the person can change it. */
   system?: string;
+  /** A saved JavaScript script that does this job without AI (see routine-scripts.ts). Only DanDroid writes it. */
+  script?: string;
+  /** "script" runs the saved script with no AI call; "ai" (default) asks the AI every time. */
+  mode?: "ai" | "script";
+  /** The person chose "always use AI": a script is never switched on. */
+  forceAi?: boolean;
+  /** How the script is doing (kept by DanDroid). */
+  scriptInfo?: ScriptInfo;
 }
+
+export interface ScriptInfo {
+  /** AI runs in a row that succeeded. */
+  aiWins: number;
+  /** Script runs in a row that failed. */
+  fails: number;
+  /** DanDroid already asked the AI to write a script (it asks only once). */
+  asked?: boolean;
+  /** The AI said this job needs judgement, so it stays on AI. */
+  notScriptable?: boolean;
+  /** Back on AI for good after repeated failures. */
+  locked?: boolean;
+  /** Why the last script run failed; the next good AI run rewrites the script. */
+  needsRewrite?: string;
+  /** A short plain note for the routine's history. */
+  note?: string;
+}
+
+/** Fields only DanDroid's own script code may set (never the API). */
+const SCRIPT_FIELDS = ["script", "mode", "scriptInfo"] as const;
 
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "timed_out" | "missed" | "skipped";
 
@@ -60,6 +88,10 @@ export interface Run {
   retried?: boolean;
   /** Which AI answered (or failed last), each failed attempt's status and a short cleaned error, and whether a backup AI was used. */
   provider?: ProviderReport;
+  /** What did the work: the saved script (no AI) or the AI. */
+  via?: "script" | "ai";
+  /** A short plain note, e.g. "Script failed: …; used AI". */
+  note?: string;
 }
 
 const file = collection<Routine[]>("routines", []);
@@ -106,10 +138,12 @@ export function createRoutine(input: RoutineInput): Routine {
   check(input.schedule);
   if (!input.title?.trim()) throw new Error("Give the routine a short title.");
   if (!input.prompt?.trim()) throw new Error("Say what the routine should do.");
+  const clean: Record<string, unknown> = { ...input };
+  for (const k of SCRIPT_FIELDS) delete clean[k];
   const routine: Routine = {
     retry: { max: 1, delayMinutes: 5 },
     timeoutMinutes: 15,
-    ...input,
+    ...(clean as unknown as RoutineInput),
     title: input.title.trim(),
     id: id("rt"),
     createdAt: now(),
@@ -129,7 +163,18 @@ export function updateRoutine(rid: string, patch: Partial<Routine>): Routine {
     const r = l.find((x) => x.id === rid);
     if (!r) throw new Error("No such routine");
     const { id: _id, createdAt: _c, botId: _b, system: _s, ...safe } = patch;
+    for (const k of SCRIPT_FIELDS) delete safe[k];
+    const newJob = typeof safe.prompt === "string" && safe.prompt !== r.prompt;
     Object.assign(r, safe, { updatedAt: now() });
+    // A different job needs a different script: start learning again.
+    if (newJob && r.script) {
+      delete r.script;
+      r.mode = "ai";
+      r.scriptInfo = { aiWins: 0, fails: 0 };
+    } else if (newJob && r.scriptInfo) r.scriptInfo = { aiWins: 0, fails: 0 };
+    // "Always use AI" wins; turning it off brings back a saved script.
+    if (safe.forceAi === true) r.mode = "ai";
+    else if (safe.forceAi === false && r.script && !r.scriptInfo?.locked) r.mode = "script";
     Object.assign(r, r.enabled ? computeNext(r) : { nextRunAt: undefined, nextKey: undefined });
     out = { ...r };
   });
@@ -199,6 +244,20 @@ export function patchRun(runId: string, patch: Partial<Run>): Run | undefined {
   return out;
 }
 
+/** Script bookkeeping (DanDroid's own code only). */
+export function changeScript(rid: string, fn: (r: Routine) => void): Routine | undefined {
+  let out: Routine | undefined;
+  file.update((l) => {
+    const r = l.find((x) => x.id === rid);
+    if (!r) return;
+    r.scriptInfo ??= { aiWins: 0, fails: 0 };
+    fn(r);
+    out = { ...r };
+  });
+  emit("routines.changed", {});
+  return out;
+}
+
 export function markRoutineRan(rid: string) {
   file.update((l) => {
     const r = l.find((x) => x.id === rid);
@@ -230,5 +289,16 @@ export function routineDetails(r: Routine) {
     timeoutMinutes: r.timeoutMinutes,
     deadline: r.deadline ?? null,
     system: r.system ?? null,
+    mode: r.script && r.mode === "script" ? "script" : "ai",
+    script: r.script ?? null,
+    forceAi: !!r.forceAi,
+    scriptNote: r.scriptInfo?.note ?? null,
+    scriptRunsThisWeek: scriptRunsThisWeek(r.id),
   };
+}
+
+/** Runs that did their job with a saved script (no AI) in the last 7 days. */
+export function scriptRunsThisWeek(routineId?: string): number {
+  const since = Date.now() - 7 * 86_400_000;
+  return runsFile.get().filter((r) => r.via === "script" && r.status === "succeeded" && (!routineId || r.routineId === routineId) && new Date(r.finishedAt ?? r.queuedAt).getTime() >= since).length;
 }
