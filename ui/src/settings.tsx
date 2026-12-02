@@ -317,7 +317,7 @@ function SubscriptionCard({ sub, p, isDefault, reload }: { sub: any; p: Provider
   );
 }
 
-function AiTab() {
+function AiTab({ bots }: { bots: Bot[] }) {
   const [s, reload] = useLoad<any>("settings");
   const [subs, reloadSubs] = useLoad<any[]>("subs");
   useEffect(() => {
@@ -346,8 +346,90 @@ function AiTab() {
         <ProviderRow p={p} key={p.id} isDefault={s.defaultProvider === p.id} reload={reload} />
       ))}
       <AddEndpoint onAdded={reload} />
+      <FallbackOrder s={s} bots={bots} reload={reload} />
       <SmartModels providers={s.providers} />
     </>
+  );
+}
+
+/** "If an AI fails": the order backups are tried in. Only ordering: it never turns an AI on or touches keys, limits or a bot's own AI and model. */
+function FallbackOrder({ s, bots, reload }: { s: any; bots: Bot[]; reload: () => void }) {
+  const providers: Provider[] = s.providers;
+  const ready = (p: Provider) => p.enabled && (!p.needsKey || p.hasKey);
+  const byId = new Map(providers.map((p) => [p.id, p]));
+  const order: string[] = (s.providerOrder ?? []).filter((id: string) => byId.has(id) && ready(byId.get(id)!));
+  const removed = providers.filter((p) => ready(p) && !order.includes(p.id));
+  const label = (id: string) => byId.get(id)?.label ?? id;
+  // AIs that are switched off right now keep their place in the saved order, so they come back in order when switched on.
+  const parked: string[] = (s.providerOrder ?? []).filter((id: string) => byId.has(id) && !ready(byId.get(id)!));
+  const save = (next: string[], ok: string) => run(async () => (await api("settings/general", { method: "PUT", body: { providerOrder: [...next, ...parked] } }), reload()), ok)();
+  const move = (i: number, d: number) => {
+    const next = [...order];
+    [next[i], next[i + d]] = [next[i + d], next[i]];
+    return save(next, "Order saved");
+  };
+  const last = s.lastProvider ?? {};
+  const seen = bots.filter((b) => last[b.id]);
+  return (
+    <div class="section">
+      <h2>If an AI fails</h2>
+      <p class="help">If a bot's own AI can't answer (out of credit, busy or down), your bot tries the next one below, then the next. Only AIs that are switched on and signed in or keyed are listed. This never turns an AI on or changes a key.</p>
+      <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
+        <li class="kv">
+          <span>First</span>
+          <strong>The bot's own AI</strong>
+        </li>
+        {order.map((id, i) => (
+          <li class="kv" key={id}>
+            <span>Then {i + 1}</span>
+            <strong>{label(id)}</strong>
+            <span class="inline">
+              <button class="btn secondary small" disabled={i === 0} aria-label={`Move ${label(id)} up`} onClick={() => move(i, -1)}>
+                Move up
+              </button>
+              <button class="btn secondary small" disabled={i === order.length - 1} aria-label={`Move ${label(id)} down`} onClick={() => move(i, 1)}>
+                Move down
+              </button>
+              <button class="btn secondary small" aria-label={`Remove ${label(id)} from the backups`} onClick={() => save(order.filter((x) => x !== id), "Removed from the backups")}>
+                Remove
+              </button>
+            </span>
+          </li>
+        ))}
+      </ol>
+      {order.length ? null : <p class="help">No backups. If a bot's AI fails, you'll see the error.</p>}
+      {removed.length ? (
+        <>
+          <p class="help">Not used as a backup:</p>
+          {removed.map((p) => (
+            <div class="kv" key={p.id}>
+              <strong>{p.label}</strong>
+              <button class="btn secondary small" aria-label={`Add ${p.label} back to the backups`} onClick={() => save([...order, p.id], "Added to the backups")}>
+                Add back
+              </button>
+            </div>
+          ))}
+        </>
+      ) : null}
+      <p class="help" style={{ marginTop: ".8rem" }}>Last answer, per bot</p>
+      {seen.length ? (
+        seen.map((b) => {
+          const r = last[b.id];
+          return (
+            <div class="kv" key={b.id}>
+              <span>{b.name}</span>
+              <strong>
+                {label(r.provider)}
+                {r.model ? ` · ${r.model}` : ""}
+                {r.fallback ? " (backup used)" : ""}
+              </strong>
+            </div>
+          );
+        })
+      ) : (
+        <p class="help">Nothing yet. This fills in after a bot answers.</p>
+      )}
+    </div>
   );
 }
 
@@ -1732,7 +1814,7 @@ export function Settings({ tab, setTab, bots, onBack }: { tab: string; setTab: (
         ))}
       </div>
       <div class="page">
-        {tab === "AI" ? <AiTab /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
+        {tab === "AI" ? <AiTab bots={bots} /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
       </div>
     </>
   );

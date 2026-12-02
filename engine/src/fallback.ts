@@ -5,7 +5,7 @@
  */
 import { sanitiseError } from "./output-cap.ts";
 
-/** The default backup order (part B of this feature lets the person edit it). Claude and ChatGPT come first. */
+/** The default backup order (the person edits it in Settings → AI → If an AI fails). Claude and ChatGPT come first. */
 export const DEFAULT_PROVIDER_ORDER = ["claude", "chatgpt", "openrouter", "groq", "local"];
 
 export interface Candidate {
@@ -16,13 +16,14 @@ export interface Candidate {
 }
 
 /**
- * Who to try, in order: the bot's own AI first, then the backup order, then any other ready AI.
+ * Who to try, in order: the bot's own AI first, then the saved backup order. An AI the person removed from the order
+ * is not tried. (Only when no order has ever been saved, any other ready AI follows the defaults.)
  * Only AIs that are switched on and have their key are used. Nothing is ever switched on here.
  */
 export function fallbackOrder<T extends Candidate>(primary: T, all: T[], order: string[] | undefined, hasKey: (id: string) => boolean): T[] {
   const ready = (p: T) => p.enabled && (!p.needsKey || hasKey(p.id));
   const byId = new Map(all.map((p) => [p.id, p]));
-  const ids = [primary.id, ...(order?.length ? order : DEFAULT_PROVIDER_ORDER), ...all.map((p) => p.id)];
+  const ids = order ? [primary.id, ...order] : [primary.id, ...DEFAULT_PROVIDER_ORDER, ...all.map((p) => p.id)];
   const out: T[] = [primary];
   for (const id of ids) {
     const p = byId.get(id);
