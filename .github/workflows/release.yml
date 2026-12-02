@@ -2,9 +2,9 @@
 # Starting it is NOT approval. Three jobs:
 #   1. prepare  read-only, no secrets: builds and tests the engine bundle once, then shows the release preview
 #               (version, source commit, every change, tests incl. skips, full SHA-256, destination, the channel
-#               revision it expects) and an approval code. Nothing is signed or published.
-#   2. sign     waits for approval in the `release-signing` environment. The approval comment must contain the
-#               preview's approval code. Re-checks everything, then signs the manifest for that exact bundle.
+#               revision it expects) and a reference code. Nothing is signed or published.
+#   2. sign     waits for approval in the `release-signing` environment (just tap Approve). Re-checks everything,
+#               then signs the manifest for that exact bundle.
 #               Has the signing key; cannot write to the repository.
 #   3. publish  waits for approval in the `update-channel` environment. Re-checks everything, then writes only the
 #               approved bundle + manifest with a fast-forward push, as the dedicated publisher app.

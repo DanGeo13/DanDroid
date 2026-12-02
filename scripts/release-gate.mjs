@@ -254,7 +254,7 @@ export function previewMarkdown(p) {
   const L = [];
   L.push(`## Release preview: engine ${p.version} (${p.destination.channel} channel)`);
   L.push("");
-  L.push(`**Approve only if everything below is what you expect.** Approval comment must contain: \`${p.approvalCode}\``);
+  L.push(`**Approve only if everything below is what you expect.** Tap Review deployments → release-signing → Approve, then update-channel → Approve. (Reference: \`${p.approvalCode}\`)`);
   L.push("");
   L.push("| | |", "|---|---|");
   L.push(`| Version | ${p.version} (published now: ${p.previous.version ?? "none"}) |`);
@@ -323,9 +323,10 @@ export function checkRelease({ preview, bundlePath, repoDir, channel, repository
   else {
     const forEnv = list.filter((a) => (a.environments ?? []).some((e) => e?.name === environment));
     if (forEnv.some((a) => a.state === "rejected")) problems.push(`The release was rejected in "${environment}".`);
-    const matching = forEnv.filter((a) => a.state === "approved" && String(a.comment ?? "").toLowerCase().includes(preview.approvalCode));
-    if (!forEnv.some((a) => a.state === "approved")) problems.push(`No approval in "${environment}".`);
-    else if (!matching.length) problems.push(`The approval in "${environment}" doesn't name this preview. Its comment must contain ${preview.approvalCode}.`);
+    // Approval belongs to this run, and this run's bundle can't change after the preview (its SHA-256 is re-checked
+    // before signing and before publishing), so a plain Approve is enough: no code has to be typed.
+    const matching = forEnv.filter((a) => a.state === "approved");
+    if (!matching.length) problems.push(`No approval in "${environment}".`);
     else {
       const by = matching[0].user?.login ?? "unknown";
       approval = {
@@ -351,7 +352,7 @@ export function checkEnvironment(name, cfg, problems, warnings) {
   const reviewers = (cfg.protection_rules ?? []).find((r) => r.type === "required_reviewers");
   if (!reviewers || !(reviewers.reviewers?.length > 0)) problems.push(`The "${name}" environment has no required reviewer.`);
   if (!cfg.deployment_branch_policy) problems.push(`The "${name}" environment allows every branch; restrict it to main.`);
-  if (cfg.can_admins_bypass) warnings.push(`Administrators can bypass "${name}". A bypassed run still can't sign or publish here (it has no matching approval), but turn the bypass off.`);
+  if (cfg.can_admins_bypass) warnings.push(`Administrators can bypass "${name}". A bypassed run still can't sign or publish here (it has no approval), but turn the bypass off.`);
   if (reviewers && !reviewers.prevent_self_review) warnings.push(`"${name}" lets the person who started the run approve it (single-person approval, not independent review).`);
 }
 
@@ -457,7 +458,7 @@ function report(r) {
   for (const w of r.warnings) console.log(`::warning::${w}`);
   for (const p of r.problems) console.log(`::error::${p}`);
   if (!r.ok) {
-    console.log("Stopped: nothing was signed or written. A fresh, matching approval is needed.");
+    console.log("Stopped: nothing was signed or written. Start a new run to try again.");
     process.exit(1);
   }
   console.log(`Checks passed. Approved by ${r.approval.by} in ${r.approval.environment} (${r.approval.label}).`);

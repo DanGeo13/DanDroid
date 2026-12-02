@@ -132,7 +132,7 @@ test("release gate: prepare refuses failed tests, a missing summary, a version t
   assert.throws(() => makePreview(w), /engine only/);
 });
 
-test("release gate: missing, rejected, stale and mismatched approvals all stop before signing", (t) => {
+test("release gate: a plain approve is enough; missing, rejected and mismatched approvals stop before signing", (t) => {
   const w = world();
   t.after(() => fs.rmSync(w.dir, { recursive: true, force: true }));
   const p = makePreview(w);
@@ -146,13 +146,14 @@ test("release gate: missing, rejected, stale and mismatched approvals all stop b
     "no approval at all": [{ approvals: [] }, /No approval/],
     "approvals unreadable": [{ approvals: null }, /Can't read this run's approvals/],
     rejected: [{ approvals: [approve(S, p.approvalCode, "DanGeo13", "rejected")] }, /rejected/],
-    "approved without the code (a plain click)": [{ approvals: [approve(S, "ok")] }, /doesn't name this preview/],
-    "approved for an older preview (stale code)": [{ approvals: [approve(S, "gate-0123456789abcdef")] }, /doesn't name this preview/],
     "approved in a different environment": [{ approvals: [approve("something-else", p.approvalCode)] }, /No approval/],
     "approval for another commit": [{ expectedSource: "f".repeat(40) }, /Source commit changed/],
     "another destination": [{ channel: "live" }, /Destination changed/],
     "manual dispatch from a branch": [{ ref: "refs/heads/feature" }, /only from main/],
   };
+  // A plain Approve (no code, empty comment) is enough: approval belongs to this run, whose bundle can't change.
+  assert.equal(check(w, p, { approvals: [approve(S, "")] }).ok, true, "plain approve");
+  assert.equal(check(w, p, { approvals: [approve(S, undefined)] }).ok, true, "no comment at all");
   for (const [name, [over, re]] of Object.entries(cases)) {
     const r = check(w, p, over);
     assert.equal(r.ok, false, name);
