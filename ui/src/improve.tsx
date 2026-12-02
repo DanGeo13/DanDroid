@@ -306,6 +306,40 @@ function Settings({ o, onDone }: { o: any; onDone: () => void }) {
   );
 }
 
+/** Read-only GitHub progress for one cloud build (never changes the build). */
+function BuildTelemetry({ id, progress }: { id: string; progress?: string }) {
+  const [t, setT] = useState<any>(null);
+  useEffect(() => {
+    let live = true;
+    api(`improve/${id}/telemetry`)
+      .then((r) => live && setT(r))
+      .catch(() => live && setT({ state: "unavailable", message: "Progress unavailable: couldn't reach GitHub" }));
+    return () => {
+      live = false;
+    };
+  }, [id, progress]);
+  if (!t) return null;
+  const line = { fontSize: ".82rem" };
+  return (
+    <div class="muted" style={line}>
+      {t.state !== "ok" ? <div>{t.message}</div> : null}
+      {t.runState ? <div>{t.runState}{t.stage ? ` · now: ${t.stage}` : ""}</div> : null}
+      {t.steps ? (
+        <div>
+          {t.steps.text} · {t.steps.percent}% {t.steps.label}
+        </div>
+      ) : t.state === "ok" && t.progressUnavailable ? (
+        <div>{t.progressUnavailable}</div>
+      ) : null}
+      {t.queueText ? <div>{t.queueText}</div> : null}
+      {t.elapsedText ? <div>{t.elapsedText}</div> : null}
+      {t.eta ? <div>{t.eta.text}</div> : null}
+      {t.eta?.basis ? <div>{t.eta.basis}</div> : null}
+      {t.failure ? <div>{t.failure.text}</div> : null}
+    </div>
+  );
+}
+
 /** One cloud build: its progress, and any questions with an answer box. */
 function BuildItem({ p, onDone, openJobs }: { p: any; onDone: () => void; openJobs: (key: string) => void }) {
   const [ans, setAns] = useState("");
@@ -335,6 +369,7 @@ function BuildItem({ p, onDone, openJobs }: { p: any; onDone: () => void; openJo
         {p.build?.attempt > 1 ? ` · round ${p.build.attempt}` : ""}
       </div>
       <JobLink p={p} openJobs={openJobs} />
+      <BuildTelemetry id={p.id} progress={p.build?.progress} />
       {p.build?.questions ? (
         <>
           <pre style={{ whiteSpace: "pre-wrap" }}>{p.build.questions}</pre>

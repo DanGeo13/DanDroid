@@ -18,6 +18,7 @@ import * as skills from "./skills.ts";
 import * as routines from "./routines.ts";
 import * as improve from "./improve.ts";
 import * as jobs from "./jobs.ts";
+import { buildTelemetry } from "./build-telemetry.ts";
 import * as callSession from "./call-session.ts";
 import * as share from "./share.ts";
 import * as botAdmin from "./bot-admin.ts";
@@ -916,6 +917,11 @@ route("POST", "/api/improve/rollback", (req) => json(badRequest(() => {
   return r;
 })));
 route("POST", "/api/improve/build", async (req) => json(await improve.requestBuild(String(req.body?.title ?? "Change"), String(req.body?.spec ?? ""))));
+// Read-only: how a cloud build is going, from GitHub Actions. Changes nothing.
+route("GET", "/api/improve/:id/telemetry", async (_r, [id]) => {
+  const p = improve.overview().building.find((x: any) => x.id === id);
+  return json(await buildTelemetry(id, p?.build?.attempt ?? 1));
+});
 route("POST", "/api/improve/check-builds", async () => (await improve.checkBuilds(), json(improve.overview())));
 route("POST", "/api/improve/:id/answer", async (req, [id]) => {
   try {
