@@ -57,9 +57,12 @@ export function sanitiseError(text: string): string {
 
 /** One short, plain message for a failed OpenRouter request. */
 export function friendlyCapError(status: number, body: string): string {
-  if (status === 402) return "OpenRouter couldn't run this: the account doesn't have enough credit for a reply this long. Nothing was changed. Try a cheaper model, or check your OpenRouter account.";
+  if (status === 402) return "OpenRouter couldn't run this (HTTP 402): the account doesn't have enough credit for a reply this long. Nothing was changed. Try a cheaper model, or check your OpenRouter account.";
   return `Model endpoint: HTTP ${status} ${sanitiseError(body).slice(0, 300)}`.trim();
 }
+
+/** An error that keeps the provider's HTTP status, so the fallback can tell a busy AI from an empty account. */
+export const withStatus = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 /** Marker so the chat shows an error once (the message is already in the chat). */
 export class ShownError extends Error {

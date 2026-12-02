@@ -1,6 +1,7 @@
 import { collection } from "./store.ts";
 import { hasSecret } from "./secrets.ts";
 import { deviceTimeZone } from "./time.ts";
+import { DEFAULT_PROVIDER_ORDER, type ProviderReport } from "./fallback.ts";
 
 export type ProviderKind = "anthropic" | "openai" | "subscription";
 
@@ -44,6 +45,10 @@ const RENAMED: Record<string, string> = { anthropic: "claude", openai: "chatgpt"
 export interface Settings {
   providers: ProviderConfig[];
   defaultProvider: string | null;
+  /** Backup AIs, in the order to try when a bot's own AI can't do the work (only AIs that are on and have a key are used). */
+  providerOrder: string[];
+  /** The AI that last answered each bot, and whether it was a backup. No message text, keys or error bodies. */
+  lastProvider: Record<string, ProviderReport & { at: string }>;
   composio: { userId?: string; sessionId?: string; mcpUrl?: string; /** Your own sign-in setups (auth configs) for apps Composio doesn't manage, e.g. eBay. */ authConfigs?: Record<string, string> };
   website: { relayUrl?: string; deviceId?: string; enabled: boolean };
   tailscale: { enabled: boolean; hostname: string };
@@ -83,6 +88,8 @@ export const speechPrefs = (): SpeechPrefs => ({ ...SPEECH_DEFAULTS, ...(setting
 const settingsFile = collection<Settings>("settings", {
   providers: PROVIDER_PRESETS,
   defaultProvider: null,
+  providerOrder: DEFAULT_PROVIDER_ORDER,
+  lastProvider: {},
   composio: {},
   website: { enabled: false },
   tailscale: { enabled: false, hostname: "mausdroid" },
@@ -94,6 +101,8 @@ const settingsFile = collection<Settings>("settings", {
 });
 
 settingsFile.update((s) => {
+  s.providerOrder ??= [...DEFAULT_PROVIDER_ORDER];
+  s.lastProvider ??= {};
   s.voice ??= { engine: "phone", readReplies: "voice", rate: 1 };
   s.assistant ??= { botId: null, speak: true };
 });

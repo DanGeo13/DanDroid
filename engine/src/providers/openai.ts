@@ -1,6 +1,6 @@
 import type { Block, ModelRequest, ModelTurn } from "../types.ts";
 import { readSSE } from "../sse.ts";
-import { friendlyCapError, readCapError, retryCap } from "../output-cap.ts";
+import { friendlyCapError, readCapError, retryCap, withStatus } from "../output-cap.ts";
 
 /**
  * OpenAI-compatible Chat Completions. Covers OpenAI, Gemini's OpenAI
@@ -60,13 +60,13 @@ export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: str
   let res = await send(req.maxTokens);
   if (!res.ok) {
     const body = await res.text();
-    if (!openRouter) throw new Error(`Model endpoint: HTTP ${res.status} ${body.slice(0, 400)}`);
+    if (!openRouter) throw withStatus(`Model endpoint: HTTP ${res.status} ${body.slice(0, 400)}`, res.status);
     // One retry of this same request (nothing else is re-run) when OpenRouter says how much it can afford.
     const err = readCapError(res.status, body);
     const lower = err?.kind === "affordable" && req.maxTokens ? retryCap(req.maxTokens, err.tokens) : null;
-    if (lower === null) throw new Error(friendlyCapError(res.status, body));
+    if (lower === null) throw withStatus(friendlyCapError(res.status, body), res.status);
     res = await send(lower);
-    if (!res.ok) throw new Error(friendlyCapError(res.status, await res.text()));
+    if (!res.ok) throw withStatus(friendlyCapError(res.status, await res.text()), res.status);
   }
 
   let text = "";

@@ -204,6 +204,7 @@ function listen() {
     for (const t of info?.tags ?? []) {
       const run = getRun(t);
       if (!run || !["queued", "running"].includes(run.status)) continue;
+      if (info?.provider) patchRun(t, { provider: info.provider });
       finish(t, info.aborted || info.failed ? "failed" : "succeeded", info.aborted ? "Stopped before it finished." : reply);
     }
   });

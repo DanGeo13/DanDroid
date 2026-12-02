@@ -1,5 +1,6 @@
 import type { Block, ModelRequest, ModelTurn } from "../types.ts";
 import { readSSE } from "../sse.ts";
+import { withStatus } from "../output-cap.ts";
 
 const API = "https://api.anthropic.com/v1";
 
@@ -43,7 +44,7 @@ export async function anthropicTurn(req: ModelRequest, apiKey: string): Promise<
       tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
     }),
   });
-  if (!res.ok) throw new Error(`Claude API: HTTP ${res.status} ${(await res.text()).slice(0, 400)}`);
+  if (!res.ok) throw withStatus(`Claude API: HTTP ${res.status} ${(await res.text()).slice(0, 400)}`, res.status);
 
   const blocks: (Block & { _json?: string })[] = [];
   let stop: ModelTurn["stopReason"] = "end";
