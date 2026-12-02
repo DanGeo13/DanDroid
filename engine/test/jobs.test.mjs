@@ -156,8 +156,9 @@ test("the engine: Jobs only reads; holds are flags; clearing starts nothing; app
     const audio = await mk("Weekly Audio Overview");
     const other = await mk("Something else");
     for (const r of [brief, audio, other]) await e.call(`/api/routines/${r.id}/run`, "POST");
-    await e.until(async () => (await m.seen.length) >= 3, "runs", 15000);
-    await e.until(async () => (await e.call("/api/routines")).data.filter((r) => [brief.id, audio.id, other.id].includes(r.id)).every((r) => r.lastResult), "results", 15000);
+    // Messages that reach a busy bot are combined into one AI request, so the number of requests varies with timing:
+    // wait for what matters, every routine finishing with a result (slow machines get time).
+    await e.until(async () => (await e.call("/api/routines")).data.filter((r) => [brief.id, audio.id, other.id].includes(r.id)).every((r) => r.lastResult), "results", 45000);
 
     const first = (await e.call("/api/jobs")).data;
     const held = first.jobs.filter((j) => j.group === "on_hold");

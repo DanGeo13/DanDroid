@@ -55,3 +55,14 @@ test("improver: when Claude Code fails, the run says why (only the stop reason, 
   assert.ok(i > 0 && steps[i - 1].startsWith("Claude Code makes the change"), "runs right after the agent step");
   assert.match(steps[i], /if: failure\(\) && inputs\.platform == 'claude'/);
 });
+
+test("improver: when a check fails, the work is kept on a side branch (never main)", () => {
+  const steps = wf.split("\n      - name: ");
+  const i = steps.findIndex((x) => x.startsWith("Keep the work for review if a check failed"));
+  const open = steps.findIndex((x) => x.startsWith("Open the pull request and merge it"));
+  const tests = steps.findIndex((x) => x.startsWith("Build and test like the phone"));
+  assert.ok(i > tests && i < open, "after the tests, before the PR step");
+  assert.match(steps[i], /if: failure\(\) && steps\.q\.outputs\.asked != 'true'/);
+  assert.match(steps[i], /git push -qf origin "improve\/\$ID-failed"/);
+  assert.doesNotMatch(steps[i], /origin main|:main\b|refs\/heads\/main|gh pr (create|merge)/, "never pushes main, never a pull request");
+});
