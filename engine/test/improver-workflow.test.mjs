@@ -25,6 +25,10 @@ test("improver workflow: opens and merges only after the tests, merge can be swi
   const tests = idx("Build and test like the phone");
   const open = idx("Open the pull request and merge it");
   assert.ok(tests > 0 && open > tests, "merge step comes after the test step");
+  const types = idx("Typecheck the engine and the screens");
+  assert.ok(types > 0 && types < open, "a typecheck step runs before the pull request is opened");
+  assert.match(steps[types], /npx tsc --noEmit -p \.\.\/ui/, "the screens are typechecked with the engine's packages");
+  assert.doesNotMatch(wf, /cd \.\.\/ui && npx tsc/, "the instructions don't send the agent to a folder without packages");
   assert.match(steps[tests], /set -o pipefail/, "a failed test run fails the step");
   assert.match(steps[open], /if: steps\.q\.outputs\.asked != 'true'/);
   assert.match(steps[open], /gh pr merge "improve\/\$ID" --squash --delete-branch/);

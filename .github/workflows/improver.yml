@@ -91,7 +91,7 @@ jobs:
           - The phone runs Node 18 WITHOUT Intl/ICU, TextDecoder or WebAssembly: no \p{…} regex escapes, no Intl.*, no TextDecoder. Use the helpers in engine/src (net-fetch.ts, time.ts).
           - Keep existing behaviour working; follow the code's style; plain, beginner-friendly wording in the UI.
           - Add or update a test in engine/test for the change.
-          - Check your work: cd engine && npx tsc --noEmit -p . ; cd ../ui && npx tsc --noEmit -p . --ignoreDeprecations 6.0 ; then cd ../engine && node build.mjs && ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phone-like.cjs" npm test
+          - Check your work, all from the engine folder (the screens use the engine's packages): cd engine && npx tsc --noEmit -p . && npx tsc --noEmit -p ../ui && node build.mjs && ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phone-like.cjs" npm test
           - Don't commit; the workflow does that. Finish with a short plain-English summary of what you changed.
           - If you can't do it well without information only the person can give (a real choice between options, a missing detail), DON'T guess: write your questions — short, numbered, plain English, each with your suggested default — to .improver/questions-ATTEMPT_N.md, make no other changes, and stop.
           RULES
@@ -160,6 +160,10 @@ jobs:
       - name: Next engine version
         if: steps.q.outputs.asked != 'true'
         run: node -e 'const fs=require("fs");const v=JSON.parse(fs.readFileSync("version.json","utf8"));const p=v.engine.split(".").map(Number);p[2]++;v.engine=p.join(".");fs.writeFileSync("version.json",JSON.stringify(v)+"\n");console.log(v.engine)'
+
+      - name: Typecheck the engine and the screens
+        if: steps.q.outputs.asked != 'true'
+        run: cd engine && npx tsc --noEmit -p . && npx tsc --noEmit -p ../ui
 
       - name: Build and test like the phone (Node 18, no Intl/WebAssembly/TextDecoder)
         if: steps.q.outputs.asked != 'true'
