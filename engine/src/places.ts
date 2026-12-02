@@ -24,12 +24,22 @@ export interface Place {
   lat?: number;
   lon?: number;
   home?: boolean;
+  /** Where work events happen when the calendar gives no usable address. */
+  work?: boolean;
   createdAt: string;
+}
+
+export interface WorkRules {
+  /** Every event in these calendars counts as work. */
+  calendars: { accountId: string; calendarId: string }[];
+  /** Events whose title contains one of these words count as work. */
+  keywords: string[];
 }
 
 export interface PlaceSettings {
   /** Calendars to read; null means the primary calendars plus DanDroid's save calendar. */
   calendars: { accountId: string; calendarId: string }[] | null;
+  work: WorkRules;
 }
 
 export type Confidence = "confirmed" | "likely" | "unknown";
@@ -48,6 +58,8 @@ export interface ExpectedStop {
   ambiguous?: string[];
   note: string;
   home?: boolean;
+  /** A work event (work calendar or a work keyword in the title). */
+  work?: boolean;
 }
 
 export interface ExpectedDay {
@@ -69,13 +81,14 @@ export const NSW_DISTRICTS = [
 
 const store = collection<{ places: Place[]; settings: PlaceSettings; venueChoices: Record<string, string>; cache: Partial<Record<"today" | "tomorrow", ExpectedDay>> }>("places", {
   places: [],
-  settings: { calendars: null },
+  settings: { calendars: null, work: { calendars: [], keywords: [] } },
   venueChoices: {},
   cache: {},
 });
 store.update((s) => {
   s.places ??= [];
-  s.settings ??= { calendars: null };
+  s.settings ??= { calendars: null, work: { calendars: [], keywords: [] } };
+  s.settings.work ??= { calendars: [], keywords: [] };
   s.venueChoices ??= {};
   s.cache ??= {};
 });
@@ -86,6 +99,7 @@ const changed = () => emit("places", {});
 export const listPlaces = () => store.get().places.slice();
 export const placeSettings = () => store.get().settings;
 export const homePlace = () => store.get().places.find((p) => p.home);
+export const workPlace = () => store.get().places.find((p) => p.work);
 
 const cleanList = (v: unknown) => (Array.isArray(v) ? v : String(v ?? "").split(","))
   .map((x) => String(x).trim()).filter(Boolean).slice(0, 12).map((x) => clip(x, 80));
@@ -111,6 +125,8 @@ export function savePlace(input: any): Place {
     });
     if (input?.home === true) for (const p of s.places) p.home = false;
     if (input?.home !== undefined) base.home = input.home === true;
+    if (input?.work === true) for (const p of s.places) p.work = false;
+    if (input?.work !== undefined) base.work = input.work === true;
     if (!existing) s.places.push(base);
     if (s.places.length > 100) throw new PlaceError("That's the most places DanDroid keeps. Remove one first.");
     saved = { ...base };
@@ -146,7 +162,13 @@ export function setPlaceSettings(input: any): PlaceSettings {
   const calendars = input?.calendars === null ? null : Array.isArray(input?.calendars)
     ? input.calendars.filter((c: any) => typeof c?.accountId === "string" && typeof c?.calendarId === "string").map((c: any) => ({ accountId: c.accountId, calendarId: c.calendarId }))
     : store.get().settings.calendars;
-  store.update((s) => void (s.settings = { calendars }));
+  const pairs = (v: any) => (Array.isArray(v) ? v.filter((c: any) => typeof c?.accountId === "string" && typeof c?.calendarId === "string").slice(0, 10).map((c: any) => ({ accountId: c.accountId, calendarId: c.calendarId })) : null);
+  const prev = store.get().settings.work ?? { calendars: [], keywords: [] };
+  const work: WorkRules = {
+    calendars: pairs(input?.work?.calendars) ?? prev.calendars,
+    keywords: input?.work?.keywords !== undefined ? cleanList(input.work.keywords).map((k) => k.toLowerCase()) : prev.keywords,
+  };
+  store.update((s) => void (s.settings = { calendars, work }));
   changed();
   return store.get().settings;
 }
@@ -205,6 +227,31 @@ export function confirmVenue(key: string, value: { placeId?: string; venue?: str
   changed();
 }
 
+// ---------------- Work events ----------------
+
+/** A work event: in a chosen work calendar, or a work keyword in its title. */
+export function isWorkEvent(cal: { accountId: string; calendarId: string }, title: string): boolean {
+  const w = store.get().settings.work ?? { calendars: [], keywords: [] };
+  if (w.calendars.some((c) => c.accountId === cal.accountId && c.calendarId === cal.calendarId)) return true;
+  return w.keywords.some((k) => mentions(title, k));
+}
+
+/** "12 Smith St, Parramatta NSW 2150" is somewhere else; "Room 4" or "Library" is a room at work. */
+export function looksLikeAddress(venue: string): boolean {
+  return /\d+[a-z]?\s+[a-z' -]+\s(st|street|rd|road|ave|avenue|hwy|highway|pde|parade|dr|drive|pl|place|cres|crescent|lane|ln|way|blvd|boulevard|ct|court|tce|terrace|cct|circuit|cl|close)\b/i.test(venue) || /\b(nsw|vic|qld|act)\b/i.test(venue) || /,[^,]+,/.test(venue);
+}
+
+/**
+ * A work event with no usable address goes to Work: no venue, a room name, a vague or ambiguous venue.
+ * A saved place or a real address elsewhere (an off-site meeting) is kept, and so is a venue Dan chose.
+ */
+function workDefault(m: ReturnType<typeof matchVenue>, chosenByDan: boolean): ReturnType<typeof matchVenue> {
+  const work = workPlace();
+  if (!work || chosenByDan || m.place) return m;
+  if (m.venue && !m.ambiguous?.length && looksLikeAddress(m.venue)) return m;
+  return { venue: m.venue, place: { id: work.id, name: work.name, district: work.district }, confidence: "likely", note: m.venue ? `Work (${m.venue})` : "Work (default for work events)" };
+}
+
 // ---------------- Reading the calendar ----------------
 
 const rec = (v: unknown): Record<string, any> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : null);
@@ -223,9 +270,11 @@ function eventPage(value: unknown, depth = 0): { items: unknown[]; incomplete: b
 
 function chosenCalendars(all: CalendarInfo[]): CalendarInfo[] {
   const picked = store.get().settings.calendars;
-  if (picked) return all.filter((c) => picked.some((p) => p.accountId === c.accountId && p.calendarId === c.calendarId));
+  const work = store.get().settings.work?.calendars ?? [];
+  const isWork = (c: CalendarInfo) => work.some((p) => p.accountId === c.accountId && p.calendarId === c.calendarId);
+  if (picked) return all.filter((c) => isWork(c) || picked.some((p) => p.accountId === c.accountId && p.calendarId === c.calendarId));
   const dest = getDestination();
-  return all.filter((c) => c.primary || (dest && dest.accountId === c.accountId && dest.calendarId === c.calendarId));
+  return all.filter((c) => isWork(c) || c.primary || (dest && dest.accountId === c.accountId && dest.calendarId === c.calendarId));
 }
 
 const dayBounds = (day: "today" | "tomorrow", at = new Date()) => {
@@ -275,13 +324,17 @@ export async function expectedDay(day: "today" | "tomorrow", at = new Date()): P
         if (!Number.isFinite(t) || t < start.getTime() || t >= end.getTime()) continue;
         const key = `${cal.calendarId}:${ev.id ?? s}`;
         const venue = typeof ev.location === "string" ? ev.location : undefined;
+        const title = clip(typeof ev.summary === "string" && ev.summary.trim() ? ev.summary.trim() : "Event", 120);
+        const work = isWorkEvent(cal, title);
+        const matched = matchVenue(venue, choices[key]);
         result.stops.push({
           key,
           start: new Date(t).toISOString(),
           end: typeof rec(ev.end)?.dateTime === "string" ? new Date(Date.parse(rec(ev.end)!.dateTime)).toISOString() : undefined,
-          title: clip(typeof ev.summary === "string" && ev.summary.trim() ? ev.summary.trim() : "Event", 120),
+          title,
           calendar: cal.name,
-          ...matchVenue(venue, choices[key]),
+          ...(work ? workDefault(matched, Boolean(choices[key])) : matched),
+          ...(work ? { work: true } : {}),
         });
       }
     } catch {

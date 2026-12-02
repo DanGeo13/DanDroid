@@ -200,6 +200,7 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .improve-card { box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent); }
 .improve-card p { margin: .3rem 0; font-size: .9rem; }
 .improve-card details pre { margin: .2rem 0; }
+.section h3.sub { font-size: .95rem; margin: .7rem 0 .2rem; }
 .completion { margin-top: .5rem; display: flex; flex-direction: column; gap: .35rem; align-items: flex-start; }
 .completion textarea { width: 100%; }
 .completion .help { margin: 0; }

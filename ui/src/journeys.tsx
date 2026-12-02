@@ -10,7 +10,7 @@ type Leg = { mode: string; line?: string; from: string; to: string; depart: stri
 type TOption = { depart: string; arrive: string; minutes: number; legs: Leg[]; realtime: boolean; delayMinutes: number; alerts: string[] };
 type Transit = { key: string; title: string; start: string; destination: string; origin: string; options: TOption[]; checkedAt: string; live: boolean; mapsUrl: string; problem?: string };
 type ProviderStatus = { provider: "tomtom" | "tfnsw"; label: string; configured: boolean; enabled: boolean; used: number; cap: number };
-type List = { providers: ProviderStatus[]; settings: { alerts: boolean; sound: boolean }; journeys: { key: string; title: string; start: string; place?: string; hasVenue: boolean; onMyWay: boolean; drive: Drive | null }[] };
+type List = { providers: ProviderStatus[]; settings: { alerts: boolean; sound: boolean; useLocation?: boolean }; journeys: { key: string; title: string; start: string; place?: string; hasVenue: boolean; onMyWay: boolean; drive: Drive | null }[] };
 
 const hm = (iso: string) => {
   const d = new Date(iso);
@@ -152,6 +152,13 @@ function Services({ data, reload }: { data: List; reload: () => void }) {
           <small class="muted block">Off: the alert waits quietly in Updates</small>
         </span>
         <input type="checkbox" checked={data.settings.sound} onChange={(e) => void save({ sound: (e.target as HTMLInputElement).checked })} />
+      </label>
+      <label class="toggle">
+        <span>
+          Start from where my phone is
+          <small class="muted block">One quick location check before a trip in the next 3 hours. Otherwise trips start from your previous event, or Home.</small>
+        </span>
+        <input type="checkbox" checked={data.settings.useLocation !== false} onChange={(e) => void save({ useLocation: (e.target as HTMLInputElement).checked })} />
       </label>
       <p class="help">Keys are kept encrypted on this phone. Only the start and end points and times are sent to TomTom or Transport for NSW.</p>
     </section>

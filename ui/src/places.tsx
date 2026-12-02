@@ -6,7 +6,9 @@ import { IconArrow, IconBack, IconBell, IconCloudRain, IconPlus, IconRing } from
 
 type Stop = { key: string; start: string; title: string; venue?: string; place?: { id: string; name: string; district?: string }; confidence: "confirmed" | "likely" | "unknown"; ambiguous?: string[]; note: string; home?: boolean; calendar?: string };
 type Day = { day: "today" | "tomorrow"; date: string; stops: Stop[]; checkedAt: string; unchecked: string[]; problem?: string };
-type Place = { id: string; name: string; aliases: string[]; address?: string; district?: string; bufferMinutes: number; lat?: number; lon?: number; home?: boolean };
+type Place = { id: string; name: string; aliases: string[]; address?: string; district?: string; bufferMinutes: number; lat?: number; lon?: number; home?: boolean; work?: boolean };
+type WorkRules = { calendars: { accountId: string; calendarId: string }[]; keywords: string[] };
+type Cal = { accountId: string; accountAlias: string; calendarId: string; name: string; primary: boolean };
 type Related = { key: string; title: string; start: string; place: string };
 type WarningView = { id: string; title: string; link: string; issued?: string; expires?: string; districts: string[]; related: Related[] };
 type Weather = { enabled: boolean; checkedAt: string | null; ok: boolean; error?: string; stale: boolean; placesWithDistrict: number; affecting: WarningView[]; other: WarningView[]; tomorrow: Related[]; nextCheck: string | null; sourceUrl: string };
@@ -73,7 +75,7 @@ export function SignRow({ icon, title, note, onClick, href, urgent }: { icon: Co
 export function Places({ onBack, openWeather }: { onBack: () => void; openWeather: () => void }) {
   const [day, setDay] = useState<"today" | "tomorrow">("today");
   const [data, setData] = useState<Day | null>(null);
-  const [places, setPlaces] = useState<{ places: Place[]; districts: string[] } | null>(null);
+  const [places, setPlaces] = useState<{ places: Place[]; districts: string[]; settings?: { work?: WorkRules } } | null>(null);
   const [editing, setEditing] = useState<Place | "new" | null>(null);
   const [busy, setBusy] = useState(false);
   const [located, setLocated] = useState<string>("");
@@ -180,6 +182,7 @@ export function Places({ onBack, openWeather }: { onBack: () => void; openWeathe
                   <strong>
                     {p.name}
                     {p.home ? <span class="pill">Home</span> : null}
+                    {p.work ? <span class="pill">Work</span> : null}
                   </strong>
                   <small>{[p.address, p.district ? `${p.district} district` : "No weather district", `${p.bufferMinutes} min buffer`, p.lat !== undefined ? "position saved" : ""].filter(Boolean).join(" · ")}</small>
                 </span>
@@ -197,7 +200,7 @@ export function Places({ onBack, openWeather }: { onBack: () => void; openWeathe
             <span>Default</span>
             <strong>Calendar and saved places</strong>
           </div>
-          <p class="help">DanDroid never tracks you. Check your phone's location once when you want to know which saved place you're at.</p>
+          <p class="help">DanDroid never tracks you. Check your phone's location once when you want to know which saved place you're at. Journeys can also check it once before a trip (switch that off in Journeys).</p>
           <button class="btn" disabled={busy} onClick={() => void checkOnce()}>
             Check location once
           </button>
@@ -207,6 +210,8 @@ export function Places({ onBack, openWeather }: { onBack: () => void; openWeathe
             </p>
           ) : null}
         </section>
+
+        <WorkEvents rules={places?.settings?.work} hasWork={Boolean(places?.places.some((p) => p.work))} onSaved={() => (loadPlaces(), loadDay(true))} />
 
         <section class="section">
           <SignRow icon={<IconCloudRain />} title="Weather warnings" note="For the places in these plans" onClick={openWeather} />
@@ -267,13 +272,65 @@ function VenueChooser({ stop, places, busy, onChoose }: { stop: Stop; places: Pl
   );
 }
 
+/** Which events are work: a work calendar, or words in the title. Work events with no address go to Work. */
+function WorkEvents({ rules, hasWork, onSaved }: { rules?: WorkRules; hasWork: boolean; onSaved: () => void }) {
+  const [cals, setCals] = useState<Cal[] | null>(null);
+  const [picked, setPicked] = useState<WorkRules["calendars"]>([]);
+  const [words, setWords] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setPicked(rules?.calendars ?? []);
+    setWords((rules?.keywords ?? []).join(", "));
+  }, [JSON.stringify(rules)]);
+  useEffect(() => void api<{ calendars: Cal[] }>("calendars?refresh=0").then((d) => setCals(d.calendars ?? [])).catch(() => setCals([])), []);
+  const on = (c: Cal) => picked.some((p) => p.accountId === c.accountId && p.calendarId === c.calendarId);
+  const toggle = (c: Cal) => setPicked(on(c) ? picked.filter((p) => !(p.accountId === c.accountId && p.calendarId === c.calendarId)) : [...picked, { accountId: c.accountId, calendarId: c.calendarId }]);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api("places/settings", { method: "PUT", body: { work: { calendars: picked, keywords: words } } });
+      toast("Work events saved");
+      onSaved();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section class="section">
+      <h2>Work events</h2>
+      <p class="help">Work events with no address (or just a room, like "Room 4") are planned at your Work place. Off-site addresses are kept.</p>
+      {!hasWork ? <p class="help">Tick "This is work" on one of your saved places first.</p> : null}
+      <h3 class="sub">Work calendars</h3>
+      {cals === null ? <p class="muted">Loading calendars…</p> : !cals.length ? <p class="muted">No calendars found. Connect Google Calendar in Settings → Connected apps.</p> : null}
+      {cals?.map((c) => (
+        <label class="toggle" key={`${c.accountId}:${c.calendarId}`}>
+          <span>
+            {c.name}
+            <small class="muted block">{c.accountAlias}</small>
+          </span>
+          <input type="checkbox" checked={on(c)} onChange={() => toggle(c)} />
+        </label>
+      ))}
+      <div class="field">
+        <label for="work-words">Words that mean work (in the event title)</label>
+        <input id="work-words" value={words} maxLength={400} onInput={(e) => setWords((e.target as HTMLInputElement).value)} placeholder="staff, meeting, class, yard duty" />
+      </div>
+      <button class="btn" disabled={busy} onClick={() => void save()}>
+        Save work events
+      </button>
+    </section>
+  );
+}
+
 function PlaceForm({ place, districts, onDone }: { place: Place | null; districts: string[]; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const save = async (form: HTMLFormElement) => {
     const f = new FormData(form);
     setBusy(true);
     try {
-      const body = { name: f.get("name"), aliases: f.get("aliases"), address: f.get("address"), district: f.get("district") || undefined, bufferMinutes: Number(f.get("buffer") || 10), home: f.get("home") === "on" };
+      const body = { name: f.get("name"), aliases: f.get("aliases"), address: f.get("address"), district: f.get("district") || undefined, bufferMinutes: Number(f.get("buffer") || 10), home: f.get("home") === "on", work: f.get("work") === "on" };
       await api(place ? `places/${place.id}` : "places", { method: place ? "PUT" : "POST", body });
       toast("Place saved");
       onDone();
@@ -318,6 +375,10 @@ function PlaceForm({ place, districts, onDone }: { place: Place | null; district
       <label class="toggle">
         <span>This is home (where days start)</span>
         <input type="checkbox" name="home" checked={Boolean(place?.home)} />
+      </label>
+      <label class="toggle">
+        <span>This is work (where work events happen)</span>
+        <input type="checkbox" name="work" checked={Boolean(place?.work)} />
       </label>
       <div class="inline" style={{ marginTop: ".6rem" }}>
         <button class="btn" disabled={busy}>
