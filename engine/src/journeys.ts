@@ -1,0 +1,367 @@
+import { collection } from "./store.ts";
+import { emit } from "./events.ts";
+import { clip, now } from "./util.ts";
+import { getSecret, hasSecret, setSecret } from "./secrets.ts";
+import { notifyUser } from "./notify.ts";
+import { cachedDay, expectedDay, homePlace, listPlaces, type ExpectedStop, type Place } from "./places.ts";
+
+/**
+ * Journeys (Stage 3): driving with TomTom (live traffic; with and without tolls)
+ * and Sydney public transport with Transport for NSW. Each provider has its own
+ * key (in DanDroid's encrypted secret store), an on/off switch and a monthly cap.
+ * Only route inputs and times are sent. Checks run in short windows before a
+ * selected journey, never all day; alerts stop once Dan is on his way.
+ */
+const TOMTOM = process.env.MAUSDROID_TOMTOM_API ?? "https://api.tomtom.com";
+const TFNSW = process.env.MAUSDROID_TFNSW_API ?? "https://api.transport.nsw.gov.au";
+export type Provider = "tomtom" | "tfnsw";
+const KEY_NAME: Record<Provider, string> = { tomtom: "journeys:tomtom", tfnsw: "journeys:tfnsw" };
+const DEFAULT_CAP: Record<Provider, number> = { tomtom: 1500, tfnsw: 3000 };
+
+interface Coords { lat: number; lon: number }
+export interface DriveOption {
+  tolls: boolean;
+  minutes: number;
+  delayMinutes: number;
+  km: number;
+  /** If you leave now. */
+  arrive: string;
+  /** Leave by this to arrive on time (including the place's buffer). */
+  leaveBy: string;
+  lateMinutes: number;
+}
+export interface DriveResult {
+  key: string;
+  title: string;
+  start: string;
+  destination: string;
+  origin: string;
+  bufferMinutes: number;
+  options: DriveOption[];
+  live: boolean;
+  checkedAt: string;
+  mapsUrl: string;
+  problem?: string;
+}
+export interface TransitLeg { mode: string; line?: string; from: string; to: string; depart: string; arrive: string; delayMinutes?: number; realtime: boolean }
+export interface TransitOption { depart: string; arrive: string; minutes: number; legs: TransitLeg[]; realtime: boolean; delayMinutes: number; alerts: string[] }
+export interface TransitResult { key: string; title: string; start: string; destination: string; origin: string; options: TransitOption[]; checkedAt: string; live: boolean; mapsUrl: string; problem?: string }
+
+interface Settings {
+  enabled: Record<Provider, boolean>;
+  caps: Record<Provider, number>;
+  /** Alerts before a journey (leave soon / leave now). */
+  alerts: boolean;
+  /** Let the "leave now" alert make a sound (off until Dan turns it on). */
+  sound: boolean;
+}
+const store = collection<{ settings: Settings; usage: Record<string, number>; geocodes: Record<string, Coords | null>; acknowledged: string[]; alerted: string[]; drive: Record<string, DriveResult>; transit: Record<string, TransitResult> }>("journeys", {
+  settings: { enabled: { tomtom: true, tfnsw: true }, caps: { ...DEFAULT_CAP }, alerts: true, sound: false },
+  usage: {},
+  geocodes: {},
+  acknowledged: [],
+  alerted: [],
+  drive: {},
+  transit: {},
+});
+store.update((s) => {
+  s.settings ??= { enabled: { tomtom: true, tfnsw: true }, caps: { ...DEFAULT_CAP }, alerts: true, sound: false };
+  s.usage ??= {};
+  s.geocodes ??= {};
+  s.acknowledged ??= [];
+  s.alerted ??= [];
+  s.drive ??= {};
+  s.transit ??= {};
+});
+
+export class JourneyError extends Error {}
+const changed = () => emit("journeys", {});
+const month = () => new Date().toISOString().slice(0, 7);
+const used = (p: Provider) => store.get().usage[`${p}:${month()}`] ?? 0;
+
+export function providerStatus() {
+  const s = store.get().settings;
+  return (["tomtom", "tfnsw"] as Provider[]).map((p) => ({
+    provider: p,
+    label: p === "tomtom" ? "TomTom (driving)" : "Transport for NSW (public transport)",
+    configured: hasSecret(KEY_NAME[p]),
+    enabled: s.enabled[p],
+    used: used(p),
+    cap: s.caps[p],
+  }));
+}
+export const journeySettings = () => ({ ...store.get().settings, providers: providerStatus() });
+
+export async function saveJourneySettings(input: any) {
+  for (const p of ["tomtom", "tfnsw"] as Provider[]) {
+    const key = input?.keys?.[p];
+    if (typeof key === "string") {
+      const v = key.trim();
+      if (v && !/^[A-Za-z0-9._\-]{8,200}$/.test(v)) throw new JourneyError(`That doesn't look like a ${p === "tomtom" ? "TomTom" : "Transport for NSW"} key.`);
+      await setSecret(KEY_NAME[p], v || null);
+    }
+  }
+  store.update((s) => {
+    for (const p of ["tomtom", "tfnsw"] as Provider[]) {
+      if (typeof input?.enabled?.[p] === "boolean") s.settings.enabled[p] = input.enabled[p];
+      const cap = Number(input?.caps?.[p]);
+      if (Number.isFinite(cap) && cap >= 10 && cap <= 50000) s.settings.caps[p] = Math.round(cap);
+    }
+    if (typeof input?.alerts === "boolean") s.settings.alerts = input.alerts;
+    if (typeof input?.sound === "boolean") s.settings.sound = input.sound;
+  });
+  changed();
+  return journeySettings();
+}
+
+/** One request to a provider, counted against its monthly cap. The key never leaves this function. */
+async function call(p: Provider, url: string, headers: Record<string, string> = {}): Promise<any> {
+  const s = store.get().settings;
+  if (!s.enabled[p]) throw new JourneyError(`${p === "tomtom" ? "Driving times" : "Public transport"} is switched off.`);
+  const key = getSecret(KEY_NAME[p]);
+  if (!key) throw new JourneyError(`Add your ${p === "tomtom" ? "TomTom" : "Transport for NSW"} key in Journeys → Connected services.`);
+  if (used(p) >= s.caps[p]) throw new JourneyError(`This month's ${p === "tomtom" ? "TomTom" : "Transport for NSW"} limit (${s.caps[p]} checks) is used up. Raise it in Connected services or wait for next month.`);
+  store.update((st) => void (st.usage[`${p}:${month()}`] = (st.usage[`${p}:${month()}`] ?? 0) + 1));
+  const full = p === "tomtom" ? `${url}${url.includes("?") ? "&" : "?"}key=${encodeURIComponent(key)}` : url;
+  const res = await fetch(full, { headers: p === "tfnsw" ? { ...headers, authorization: `apikey ${key}` } : headers, signal: AbortSignal.timeout(15000) }).catch((e) => {
+    throw new JourneyError(e?.name === "TimeoutError" ? "The service didn't answer in time." : "The service couldn't be reached.");
+  });
+  if (res.status === 401 || res.status === 403) throw new JourneyError(`The ${p === "tomtom" ? "TomTom" : "Transport for NSW"} key was refused. Check it in Connected services.`);
+  if (res.status === 429) throw new JourneyError("The service says too many requests right now. Try again shortly.");
+  if (!res.ok) throw new JourneyError(`The service answered ${res.status}.`);
+  return res.json();
+}
+
+export async function testKey(p: Provider) {
+  try {
+    if (p === "tomtom") await call(p, `${TOMTOM}/search/2/geocode/${encodeURIComponent("Sydney NSW")}.json?countrySet=AU&limit=1`);
+    else await call(p, `${TFNSW}/v1/tp/stop_finder?outputFormat=rapidJSON&type_sf=any&name_sf=${encodeURIComponent("Central Station")}&coordOutputFormat=EPSG:4326&TfNSWSF=true&version=10.2.1.42`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, problem: (e as Error).message };
+  }
+}
+
+// ---------------- Where from, where to ----------------
+
+async function geocode(text: string): Promise<Coords | null> {
+  const k = text.trim().toLowerCase();
+  if (!k) return null;
+  const cached = store.get().geocodes[k];
+  if (cached !== undefined) return cached;
+  const data = await call("tomtom", `${TOMTOM}/search/2/geocode/${encodeURIComponent(text.trim())}.json?countrySet=AU&limit=1`);
+  const pos = data?.results?.[0]?.position;
+  const c = pos && Number.isFinite(pos.lat) && Number.isFinite(pos.lon) ? { lat: pos.lat, lon: pos.lon } : null;
+  store.update((s) => {
+    s.geocodes[k] = c;
+    const keys = Object.keys(s.geocodes);
+    if (keys.length > 300) for (const old of keys.slice(0, keys.length - 300)) delete s.geocodes[old];
+  });
+  return c;
+}
+
+async function placeCoords(p: Place): Promise<Coords | null> {
+  if (p.lat !== undefined && p.lon !== undefined) return { lat: p.lat, lon: p.lon };
+  return p.address ? geocode(p.address) : null;
+}
+
+async function ends(stop: ExpectedStop): Promise<{ from: Coords; fromLabel: string; to: Coords; toLabel: string; buffer: number }> {
+  const home = homePlace();
+  if (!home) throw new JourneyError("Save your Home in Places (with its address, or tap I'm here) so DanDroid knows where you start.");
+  const from = await placeCoords(home);
+  if (!from) throw new JourneyError("Home has no address or saved position yet. Add one in Places.");
+  const place = stop.place ? listPlaces().find((p) => p.id === stop.place!.id) : undefined;
+  const to = place ? await placeCoords(place) : stop.venue ? await geocode(stop.venue) : null;
+  if (!to) throw new JourneyError(stop.venue || place ? `DanDroid couldn't find "${place?.address ?? stop.venue ?? place?.name}" on the map. Add an address in Places.` : "This plan has no venue. Choose one in Places.");
+  return { from, fromLabel: `${home.name} (saved)`, to, toLabel: place?.name ?? stop.venue ?? stop.title, buffer: place?.bufferMinutes ?? 10 };
+}
+
+const mapsLink = (from: Coords, to: Coords, mode: "driving" | "transit") => `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lon}&destination=${to.lat},${to.lon}&travelmode=${mode}`;
+const mins = (s: number) => Math.round(s / 60);
+
+async function upcoming(key?: string): Promise<ExpectedStop[]> {
+  const day = cachedDay("today") && Date.now() - Date.parse(cachedDay("today")!.checkedAt) < 15 * 60_000 ? cachedDay("today")! : await expectedDay("today");
+  return day.stops.filter((s) => !s.home && (key ? s.key === key : Date.parse(s.start) > Date.now() - 15 * 60_000));
+}
+
+// ---------------- Driving ----------------
+
+export async function drive(key: string, force = false): Promise<DriveResult> {
+  const cached = store.get().drive[key];
+  if (cached && !force && Date.now() - Date.parse(cached.checkedAt) < 5 * 60_000) return cached;
+  const [stop] = await upcoming(key);
+  if (!stop) throw new JourneyError("That plan isn't in today's calendar any more.");
+  const e = await ends(stop);
+  const start = Date.parse(stop.start);
+  const route = async (tolls: boolean): Promise<DriveOption> => {
+    const q = `traffic=true&travelMode=car&departAt=now&routeType=fastest${tolls ? "" : "&avoid=tollRoads"}`;
+    const data = await call("tomtom", `${TOMTOM}/routing/1/calculateRoute/${e.from.lat},${e.from.lon}:${e.to.lat},${e.to.lon}/json?${q}`);
+    const sum = data?.routes?.[0]?.summary;
+    if (!sum || !Number.isFinite(sum.travelTimeInSeconds)) throw new JourneyError("TomTom didn't return a route.");
+    const travel = sum.travelTimeInSeconds * 1000;
+    const total = travel + e.buffer * 60_000;
+    const arriveMs = Date.now() + total;
+    return {
+      tolls,
+      minutes: mins(sum.travelTimeInSeconds),
+      delayMinutes: mins(sum.trafficDelayInSeconds ?? 0),
+      km: Math.round((sum.lengthInMeters ?? 0) / 100) / 10,
+      arrive: new Date(arriveMs).toISOString(),
+      leaveBy: new Date(start - total).toISOString(),
+      lateMinutes: Math.max(0, Math.round((arriveMs - start) / 60_000)),
+    };
+  };
+  const result: DriveResult = { key, title: stop.title, start: stop.start, destination: e.toLabel, origin: e.fromLabel, bufferMinutes: e.buffer, options: [], live: true, checkedAt: now(), mapsUrl: mapsLink(e.from, e.to, "driving") };
+  result.options.push(await route(true));
+  const noToll = await route(false).catch(() => null);
+  // Only show the no-toll route when it really is a different trip.
+  if (noToll && (noToll.minutes !== result.options[0].minutes || noToll.km !== result.options[0].km)) result.options.push(noToll);
+  store.update((s) => {
+    s.drive[key] = result;
+    for (const k of Object.keys(s.drive)) if (Date.parse(s.drive[k].start) < Date.now() - 6 * 3600_000) delete s.drive[k];
+  });
+  changed();
+  return result;
+}
+
+// ---------------- Public transport ----------------
+
+const ymd = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+
+export async function transit(key: string, force = false): Promise<TransitResult> {
+  const cached = store.get().transit[key];
+  if (cached && !force && Date.now() - Date.parse(cached.checkedAt) < 3 * 60_000) return cached;
+  const [stop] = await upcoming(key);
+  if (!stop) throw new JourneyError("That plan isn't in today's calendar any more.");
+  const e = await ends(stop);
+  const arriveBy = new Date(Date.parse(stop.start) - e.buffer * 60_000);
+  const q = new URLSearchParams({
+    outputFormat: "rapidJSON", coordOutputFormat: "EPSG:4326", depArrMacro: "arr", itdDate: ymd(arriveBy), itdTime: hhmm(arriveBy),
+    type_origin: "coord", name_origin: `${e.from.lon}:${e.from.lat}:EPSG:4326`, type_destination: "coord", name_destination: `${e.to.lon}:${e.to.lat}:EPSG:4326`,
+    calcNumberOfTrips: "3", TfNSWTR: "true", version: "10.2.1.42",
+  });
+  const data = await call("tfnsw", `${TFNSW}/v1/tp/trip?${q}`);
+  const t = (leg: any, side: "origin" | "destination", which: "Planned" | "Estimated") => leg?.[side]?.[side === "origin" ? `departureTime${which}` : `arrivalTime${which}`];
+  const options: TransitOption[] = (Array.isArray(data?.journeys) ? data.journeys : []).slice(0, 3).map((j: any) => {
+    const legs: TransitLeg[] = (Array.isArray(j.legs) ? j.legs : []).map((l: any) => {
+      const planned = t(l, "origin", "Planned");
+      const est = t(l, "origin", "Estimated");
+      const realtime = Boolean(l.isRealtimeControlled && est);
+      return {
+        mode: String(l.transportation?.product?.name ?? (l.transportation?.product?.class === 100 ? "Walk" : "Service")),
+        line: l.transportation?.disassembledName ? clip(String(l.transportation.disassembledName), 20) : undefined,
+        from: clip(String(l.origin?.disassembledName ?? l.origin?.name ?? ""), 80),
+        to: clip(String(l.destination?.disassembledName ?? l.destination?.name ?? ""), 80),
+        depart: new Date(est ?? planned).toISOString(),
+        arrive: new Date(t(l, "destination", "Estimated") ?? t(l, "destination", "Planned")).toISOString(),
+        delayMinutes: realtime && planned ? Math.round((Date.parse(est) - Date.parse(planned)) / 60_000) : undefined,
+        realtime,
+      };
+    }).filter((l: TransitLeg) => Number.isFinite(Date.parse(l.depart)) && Number.isFinite(Date.parse(l.arrive)));
+    const alerts = (Array.isArray(j.legs) ? j.legs : []).flatMap((l: any) => (Array.isArray(l.infos) ? l.infos : []).map((i: any) => clip(String(i.subtitle ?? i.title ?? ""), 160))).filter(Boolean);
+    const first = legs[0], last = legs[legs.length - 1];
+    return first && last ? {
+      depart: first.depart, arrive: last.arrive,
+      minutes: Math.round((Date.parse(last.arrive) - Date.parse(first.depart)) / 60_000),
+      legs, realtime: legs.some((l) => l.realtime), delayMinutes: Math.max(0, ...legs.map((l) => l.delayMinutes ?? 0)),
+      alerts: [...new Set<string>(alerts)].slice(0, 3),
+    } : null;
+  }).filter(Boolean) as TransitOption[];
+  const result: TransitResult = { key, title: stop.title, start: stop.start, destination: e.toLabel, origin: e.fromLabel, options, checkedAt: now(), live: options.some((o) => o.realtime), mapsUrl: mapsLink(e.from, e.to, "transit"), problem: options.length ? undefined : "No public transport journeys found for this time." };
+  store.update((s) => {
+    s.transit[key] = result;
+    for (const k of Object.keys(s.transit)) if (Date.parse(s.transit[k].start) < Date.now() - 6 * 3600_000) delete s.transit[k];
+  });
+  changed();
+  return result;
+}
+
+// ---------------- The list, acknowledgement and alerts ----------------
+
+export async function journeyList() {
+  const stops = await upcoming().catch(() => [] as ExpectedStop[]);
+  const s = store.get();
+  return {
+    providers: providerStatus(),
+    settings: s.settings,
+    journeys: stops.map((x) => ({
+      key: x.key, title: x.title, start: x.start, place: x.place?.name ?? x.venue, confidence: x.confidence, hasVenue: Boolean(x.place || x.venue),
+      onMyWay: s.acknowledged.includes(x.key),
+      drive: s.drive[x.key] ?? null,
+      transit: s.transit[x.key] ? { checkedAt: s.transit[x.key].checkedAt, best: s.transit[x.key].options[0] ?? null } : null,
+    })),
+  };
+}
+
+export function onMyWay(key: string) {
+  store.update((s) => {
+    if (!s.acknowledged.includes(key)) s.acknowledged.push(key);
+    if (s.acknowledged.length > 200) s.acknowledged.splice(0, s.acknowledged.length - 200);
+  });
+  changed();
+}
+
+/** A ready-to-send message for running late (Dan picks who and presses send). */
+export function lateMessage(r: DriveResult) {
+  const best = r.options.reduce((a, b) => (b.lateMinutes < a.lateMinutes ? b : a), r.options[0]);
+  const late = best?.lateMinutes ?? 0;
+  return late > 0 ? `Sorry, I'm running about ${late} minutes late for ${r.title}. I'll be there as soon as I can.` : `I'm on my way to ${r.title} and should be there on time.`;
+}
+
+const hm = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "am" : "pm"}`;
+};
+
+/**
+ * One check: for today's next journeys with a venue, recheck driving in the hour
+ * before the leave-by time and alert at most twice per journey (leave soon, then
+ * leave now / late). Stops after "I'm on my way", the start time or a cancellation.
+ */
+export async function checkDepartures(at = Date.now()) {
+  const s = store.get().settings;
+  if (!s.alerts || !s.enabled.tomtom || !hasSecret(KEY_NAME.tomtom)) return [];
+  const sent: string[] = [];
+  for (const stop of (await upcoming().catch(() => [])).slice(0, 3)) {
+    const st = store.get();
+    if (st.acknowledged.includes(stop.key) || Date.parse(stop.start) <= at || !(stop.place || stop.venue)) continue;
+    const last = st.drive[stop.key];
+    const estLeave = last ? Math.min(...last.options.map((o) => Date.parse(o.leaveBy))) : Date.parse(stop.start) - 90 * 60_000;
+    if (estLeave - at > 60 * 60_000) continue; // not in the window yet
+    const r = await drive(stop.key, !last || at - Date.parse(last.checkedAt) > 10 * 60_000).catch(() => null);
+    if (!r) continue;
+    const best = r.options.reduce((a, b) => (Date.parse(b.leaveBy) > Date.parse(a.leaveBy) ? b : a), r.options[0]);
+    const leaveBy = Date.parse(best.leaveBy);
+    const stage = best.lateMinutes > 0 || leaveBy <= at + 2 * 60_000 ? "now" : leaveBy - at <= 15 * 60_000 ? "soon" : null;
+    if (!stage) continue;
+    const id = `${stop.key}|${stage}`;
+    if (st.alerted.includes(id)) continue;
+    store.update((x) => {
+      x.alerted.push(id);
+      if (x.alerted.length > 300) x.alerted.splice(0, x.alerted.length - 300);
+    });
+    const title = stage === "now"
+      ? best.lateMinutes > 0 ? `Leave now: you'd arrive about ${best.lateMinutes} minutes late to ${r.title}` : `Leave now for ${r.title}`
+      : `Leave by ${hm(best.leaveBy)} for ${r.title}`;
+    await notifyUser({
+      title,
+      body: `${best.minutes} min drive${best.tolls ? "" : " avoiding tolls"} with traffic, plus ${r.bufferMinutes} min to park and walk. ${r.destination}, ${hm(r.start)}.`,
+      type: "journey",
+      source: "Journeys",
+      eventId: `journey:${id}`,
+      link: `journey:${stop.key}`,
+      priority: stage === "now" && s.sound ? "high" : "normal",
+    }).catch(() => {});
+    sent.push(id);
+  }
+  return sent;
+}
+
+let timer: NodeJS.Timeout | null = null;
+/** Every 5 minutes; does nothing unless a journey is within its check window. */
+export function startJourneys() {
+  if (timer) return;
+  timer = setInterval(() => void checkDepartures().catch(() => {}), 5 * 60_000);
+  timer.unref?.();
+}
