@@ -1,3 +1,4 @@
+import { isWriteAction } from "../write-actions.ts";
 import * as audio from "../audio-overview.ts";
 import * as vc from "../voice-check.ts";
 import * as rd from "../reply-desk.ts";
@@ -68,10 +69,7 @@ const str = (description: string) => ({ type: "string", description });
  * Does an action name change things? Whole words only (GMAIL_SEND_EMAIL yes;
  * GET_POSTS, ADDRESS, INPUT, FETCH_EMAILS no), so reading never asks.
  */
-const WRITE_TOKENS = new Set(["SEND", "CREATE", "DELETE", "REMOVE", "UPDATE", "POST", "REPLY", "INSERT", "ADD", "MOVE", "PATCH", "PUT", "UPLOAD", "SHARE", "INVITE", "PAY", "PURCHASE", "BUY", "ARCHIVE", "TRASH", "MODIFY", "SET", "EXECUTE", "RUN", "SUBMIT", "ACCEPT", "DECLINE", "CANCEL", "TRANSFER", "FORWARD", "EDIT", "WRITE", "APPROVE", "PUBLISH", "COMMENT", "BOOK", "ORDER", "REFUND", "CHARGE", "MERGE", "CLOSE", "STAR", "LIKE", "FOLLOW", "MARK", "EMPTY", "REVOKE", "RENAME", "DRAFT"]);
-export function isWriteAction(name: string): boolean {
-  return String(name).toUpperCase().split(/[^A-Z0-9]+/).some((w) => WRITE_TOKENS.has(w));
-}
+export { isWriteAction };
 const WRITE_WORDS = { test: (s: string) => isWriteAction(s) };
 
 function browserNeeded() {
@@ -859,7 +857,7 @@ function improveTools(): Tool[] {
       group: "core",
       spec: {
         name: "improve_propose",
-        description: `Record suggestions (at most ${improve.MAX_PER_NIGHT} a night; fewer is better). Nothing changes now: each becomes a card shown at midday that the person approves or declines.`,
+        description: `Record suggestions (at most ${improve.MAX_PER_NIGHT} a night; fewer is better). Safe fixes are applied at once (with an Undo) unless the person turned that off; everything else becomes a card shown at midday that the person approves or declines.`,
         inputSchema: obj(
           {
             suggestions: {
@@ -873,7 +871,7 @@ function improveTools(): Tool[] {
                   area: { type: "string", enum: ["routine", "skill", "code", "voice", "other"] },
                   risk: { type: "string", enum: ["low", "medium", "high"] },
                   evidence: str("What showed the problem (errors, run ids)"),
-                  routine_patch: { type: "object", description: "area=routine: {routine_id, title?, prompt?, schedule?, timeout_minutes?, enabled?} with the exact NEW values" },
+                  routine_patch: { type: "object", description: "area=routine: {routine_id, title?, prompt?, schedule?, timeout_minutes?, enabled?, allowed_tools?} with the exact NEW values" },
                   skill: { type: "object", description: "area=skill: {name, content} where content is the complete new SKILL.md (frontmatter name + description, then instructions)" },
                   voice_patch: { type: "object", description: "area=voice: {engine?, voice?, rate?, pronunciations?: [{from, to}]} — voice settings to switch to (from voice_audition's best passing result) and/or how to say often-misheard words" },
                 },

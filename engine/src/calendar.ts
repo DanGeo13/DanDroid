@@ -1,6 +1,7 @@
 import { argsFor, executeTool, listConnections } from "./composio.ts";
 import { collection } from "./store.ts";
 import { emit } from "./events.ts";
+import { needCalendarChoice } from "./needs.ts";
 
 /**
  * Google Calendar through Composio, across every connected Google account.
@@ -116,7 +117,10 @@ async function resolveTarget(target?: { accountId?: string; calendarId?: string;
     if (!hit) throw new Error(`No calendar called "${target.name ?? target.calendarId}". Use calendar_list to see them.`);
     return { accountId: hit.accountId, calendarId: hit.calendarId };
   }
-  if (!dest) throw new Error("No destination calendar chosen. Pick one in Settings → Connected apps → Calendars (DanDroid never guesses the default calendar).");
+  if (!dest) {
+    needCalendarChoice(known);
+    throw new Error("No destination calendar chosen. Pick one in Settings → Connected apps → Calendars (DanDroid never guesses the default calendar).");
+  }
   return { accountId: dest.accountId, calendarId: dest.calendarId };
 }
 
