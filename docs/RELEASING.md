@@ -25,14 +25,15 @@ Actions → **release** → Run workflow, from `main`, channel `test` (default) 
    - bundle file name, size and **full SHA-256**
    - destination: repository, branch, `update.json`
    - the **channel revision it expects to replace**
-   - an **approval code** such as `gate-2cbbf14042309ad4`. It's computed from the version, source commit, bundle
-     name, size and SHA-256, destination and expected channel revision.
+   - a **reference code** such as `gate-2cbbf14042309ad4`, computed from the version, source commit, bundle
+     name, size and SHA-256, destination and expected channel revision. It's recorded with the release; you don't
+     need to type it.
 
    Nothing is signed or published. It stops if any test fails or is cancelled, or if
    the APK would change. On the live channel it also stops if the version isn't newer than the one published.
 2. **sign**, in environment **`release-signing`** (approval 1, the artifact approval). Read the preview. Approve
-   only if it's what you expect, and **paste the approval code into the approval comment**. The job then
-   re-checks:
+   only if it's what you expect: tap **Approve**, no comment needed. Approval belongs to this run, and this run's
+   bundle can't change after the preview. The job then re-checks:
    - run is on `main`
    - same source commit as this run
    - version.json at that commit matches
@@ -40,7 +41,7 @@ Actions → **release** → Run workflow, from `main`, channel `test` (default) 
    - same destination
    - the channel is still at the expected revision
    - the environment has a required reviewer and is restricted to branches
-   - an approved review in `release-signing` whose comment contains this preview's code, and no rejection
+   - an approved review in `release-signing` for this run, and no rejection
 
    Only then does it sign the manifest for that bundle. It has the signing key and **no write access**.
 3. **publish**, in environment **`update-channel`** (approval 2, write confirmation). It re-checks everything
@@ -49,7 +50,7 @@ Actions → **release** → Run workflow, from `main`, channel `test` (default) 
    `release-record.json` as **one commit on top of the expected revision**, using a normal (fast-forward) push,
    which fails if anything else landed first. It has write access and **never sees the signing key**.
 
-Anything that changes after approval breaks the code or a check: a different bundle, source, version or
+Anything that changes after approval fails a check: a different bundle, source, version or
 destination, or a moved channel. The run then stops with nothing signed or written, and you start a **fresh
 release** (prepare again, approve again). The bundle is never rebuilt after approval.
 
@@ -60,7 +61,7 @@ environments and have the person who didn't start the run approve it. The label 
 
 `release-record.json` on `updates` is the durable record of what was approved:
 - version, source commit, bundle SHA-256
-- approval code, who approved, and the label
+- reference code, who approved, and the label
 - tests, the previous channel revision, and the run id
 
 The phone shows "Published, not installed" until it reports that version running.
@@ -72,7 +73,7 @@ The phone shows "Published, not installed" until it reports that version running
 | Preparing is read-only and holds no secrets | Workflow: `permissions: {}`, prepare has `contents: read`, no `secrets.` or environment | `release-gate.test.mjs` (static check of the workflow) |
 | No job gets a write `GITHUB_TOKEN`; no `git push` in the workflow | Workflow | Same static check |
 | Signing key and write access are in different jobs | Workflow: key only in `sign`; publisher app only in `publish` | Same static check |
-| Approval names the exact bundle, source, version, destination and channel revision | `scripts/release-gate.mjs` (approval code + re-checks) | Mock tests (below) |
+| Approval applies to exactly the previewed bundle, source, version, destination and channel revision | `scripts/release-gate.mjs` (preview fingerprint + re-checks before signing and publishing) | Mock tests (below) |
 | Substituted bundle, moved channel, other commit/destination, rejected/missing/plain-click approval all stop | `release-gate.mjs` | Mock tests |
 | Bundle never rebuilt after approval | Workflow (sign and publish only download the artifact) + SHA-256 re-check | Static check + mock tests |
 | Tests and local runs can't write `updates` or any network remote | `liveGuard` in `release-gate.mjs` | Mock tests |
@@ -82,7 +83,7 @@ The phone shows "Published, not installed" until it reports that version running
 | The signing key isn't readable by other branches or workflows | **Secret moved into `release-signing`; repository secret deleted** | Not yet |
 
 If an environment is missing or unprotected, GitHub creates or runs it without asking anyone. The gate then
-refuses: it can't confirm a required reviewer, and it finds no approval carrying the code. But while the
+refuses: it can't confirm a required reviewer, and it finds no approval. But while the
 repository-level `MAUSDROID_UPDATE_KEY_PEM` secret exists, **other workflows** can still read the key. That's why
 it must be deleted (step 6 below). Live publishing stays blocked until every step below is done and the acceptance
 test passes.
@@ -186,18 +187,18 @@ The production key isn't given to test runs. The test channel may repeat the ver
 version bump is needed.
 
 1. Actions → release → Run workflow → branch `main`, channel **test**. Wait for *prepare*: the summary shows the
-   preview and the code.
+   preview.
 2. **Reject**: in the *sign* job's review, choose Reject. Expected: sign and publish don't run, and
    `updates-gate-test` doesn't move (its latest commit is unchanged). `updates` doesn't move.
-3. **Approve without the code**: start a new run, approve *sign* with a comment that doesn't contain the code.
-   Expected: sign fails with "doesn't name this preview", and nothing is written.
-4. **Fresh approval of the same unchanged bundle**: start a new run on the same `main` commit. Approve *sign* with
-   the code (a fresh code if the build differs), then approve *publish*. Expected:
+3. **Approve**: start a new run, approve *sign*, then approve *publish*. Expected:
    - `updates-gate-test` gets exactly one new commit: the bundle, `update.json`, `release-record.json`, and old
      bundles pruned to 3
-   - the record shows the code and "single-person approval"
+   - the record shows the reference code and "single-person approval"
    - `updates` is unchanged
-5. Confirm `updates` is still at the same commit as before the test.
+4. Confirm `updates` is still at the same commit as before the test.
+
+(The first acceptance test on 2 Dec 2026 also checked that an approval without the then-required code was refused.
+That requirement was removed afterwards at Dan's request, because the comment box is easy to miss.)
 
 Don't start `release` from any other branch: older branches still carry the old, ungated workflow. Steps 5 and 6 of
 the checklist leave it with no key and no write access, but there's no reason to run it.
@@ -211,7 +212,7 @@ intended: approval belongs to one prepared artifact.
   this. Mitigations: admin bypass off on environments and rulesets, and every change shows in the audit log.
 - **Single person.** Without a second reviewer, the person who starts a release can approve it. The gate labels
   this; it can't prevent it.
-- **Approval comment binding** applies to this workflow. A *different* workflow merged to `main` that uses
+- **The re-checks** apply to this workflow. A *different* workflow merged to `main` that uses
   `environment: release-signing` would still need the reviewer's approval, but wouldn't run these checks. Approve
   only runs of the `release` workflow whose preview you've read. The `main` ruleset (PR required) and a token with
   no Workflows permission make adding such a workflow harder. A solo owner can still merge one.

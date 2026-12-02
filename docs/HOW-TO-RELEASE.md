@@ -18,15 +18,11 @@ A one-page guide. The details and the safety design are in [RELEASING.md](RELEAS
    - **Changes**: what you expect, nothing more
    - **Tests**: 0 failed
    - **Destination**: branch `updates` (for a live release)
-4. Copy the **approval code** shown at the top of the preview (it looks like `gate-1a2b3c4d5e6f7a8b`).
-5. Tap **Review deployments** → tick **release-signing** → paste the code into the comment → **Approve and deploy**.
-6. About a minute later it asks again. Tap **Review deployments** → tick **update-channel** → **Approve and deploy**.
-7. When all three steps are green, it's published. Phones pick it up within about 6 hours, or straight away from **Settings → Phone → Check now**.
+4. Tap **Review deployments** → tick **release-signing** → **Approve and deploy**. No comment needed.
+5. About a minute later it asks again. Tap **Review deployments** → tick **update-channel** → **Approve and deploy**.
+6. When all three steps are green, it's published. Phones pick it up within about 6 hours, or straight away from **Settings → Phone → Check now**.
 
 ## If something stops
 
-- **"doesn't name this preview"**: the comment didn't include this run's code. Start a new run and paste its code.
 - **"Stale"** or **"changed"**: something changed after the preview (another release, a new commit). Start a new run.
 - **Changed your mind?** Tap **Review deployments** → **Reject**. Nothing is signed or published.
-
-Each run has its own code. A code from an earlier run never works.
