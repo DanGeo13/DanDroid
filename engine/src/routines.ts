@@ -92,6 +92,7 @@ export interface RoutineInput {
   timeoutMinutes?: number;
   deadline?: string;
   researchCutoffMinutes?: number;
+  allowedTools?: string[];
   system?: string;
 }
 

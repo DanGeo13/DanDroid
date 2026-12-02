@@ -82,6 +82,15 @@ export function recent(opts: { app?: string; sinceHours?: number; limit?: number
     .reverse();
 }
 
+/** Notifications read (received) after a time, newest first; for Muse watch. */
+export function receivedSince(iso: string | undefined, app?: string) {
+  const t = iso ? Date.parse(iso) : 0;
+  return store
+    .get()
+    .filter((n) => (!app || `${n.app} ${n.pkg}`.toLowerCase().includes(app.toLowerCase())) && Date.parse(n.receivedAt) > t)
+    .reverse();
+}
+
 export const counts = () => {
   const by: Record<string, number> = {};
   for (const n of store.get()) by[n.app] = (by[n.app] ?? 0) + 1;

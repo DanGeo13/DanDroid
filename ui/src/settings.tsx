@@ -832,6 +832,7 @@ function RoutinesTab({ bots }: { bots: Bot[] }) {
 /** Notification reading: apps you choose (e.g. Meta's Muse), read-only. */
 function NotificationReading() {
   const [d, reload] = useLoad<any>("notifications/phone");
+  const [mw, reloadMw] = useLoad<any>("muse-watch");
   if (!d) return null;
   const n = d.native;
   const chosen: string[] = n?.packages ?? [];
@@ -846,6 +847,34 @@ function NotificationReading() {
       <p class="help">
         DanDroid reads notifications from the apps you choose — by default Meta's <b>Muse</b> — so it can learn what a good assistant anticipates, start routines, and let bots look at them. Read-only: it never acts in those apps. Android only lets apps read notifications still in your notification shade and new ones; dismissed ones can't be read by any app.
       </p>
+      {mw ? (
+        <div class="subsection">
+          <div class="toggle">
+            <span>
+              <b>Muse watch</b> <span class={`pill ${mw.enabled ? "ok" : ""}`}>{mw.enabled ? "on" : "off"}</span>
+            </span>
+            <button class="btn secondary small" onClick={run(async () => (await api("muse-watch", { method: "PUT", body: { enabled: !mw.enabled } }), reloadMw()))}>
+              {mw.enabled ? "Turn off" : "Turn on"}
+            </button>
+          </div>
+          <p class="help">
+            Once a day (about {mw.time}) DanDroid looks at what Muse did for you and, when it can do the same safely, sets it up itself. It only reads and tells you; anything that would send, post, pay or change something becomes a suggestion for you to approve. Every change shows in Improvements with an Undo.
+          </p>
+          <p class="help">Last watch: {mw.lastWatchAt ? new Date(mw.lastWatchAt).toLocaleString() : "not yet"}.</p>
+          {mw.setUp?.length ? (
+            <>
+              <p class="help">Set up from Muse watch:</p>
+              <ul>
+                {mw.setUp.map((x: any) => (
+                  <li class="help">{x.description}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p class="help">Nothing set up yet.</p>
+          )}
+        </div>
+      ) : null}
       {!n ? (
         <p class="help">Notification reading needs the Android app.</p>
       ) : (
