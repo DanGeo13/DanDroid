@@ -2075,7 +2075,7 @@ export function BotEditor({ bot, onClose }: { bot: Bot | null; onClose: (deleted
           <div class="section">
             <h2>Permissions</h2>
             <p class="help">
-              When this bot needs your OK, you can <strong>Allow once</strong> (just this time) or <strong>Always allow</strong> that type of access (it won't ask again for that type until you revoke it here).
+              When this bot needs your OK, you can <strong>Approve</strong> (just this time) or <strong>Always allow</strong> that type of access (it won't ask again for that type until you revoke it here).
             </p>
             {(b.alwaysAllow ?? []).length ? (
               (b.alwaysAllow ?? []).map((k) => (

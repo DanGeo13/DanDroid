@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, listen, type EngineEvent } from "./api.ts";
-import { Avatar, Chat } from "./chat.tsx";
+import { Avatar, CardView, Chat } from "./chat.tsx";
 import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
 import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconCalendar, IconCar, IconMic, IconGear, IconInbox, IconLink, IconPlus, IconSearch, IconWrench } from "./icons.tsx";
@@ -92,6 +92,26 @@ function NextBand({ cards, bots, pendingReplies, unreadAlerts, openChat, openRep
         </button>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Approvals and questions from ANY bot, on every screen: a tray just above the bottom bar with Approve / Deny,
+ * so a waiting bot never needs you to find its chat. Hidden only inside the chat that already shows the card.
+ */
+function ApprovalTray({ cards, bots, hideBotId, onDone }: { cards: Card[]; bots: Bot[]; hideBotId?: string; onDone: () => void }) {
+  const shown = cards.filter((c) => c.botId !== hideBotId);
+  if (!shown.length) return null;
+  const c = shown[0];
+  const bot = bots.find((b) => b.id === c.botId);
+  return (
+    <div class="approval-tray" role="region" aria-label="Needs your OK">
+      <div class="tray-head">
+        <strong>{bot?.name ?? "A bot"} needs your OK</strong>
+        {shown.length > 1 ? <small>1 of {shown.length}</small> : null}
+      </div>
+      <CardView card={c} key={c.id} onDone={onDone} showIcon={false} />
+    </div>
   );
 }
 
@@ -458,6 +478,7 @@ function Home({ poll }: { poll: boolean }) {
           </div>
         )}
       </div>
+      <ApprovalTray cards={cards} bots={bots} hideBotId={view.kind === "chat" ? view.botId : undefined} onDone={() => void loadState()} />
     </div>
   );
 }

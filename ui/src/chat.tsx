@@ -77,7 +77,7 @@ export function CardView({ card, onDone, onError, showIcon = true }: { card: Car
       {card.detail ? <pre>{card.detail}</pre> : null}
       <div class="actions">
         <button class="btn small" disabled={sending} onClick={() => send({ allow: true })}>
-          Allow once
+          Approve
         </button>
         {card.tool ? (
           <button class="btn secondary small" disabled={sending} onClick={() => send({ allow: true, always: true })}>
