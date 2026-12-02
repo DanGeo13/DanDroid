@@ -1,3 +1,4 @@
+import * as smartModels from "./model-router.ts";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
@@ -312,6 +313,14 @@ route("GET", "/api/models/:provider", (_r, [pid]) => {
   const p = provider(pid);
   if (!p) throw new HttpError(404, "No such AI");
   return json({ provider: p.id, defaultModel: p.defaultModel, groups: models.modelGroups(p) });
+});
+route("GET", "/api/models/smart", () => json(smartModels.smartModelSettings()));
+route("PUT", "/api/models/smart", (req) => {
+  try {
+    return json({ chatgpt: smartModels.saveChatgptLadder(req.body?.chatgpt ?? {}) });
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
 });
 route("POST", "/api/models/check", async (req) => json(await models.checkModel(String(req.body?.provider ?? ""), String(req.body?.model ?? "").trim() || provider(String(req.body?.provider ?? ""))?.defaultModel || "default")));
 route("POST", "/api/endpoints", (req) => {

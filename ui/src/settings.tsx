@@ -346,7 +346,58 @@ function AiTab() {
         <ProviderRow p={p} key={p.id} isDefault={s.defaultProvider === p.id} reload={reload} />
       ))}
       <AddEndpoint onAdded={reload} />
+      <SmartModels />
     </>
+  );
+}
+
+/** Smart model choice: what "Smart" means for Claude (fixed) and ChatGPT (Dan sets the models). */
+function SmartModels() {
+  const [d, reload] = useLoad<any>("models/smart");
+  const [f, setF] = useState<{ light: string; standard: string; heavy: string } | null>(null);
+  useEffect(() => {
+    if (d && !f) setF({ light: d.chatgpt.light ?? "", standard: d.chatgpt.standard ?? "", heavy: d.chatgpt.heavy ?? "" });
+  }, [d]);
+  if (!d || !f) return null;
+  const save = async () => {
+    try {
+      await api("models/smart", { method: "PUT", body: { chatgpt: f } });
+      toast("Saved");
+      reload();
+    } catch (e) {
+      toast(`Couldn't save: ${(e as Error).message}`);
+    }
+  };
+  const row = (k: "light" | "standard" | "heavy", label: string, hint: string) => (
+    <div class="field" key={k}>
+      <label for={`sm-${k}`}>{label}</label>
+      <input id={`sm-${k}`} value={f[k]} maxLength={60} placeholder={hint} onInput={(e) => setF({ ...f, [k]: (e.target as HTMLInputElement).value })} />
+    </div>
+  );
+  return (
+    <div class="section">
+      <h2>Smart model choice</h2>
+      <p class="help">Choose <b>Smart</b> as a bot's model and it picks a model for each request: quick requests and routines that have worked before use the cheapest; coding, research and long reports use the best. No extra AI call is made to decide.</p>
+      <div class="kv"><span>Claude: quick</span><strong>{d.claude.light.label}</strong></div>
+      <div class="kv"><span>Claude: everyday</span><strong>{d.claude.standard.label}</strong></div>
+      <div class="kv"><span>Claude: hardest (maximum)</span><strong>{d.claude.heavy.label}</strong></div>
+      <h3 style={{ fontSize: ".95rem", margin: ".8rem 0 .2rem" }}>ChatGPT models</h3>
+      <p class="help">Type the exact model names your ChatGPT plan offers, cheapest first (use Check on a bot to test one). Leave blank to keep ChatGPT's default.</p>
+      {row("light", "Quick requests (cheapest)", "e.g. the mini model")}
+      {row("standard", "Everyday", "")}
+      {row("heavy", "Hardest (your maximum)", "e.g. gpt-6.1")}
+      <button class="btn" onClick={() => void save()}>Save ChatGPT models</button>
+      {d.recent?.length ? (
+        <details class="row-detail">
+          <summary>Recent choices</summary>
+          {d.recent.slice(0, 8).map((r: any) => (
+            <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}>
+              {new Date(r.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}: {r.model} ({r.reason})
+            </p>
+          ))}
+        </details>
+      ) : null}
+    </div>
   );
 }
 

@@ -1,3 +1,4 @@
+import { pickModel } from "./model-router.ts";
 import { provider, settings, updateSettings, type ProviderConfig } from "./settings.ts";
 import { getSecret } from "./secrets.ts";
 import { anthropicTurn } from "./providers/anthropic.ts";
@@ -55,8 +56,8 @@ export const CLAUDE_MODELS: ModelGroup[] = [
 export function modelGroups(p: ProviderConfig): ModelGroup[] {
   const yours = (p.customModels ?? []).map((id) => ({ id, label: id }));
   const groups: ModelGroup[] = [];
-  if (p.subId === "claude") groups.push(...CLAUDE_MODELS);
-  else if (p.subId === "chatgpt") groups.push({ label: "ChatGPT", models: [{ id: "default", label: "Codex default (best for your plan)" }] });
+  if (p.subId === "claude") groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: Haiku, Sonnet or Opus 5.5 (medium) for each request" }] }, ...CLAUDE_MODELS);
+  else if (p.subId === "chatgpt") groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: your cheapest to best ChatGPT models, per request (set in Settings → AI)" }] }, { label: "ChatGPT", models: [{ id: "default", label: "Codex default (best for your plan)" }] });
   else if (p.models.length) groups.push({ label: p.kind === "openai" ? "Offered by this service" : "Models", models: p.models.map((id) => ({ id, label: id })) });
   if (yours.length) groups.push({ label: "Your models", models: yours });
   return groups;
@@ -78,6 +79,8 @@ export function rememberModel(providerId: string, model: string) {
 export async function checkModel(providerId: string, model: string): Promise<{ ok: boolean; detail: string; ms: number }> {
   const p = provider(providerId);
   if (!p) return { ok: false, detail: "Unknown AI.", ms: 0 };
+  // "Smart" isn't a model name: check the model it would pick for a quick request.
+  if (model === "auto") model = pickModel(p, "hi")?.model ?? p.defaultModel;
   const start = Date.now();
   const signal = AbortSignal.timeout(90_000);
   try {

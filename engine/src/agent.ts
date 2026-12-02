@@ -1,3 +1,4 @@
+import { AUTO, markEffortUnsupported, pickModel } from "./model-router.ts";
 import { HUMAN_STYLE } from "./speech-style.ts";
 import { speechPrefs } from "./settings.ts";
 import { addMessage, getBot, history, messages, patchMessage, setHistory, updateBot, type Bot } from "./bots.ts";
@@ -138,7 +139,7 @@ export async function writeDraft(botId: string, prompt: string) {
   const bot = getBot(botId);
   if (!bot) throw new Error("No such bot");
   const p = resolveProvider(bot);
-  const model = bot.model ?? p.defaultModel;
+  const model = bot.model === AUTO ? (pickModel(p, `report: ${prompt}`, { botId: bot.id })?.model ?? p.defaultModel) : bot.model ?? p.defaultModel;
   const signal = AbortSignal.timeout(90_000);
   const system = "Write drafts using only the provided material. Never open files, use tools, or take actions.";
   if (p.kind === "subscription") {
@@ -245,8 +246,8 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
   }
   h.push({ role: "user", content });
   const tools = await toolsFor(bot);
-  const model = bot.model ?? p.defaultModel;
   const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
+  const model = bot.model === AUTO ? (pickModel(p, batch.map((b) => b.text).join("\n"), { routineId, attachments: batch.reduce((n, b) => n + (b.attachments?.length ?? 0), 0), botId: bot.id })?.model ?? p.defaultModel) : bot.model ?? p.defaultModel;
   const routine = routineId ? getRoutine(routineId) : undefined;
 
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -332,6 +333,14 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
 /** Errors meaning a saved Claude Code / Codex conversation no longer exists. */
 export const STALE_SESSION = /no rollout found|thread\/resume failed|no conversation found|conversation .{0,40}not found|session .{0,40}not found|could not find (the )?(session|conversation)/i;
 
+/** Model (and Claude effort) for a Claude Code / Codex turn; "auto" picks per request. */
+function cliModel(bot: Bot, p: ProviderConfig, text: string, attachments: number): { model?: string; effort?: string } {
+  if (bot.model !== AUTO) return { model: bot.model ?? p.defaultModel };
+  const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
+  const c = pickModel(p, text, { routineId, attachments, botId: bot.id });
+  return c ? { model: c.model, effort: c.effort } : { model: p.defaultModel };
+}
+
 async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = []) {
   // On the phone the program reaches DanDroid locally; a computer reaches it over Tailscale.
   const onPhone = p.runOn !== "computer" && isSignedIn(p.subId!);
@@ -341,7 +350,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
     prompt: p.subId === "chatgpt" && bot.cliSession
       ? `[Current DanDroid tool access: ${cliToolContext} ${approvalContext(bot)} Use the current tools even if older turns reported an approval failure.]\n\n${text}`
       : text,
-    model: bot.model ?? p.defaultModel,
+    ...cliModel(bot, p, text, attachments.length),
     resume: bot.cliSession,
     mcpUrl: `${mcpBase}/mcp/${bot.id}`,
     mcpToken: mcpTokenFor(bot.id),
@@ -398,7 +407,15 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
   };
   try {
     try {
-      await pass();
+      try {
+        await pass();
+      } catch (e) {
+        // An older Claude Code without --effort: drop it (and remember) and try once more.
+        if (!(run as { effort?: string }).effort || produced || signal.aborted || !/unknown option|unrecognized option|--effort/i.test(errorText(e))) throw e;
+        markEffortUnsupported();
+        (run as { effort?: string }).effort = undefined;
+        await pass();
+      }
     } catch (e) {
       // The earlier conversation can't be continued (Codex / Claude no longer has it): start a fresh one once.
       if (!run.resume || produced || signal.aborted || !STALE_SESSION.test(errorText(e))) throw e;
