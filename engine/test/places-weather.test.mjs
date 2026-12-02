@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import test from "node:test";
 import { fakeComposio } from "./_composio.mjs";
-import { startEngine } from "./_engine.mjs";
+import { morningTz, startEngine } from "./_engine.mjs";
 
 const rss = (items) => `<?xml version="1.0"?><rss version="2.0"><channel><title>NSW warnings</title>${items
   .map((t, i) => `<item><title>${t}</title><link>https://www.bom.gov.au/products/IDN2${i}.shtml</link><guid>w${i}-${t.length}</guid><pubDate>Mon, 30 Nov 2026 07:00:00 GMT</pubDate></item>`)
@@ -46,7 +46,7 @@ test("places: calendar plans, venue matching and confirmation; weather: area and
     },
   });
   const bom = await fakeBom();
-  const e = await startEngine({ env: { MAUSDROID_COMPOSIO_API: composio.url, MAUSDROID_BOM_FEED: bom.url } });
+  const e = await startEngine({ env: { TZ: morningTz(), MAUSDROID_COMPOSIO_API: composio.url, MAUSDROID_BOM_FEED: bom.url } });
   t.after(async () => {
     await e.stop();
     composio.close();

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import test from "node:test";
 import { fakeComposio } from "./_composio.mjs";
-import { startEngine } from "./_engine.mjs";
+import { morningTz, startEngine } from "./_engine.mjs";
 
 async function serve(handler) {
   const calls = [];
@@ -48,7 +48,8 @@ async function world({ bridge } = {}) {
     if (url.pathname.startsWith("/routing/")) return { routes: [{ summary: { travelTimeInSeconds: 20 * 60, trafficDelayInSeconds: 60, lengthInMeters: 15000 } }] };
     return 404;
   });
-  const env = { MAUSDROID_COMPOSIO_API: composio.url, MAUSDROID_TOMTOM_API: tomtom.url, MAUSDROID_TFNSW_API: "http://127.0.0.1:9" };
+  // Events run up to ~6 hours ahead: keep them on one local day whatever time the tests run.
+  const env = { TZ: morningTz(), MAUSDROID_COMPOSIO_API: composio.url, MAUSDROID_TOMTOM_API: tomtom.url, MAUSDROID_TFNSW_API: "http://127.0.0.1:9" };
   if (bridge) Object.assign(env, { MAUSDROID_BRIDGE_URL: bridge.url, MAUSDROID_BRIDGE_TOKEN: "x" });
   const e = await startEngine({ env });
   assert.equal((await e.call("/api/composio/key", "POST", { key: "ak_test" })).status, 200);

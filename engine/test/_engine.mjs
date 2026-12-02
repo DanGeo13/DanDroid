@@ -87,3 +87,14 @@ export async function useModel(e, url) {
   await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: url, defaultModel: "fake" });
   await e.call("/api/settings/general", "PUT", { defaultProvider: "local" });
 }
+
+/**
+ * A time zone where it's about `hour` o'clock right now. Tests that put calendar events a few hours ahead and ask
+ * for "today" pass this as TZ so the events never cross midnight, whatever time the tests run.
+ */
+export function morningTz(hour = 6, now = new Date()) {
+  let off = Math.round(hour - (now.getUTCHours() + now.getUTCMinutes() / 60));
+  if (off > 14) off -= 24;
+  if (off < -12) off += 24;
+  return off === 0 ? "Etc/GMT" : `Etc/GMT${off > 0 ? "-" : "+"}${Math.abs(off)}`;
+}
