@@ -1,3 +1,4 @@
+import { startAutoUpdate } from "./auto-update.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { installNodeFetch } from "./net-fetch.ts";
@@ -98,6 +99,7 @@ async function main() {
   await step("frollo-email", () => startExportEmailChecks());
   await step("improver-reveal", () => startImprover());
   await step("website", () => startRelayClient());
+  await step("auto-update", () => startAutoUpdate());
   const ts = settings().tailscale;
   if (bridgeAvailable() && ts.enabled) await step("tailscale", () => bridge("/tailscale/start", { hostname: ts.hostname, authKey: getSecret("tailscale:authkey") ?? "" }));
   if (bridgeAvailable()) await step("ready", () => bridge("/engine/ready", { version: config.version, port: config.port }));

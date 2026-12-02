@@ -149,6 +149,8 @@ export interface Live {
 }
 
 const live = new Map<string, Live>();
+/** True while any call is on (an update must not restart DanDroid mid-call). */
+export const anyLiveCall = () => live.size > 0;
 export const liveCall = (callId: string) => {
   const l = live.get(callId);
   return l ? { callId, phase: l.phase, lines: l.lines.slice(-12), note: l.note, active: l.active, interruptions: l.interruptions, onHold: l.phase === "on-hold", canResumeByVoice: l.local, firstAudioMs: l.firstAudioMs.slice(-5), interruptMs: l.interruptMs.slice(-5), working: l.background.filter((t) => !t.done).length } : null;
