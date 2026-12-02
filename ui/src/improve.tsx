@@ -61,6 +61,74 @@ function JobLink({ p, openJobs }: { p: any; openJobs: (key: string) => void }) {
   );
 }
 
+const STATUS_TEXT = (st: string) => STATUS[st]?.[0] ?? (st === "shown" ? "Waiting for you" : st === "waiting" ? "Coming up" : st);
+const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString([], { day: "numeric", month: "short" }) : "");
+
+/** The Completed label: shown beside the card's unchanged status. */
+function CompletedLabel({ p }: { p: any }) {
+  if (!p.completion) return null;
+  return (
+    <span class="pill ok" title={p.completion.note}>
+      Completed {day(p.completion.completedAt)}
+    </span>
+  );
+}
+
+/** Mark complete / Reopen: changes only the Completed marker, never the status or anything else. */
+function CompletionControls({ p, onDone }: { p: any; onDone: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async (what: "complete" | "reopen") => {
+    setBusy(true);
+    try {
+      await api(`improve/${p.id}/${what}`, { body: { note: note.trim(), expectStatus: p.status } });
+      toast(what === "complete" ? "Marked complete" : "Reopened");
+      setAsking(false);
+      setNote("");
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    }
+    setBusy(false);
+    onDone();
+  };
+  if (p.completion)
+    return (
+      <div class="completion">
+        <p class="help">
+          <b>Completed</b> {day(p.completion.completedAt)} by {p.completion.completedBy === "person" ? "you" : "Improver"}: {p.completion.note}
+        </p>
+        <button class="btn secondary small" disabled={busy} onClick={() => confirm(`Reopen "${p.title}"?\n\nOnly the Completed marker is removed. Its status (${STATUS_TEXT(p.status)}) and history stay as they are.`) && void send("reopen")}>
+          Reopen
+        </button>
+      </div>
+    );
+  if (!asking)
+    return (
+      <div class="completion">
+        <button class="btn secondary small" onClick={() => setAsking(true)}>
+          Mark complete
+        </button>
+      </div>
+    );
+  return (
+    <div class="completion">
+      <p class="help">
+        Mark complete: <b>{p.title}</b> ({p.id}). Status stays <b>{STATUS_TEXT(p.status)}</b>; only a Completed marker is added.
+      </p>
+      <textarea rows={2} value={note} maxLength={500} onInput={(e) => setNote((e.target as HTMLTextAreaElement).value)} placeholder="Short note: how you checked it works" aria-label="Completion note" />
+      <div class="inline">
+        <button class="btn small" disabled={busy || !note.trim()} onClick={() => void send("complete")}>
+          Confirm complete
+        </button>
+        <button class="btn secondary small" disabled={busy} onClick={() => (setAsking(false), setNote(""))}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SuggestionCard({ p, onDone, openJobs }: { p: any; onDone: () => void; openJobs: (key: string) => void }) {
   const [busy, setBusy] = useState(false);
   const act = async (what: "approve" | "snooze" | "dismiss") => {
@@ -79,6 +147,7 @@ function SuggestionCard({ p, onDone, openJobs }: { p: any; onDone: () => void; o
       <div class="inline" style={{ gap: ".4rem", flexWrap: "wrap" }}>
         <span class="pill">{AREA[p.area] ?? p.area}</span>
         <span class={`pill ${p.risk === "low" ? "ok" : p.risk === "high" ? "bad" : "warn"}`}>{p.risk} risk</span>
+        <CompletedLabel p={p} />
       </div>
       <h3>{p.title}</h3>
       <p>
@@ -110,6 +179,7 @@ function SuggestionCard({ p, onDone, openJobs }: { p: any; onDone: () => void; o
           Dismiss
         </button>
       </div>
+      <CompletionControls p={p} onDone={onDone} />
     </div>
   );
 }
@@ -358,7 +428,7 @@ function BuildItem({ p, onDone, openJobs }: { p: any; onDone: () => void; openJo
   };
   return (
     <div id={`imp-${p.id}`} style={{ padding: ".4rem 0", borderBottom: "1px solid var(--panel2)" }}>
-      <span class={`pill ${p.build?.questions ? "bad" : "warn"}`}>{p.build?.questions ? "needs your answers" : "building"}</span> <b>{p.title}</b>{" "}
+      <span class={`pill ${p.build?.questions ? "bad" : "warn"}`}>{p.build?.questions ? "needs your answers" : "building"}</span> <CompletedLabel p={p} /> <b>{p.title}</b>{" "}
       {p.build?.runUrl ? (
         <a href={p.build.runUrl} target="_blank" rel="noopener">
           details
@@ -518,11 +588,12 @@ export function Improve({ onBack, openBot, openJobs, focus }: { onBack: () => vo
                 {o.history.map((p: any) => (
                   <details class="row-detail" id={`imp-${p.id}`}>
                     <summary>
-                      <span class={`pill ${STATUS[p.status]?.[1] ?? ""}`}>{STATUS[p.status]?.[0] ?? p.status}</span> {p.title}
+                      <span class={`pill ${STATUS[p.status]?.[1] ?? ""}`}>{STATUS[p.status]?.[0] ?? p.status}</span> <CompletedLabel p={p} /> {p.title}
                     </summary>
                     <p class="muted">{p.change}</p>
                     {p.result ? <pre>{p.result}</pre> : null}
                     <JobLink p={p} openJobs={openJobs} />
+                    <CompletionControls p={p} onDone={load} />
                   </details>
                 ))}
               </div>

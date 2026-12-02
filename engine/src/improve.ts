@@ -22,6 +22,7 @@ import { voiceSummary } from "./voice-check.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { settings, updateSettings } from "./settings.ts";
 import * as jobLog from "./job-log.ts";
+import { requestBoundApproval, settle } from "./approvals.ts";
 
 /**
  * The Improver: a bot that checks DanDroid once a night (10 minutes at most,
@@ -59,6 +60,19 @@ export interface Proposal {
   status: Status;
   decidedAt?: string;
   result?: string;
+  /** Last time anything on the card changed. */
+  changedAt?: string;
+  /** Separate from status: a verified card closed by Improver (with the person's approval) or by the person. */
+  completion?: Completion;
+}
+
+export interface Completion {
+  completed: true;
+  completedAt: string;
+  completedBy: "Improver" | "person";
+  note: string;
+  /** What the card showed when it was completed (status, result, pull request). */
+  evidence: string;
 }
 
 export interface Night {
@@ -98,9 +112,10 @@ function patch(pid: string, p: Partial<Proposal>): Proposal | undefined {
   let out: Proposal | undefined;
   proposals.update((l) => {
     const x = l.find((y) => y.id === pid);
-    if (x) out = Object.assign(x, p);
+    if (x) out = Object.assign(x, p, { changedAt: now() });
   });
   emit("improve.changed", {});
+  expireStaleCompletionRequests(pid);
   return out ? { ...out } : undefined;
 }
 
@@ -523,6 +538,135 @@ export function dismiss(pid: string): Proposal {
   if (p.build?.prNumber) void selfupdate.closeBuild(p.build.prNumber).catch(() => {});
   if (p.status === "building") jobLog.endAttempt(pid, p.build?.attempt, "cancelled", "Dismissed by you.");
   return patch(pid, { status: "declined", decidedAt: now() })!;
+}
+
+// ---------------- Completion marker ----------------
+// "Completed" is a separate marker beside the status. Setting or clearing it changes nothing else: no status,
+// build, routine run, notification, dismissal or other card. Improver can only propose it; the person approves.
+
+export type CompletionAction = "complete" | "reopen";
+interface CompletionRequest {
+  requestId: string;
+  proposalId: string;
+  action: CompletionAction;
+  note: string;
+  bound: string;
+  cardId: string;
+  botId: string;
+  createdAt: string;
+  timer?: ReturnType<typeof setTimeout>;
+}
+const completionRequests = new Map<string, CompletionRequest>();
+const completionTimeoutMs = () => Number(process.env.MAUSDROID_COMPLETION_TIMEOUT_MS ?? 3 * 24 * 3600_000);
+
+/** The fields an approval is bound to (with the note, kept on the request). Any change makes the approval stale. */
+const boundState = (p: Proposal) => JSON.stringify({ id: p.id, status: p.status, completed: Boolean(p.completion), decidedAt: p.decidedAt ?? null, result: p.result ?? null });
+
+/** The whole card, nothing cut off: for Improver's list and read tools. */
+export function fullCard(p: Proposal) {
+  return {
+    id: p.id,
+    title: p.title,
+    status: p.status,
+    completion: p.completion ?? { completed: false },
+    createdAt: p.createdAt,
+    changedAt: p.changedAt ?? p.completion?.completedAt ?? p.decidedAt ?? p.createdAt,
+    area: p.area,
+    risk: p.risk,
+    problem: p.problem,
+    change: p.change,
+    evidence: p.evidence ?? null,
+    result: p.result ?? null,
+    build: p.build ? { prNumber: p.build.prNumber ?? null, prUrl: p.build.prUrl ?? null, attempt: p.build.attempt ?? 1, progress: p.build.progress ?? null } : null,
+    pendingCompletionRequest: [...completionRequests.values()].filter((r) => r.proposalId === p.id).map((r) => ({ action: r.action, note: r.note, since: r.createdAt }))[0] ?? null,
+  };
+}
+
+export function listFullCards(page = 1, perPage = 5) {
+  const all = listProposals();
+  const pages = Math.max(1, Math.ceil(all.length / perPage));
+  const n = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+  return { total: all.length, page: n, pages, cards: all.slice((n - 1) * perPage, n * perPage).map(fullCard) };
+}
+
+function checkCompletionAction(p: Proposal | undefined, action: CompletionAction, note: string): Proposal {
+  if (!p) throw new Error("No card with that id.");
+  if (action === "complete" && p.completion) throw new Error("This card is already marked complete.");
+  if (action === "reopen" && !p.completion) throw new Error("This card isn't marked complete.");
+  if (action === "complete" && !note.trim()) throw new Error("Add a short note saying how it was verified.");
+  if (note.length > 500) throw new Error("Keep the note under 500 characters.");
+  return p;
+}
+
+/** Sets or clears only the completion marker. */
+function writeCompletion(pid: string, action: CompletionAction, note: string, by: Completion["completedBy"]): Proposal {
+  let out: Proposal | undefined;
+  proposals.update((l) => {
+    const x = l.find((y) => y.id === pid);
+    if (!x) return;
+    if (action === "complete") {
+      const evidence = clip([`status: ${x.status}`, x.result ? `result: ${x.result}` : "", x.build?.prUrl ? `pull request: ${x.build.prUrl}` : ""].filter(Boolean).join("; "), 800);
+      x.completion = { completed: true, completedAt: now(), completedBy: by, note: clip(note.trim(), 500), evidence };
+    } else delete x.completion;
+    x.changedAt = now();
+    out = { ...x };
+  });
+  if (!out) throw new Error("No card with that id.");
+  emit("improve.changed", {});
+  expireStaleCompletionRequests(pid);
+  return out;
+}
+
+/** The person's own Mark complete / Reopen, after they confirmed on screen. expectStatus guards against a card that changed meanwhile. */
+export function setCompletionByPerson(pid: string, action: CompletionAction, note: string, expectStatus?: string): Proposal {
+  const p = checkCompletionAction(getProposal(pid), action, note);
+  if (expectStatus && p.status !== expectStatus) throw new Error(`This card changed (it's now ${p.status}). Look again before confirming.`);
+  return writeCompletion(pid, action, note, "person");
+}
+
+/**
+ * Improver's proposal: stores a request bound to the card's id, current status and the note, and asks the person.
+ * Nothing changes unless they approve. If the card changes while waiting, the request expires and they're asked again;
+ * declining or no answer in time leaves the card untouched.
+ */
+export function proposeCompletion(pid: string, action: CompletionAction, note: string, botId: string): { requestId: string; cardId: string; card: ReturnType<typeof fullCard> } {
+  const p = checkCompletionAction(getProposal(pid), action, note);
+  if ([...completionRequests.values()].some((r) => r.proposalId === pid)) throw new Error("There's already a request waiting for the person's answer on this card.");
+  const req: CompletionRequest = { requestId: id("cmp"), proposalId: pid, action, note: clip(note.trim(), 500), bound: boundState(p), cardId: "", botId, createdAt: now() };
+  const verb = action === "complete" ? "Mark this card complete" : "Reopen this card";
+  const effect = action === "complete" ? "Only a Completed marker is added. Its status, history and evidence stay as they are, and nothing else changes." : "Only the Completed marker is removed. Its status, history and evidence stay as they are, and nothing else changes.";
+  const { cardId, result } = requestBoundApproval(botId, `${verb}: "${p.title}"?`, `Card: ${p.id}\nCurrent status: ${p.status}\nNote: ${req.note}\n\n${effect}`);
+  req.cardId = cardId;
+  completionRequests.set(req.requestId, req);
+  req.timer = setTimeout(() => settle(cardId, { allow: false, answer: "(timed out)" }), completionTimeoutMs());
+  (req.timer as any).unref?.();
+  void result.then((r) => finishCompletionRequest(req, r));
+  return { requestId: req.requestId, cardId, card: fullCard(p) };
+}
+
+function finishCompletionRequest(req: CompletionRequest, r: { allow: boolean; answer?: string }) {
+  if (completionRequests.get(req.requestId) !== req) return;
+  completionRequests.delete(req.requestId);
+  clearTimeout(req.timer);
+  const p = getProposal(req.proposalId);
+  const stale = !p || boundState(p) !== req.bound;
+  if (r.answer === "(expired)" || (r.allow && stale)) {
+    // Never apply a stale approval: ask again about the card as it is now, if the action still makes sense.
+    try {
+      proposeCompletion(req.proposalId, req.action, req.note, req.botId);
+    } catch {
+      /* the card no longer allows this action: nothing to ask */
+    }
+    return;
+  }
+  if (!r.allow) return;
+  writeCompletion(req.proposalId, req.action, req.note, "Improver");
+}
+
+/** A card changed: any waiting completion request for it is now stale, so expire it (it is asked again). */
+function expireStaleCompletionRequests(pid: string) {
+  const p = getProposal(pid);
+  for (const r of [...completionRequests.values()]) if (r.proposalId === pid && (!p || boundState(p) !== r.bound)) settle(r.cardId, { allow: false, answer: "(expired)" });
 }
 
 // ---------------- Program changes built in the cloud ----------------

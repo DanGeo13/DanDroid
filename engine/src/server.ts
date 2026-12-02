@@ -933,6 +933,8 @@ route("POST", "/api/improve/:id/answer", async (req, [id]) => {
 route("POST", "/api/improve/:id/approve", async (_r, [id]) => json(await improve.approve(id)));
 route("POST", "/api/improve/:id/snooze", (_r, [id]) => json(badRequest(() => improve.snooze(id))));
 route("POST", "/api/improve/:id/dismiss", (_r, [id]) => json(badRequest(() => improve.dismiss(id))));
+route("POST", "/api/improve/:id/complete", (req, [id]) => json(badRequest(() => improve.setCompletionByPerson(id, "complete", String(req.body?.note ?? ""), req.body?.expectStatus))));
+route("POST", "/api/improve/:id/reopen", (req, [id]) => json(badRequest(() => improve.setCompletionByPerson(id, "reopen", String(req.body?.note ?? ""), req.body?.expectStatus))));
 // Jobs: read-only monitoring. The only writes are Jobs' own flags (On hold, Verified); nothing is started, approved or installed.
 route("GET", "/api/jobs", () => json(jobs.overview()));
 route("PUT", "/api/jobs/:key/hold", (req, [key]) => json(badRequest(() => jobs.hold(decodeURIComponent(key), String(req.body?.reason ?? "")))));

@@ -1036,6 +1036,40 @@ function adminTools(): Tool[] {
         return r.length ? `Withdrew: ${r.map((p) => p.title).join("; ")}.` : "No matching waiting suggestions.";
       },
     },
+    {
+      group: "core",
+      admin: true,
+      spec: { name: "improve_list", description: "Every Improvements card in full (id, title, status, completion marker with note and evidence, created and changed times), newest first, 5 per page. Nothing is cut off; ask for the next page if pages > 1.", inputSchema: obj({ page: { type: "number", description: "Page number, from 1 (default 1)" } }) },
+      run: async (_c, i) => JSON.stringify(improve.listFullCards(Number(i.page ?? 1)), null, 1),
+    },
+    {
+      group: "core",
+      admin: true,
+      spec: { name: "improve_read", description: "One Improvements card by its exact id, in full.", inputSchema: obj({ id: str("The card's exact id, e.g. imp_…") }, ["id"]) },
+      run: async (_c, i) => {
+        const p = improve.getProposal(String(i.id ?? ""));
+        if (!p) throw new Error(`No card with id ${String(i.id ?? "")}.`);
+        return JSON.stringify(improve.fullCard(p), null, 1);
+      },
+    },
+    {
+      group: "core",
+      admin: true,
+      spec: { name: "improve_complete_propose", description: "Ask the person to mark a verified card complete. Takes the card id and a short note on how it was verified; nothing changes until they approve, and approval adds only the Completed marker (status, history and evidence stay as they are).", inputSchema: obj({ id: str("The card's exact id"), note: str("Short verification note") }, ["id", "note"]) },
+      run: async (c, i) => {
+        const r = improve.proposeCompletion(String(i.id ?? ""), "complete", String(i.note ?? ""), c.bot.id);
+        return `Asked the person to mark "${r.card.title}" (${r.card.id}, status ${r.card.status}) complete. Nothing has changed yet.`;
+      },
+    },
+    {
+      group: "core",
+      admin: true,
+      spec: { name: "improve_reopen_propose", description: "Ask the person to reopen a completed card (clears only its Completed marker). Takes the card id and a short note; nothing changes until they approve.", inputSchema: obj({ id: str("The card's exact id"), note: str("Short note on why") }, ["id", "note"]) },
+      run: async (c, i) => {
+        const r = improve.proposeCompletion(String(i.id ?? ""), "reopen", String(i.note ?? ""), c.bot.id);
+        return `Asked the person to reopen "${r.card.title}" (${r.card.id}). Nothing has changed yet.`;
+      },
+    },
   ];
 }
 
