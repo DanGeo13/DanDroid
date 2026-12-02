@@ -1,5 +1,7 @@
 # Releasing updates
 
+**Just want to release?** Follow the one-page [HOW-TO-RELEASE.md](HOW-TO-RELEASE.md).
+
 Phones read the `updates` branch (`update.json`, signed). An engine/UI change ships as a signed engine bundle,
 with no reinstall. Phones pick updates up within about 6 hours, or straight away from Settings → Phone → Check now.
 
