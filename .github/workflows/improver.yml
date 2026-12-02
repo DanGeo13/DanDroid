@@ -178,6 +178,21 @@ jobs:
           cd engine && ENGINE_NODE=/tmp/node-v18.20.4-linux-x64/bin/node ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phone-like.cjs" /tmp/node-v18.20.4-linux-x64/bin/node --test --test-concurrency=1 \
             --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=/tmp/tests.tap test/*.test.mjs
 
+      - name: Keep the work for review if a check failed
+        if: failure() && steps.q.outputs.asked != 'true'
+        env:
+          ID: ${{ inputs.id }}
+        run: |
+          # Never main: a side branch, so a retry or a fix can start from the agent's work instead of from scratch.
+          git config user.name "mausdroid-improver"
+          git config user.email "actions@users.noreply.github.com"
+          git checkout -q -B "improve/$ID-failed"
+          git add engine/src engine/test ui/src ui/public version.json 2>/dev/null || true
+          if git diff --cached --quiet; then echo "Nothing to keep."; exit 0; fi
+          git commit -qm "Improver: unfinished work for $ID (a check failed)" -m "Not merged. Kept for review: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          git push -qf origin "improve/$ID-failed"
+          echo "::notice::A check failed. The work is kept on branch improve/$ID-failed (not merged)."
+
       - name: Open the pull request and merge it
         if: steps.q.outputs.asked != 'true'
         env:
