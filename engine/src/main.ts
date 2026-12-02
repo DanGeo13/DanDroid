@@ -100,6 +100,8 @@ async function main() {
   await step("improver-reveal", () => startImprover());
   const { startMuseWatch } = await import("./muse-watch.ts");
   await step("muse-watch", () => startMuseWatch());
+  const { startCompassSync } = await import("./compass-sync.ts");
+  await step("compass-sync", () => startCompassSync());
   await step("website", () => startRelayClient());
   await step("auto-update", () => startAutoUpdate());
   const ts = settings().tailscale;
