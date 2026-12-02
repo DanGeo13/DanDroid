@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const pr = await import(path.join(root, ".github/scripts/improver-pr-body.mjs"));
+const why = await import(path.join(root, ".github/scripts/improver-why.mjs"));
 const wf = fs.readFileSync(path.join(root, ".github/workflows/improver.yml"), "utf8");
 
 test("improver PR description: real test counts, skips, failures, files and Claude Code's summary", () => {
@@ -37,4 +38,20 @@ test("improver workflow: opens and merges only after the tests, merge can be swi
   assert.doesNotMatch(wf, /All tests passed/);
   assert.match(wf, /grep -vE '\^\(engine\/src\/\|engine\/test\/\|ui\/src\/\|ui\/public\/\)'/, "the path guard still keeps Improver out of .github and scripts");
   assert.doesNotMatch(wf, /RELEASE_GATE_LIVE|release\.yml|MAUSDROID_UPDATE_KEY/, "Improver can't publish");
+});
+
+test("improver: when Claude Code fails, the run says why (only the stop reason, with a plain hint)", () => {
+  const log = (result) => JSON.stringify([{ type: "system", subtype: "init" }, { type: "assistant", message: { content: [{ type: "text", text: "secret plan details" }] } }, { type: "result", subtype: "success", is_error: true, result }]);
+  assert.deepEqual(why.stopReason(log("Claude AI usage limit reached|1764662400")).kind, "usage-limit");
+  assert.equal(why.stopReason(log("API Error: 429 rate_limit_error")).kind, "rate-limit");
+  assert.equal(why.stopReason(log("API Error: 529 Overloaded")).kind, "service");
+  assert.equal(why.stopReason(log("Invalid API key · Please run /login")).kind, "sign-in");
+  assert.equal(why.stopReason(JSON.stringify([{ type: "result", subtype: "error_max_turns", is_error: true }])).kind, "max-turns");
+  const r = why.stopReason(log("Claude AI usage limit reached"));
+  assert.ok(!r.message.includes("secret plan details"), "only the stop reason, not the conversation");
+  assert.deepEqual(why.stopReason("not json"), { message: "", kind: "unknown" });
+  const steps = wf.split("\n      - name: ");
+  const i = steps.findIndex((x) => x.startsWith("Why Claude Code stopped"));
+  assert.ok(i > 0 && steps[i - 1].startsWith("Claude Code makes the change"), "runs right after the agent step");
+  assert.match(steps[i], /if: failure\(\) && inputs\.platform == 'claude'/);
 });

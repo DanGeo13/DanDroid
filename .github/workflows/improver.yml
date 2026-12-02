@@ -112,6 +112,10 @@ jobs:
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(node:*),Bash(npm test:*),Bash(npx tsc:*),Bash(cd engine:*),Bash(ls:*),Bash(cat:*)"
           prompt: Read the file .improver-prompt.md in the repository root and do exactly what it says.
 
+      - name: Why Claude Code stopped
+        if: failure() && inputs.platform == 'claude'
+        run: node .github/scripts/improver-why.mjs
+
       - name: Codex makes the change
         if: inputs.platform == 'codex'
         env:
