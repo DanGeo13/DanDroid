@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import test from "node:test";
 import { fakeComposio } from "./_composio.mjs";
-import { startEngine } from "./_engine.mjs";
+import { morningTz, startEngine } from "./_engine.mjs";
 
 async function serve(handler) {
   const calls = [];
@@ -57,7 +57,7 @@ test("journeys: keys, toll and no-toll leave-by times, caps, live transit, leave
     }
     return { locations: [] };
   });
-  const e = await startEngine({ env: { MAUSDROID_COMPOSIO_API: composio.url, MAUSDROID_TOMTOM_API: tomtom.url, MAUSDROID_TFNSW_API: tfnsw.url } });
+  const e = await startEngine({ env: { TZ: morningTz(), MAUSDROID_COMPOSIO_API: composio.url, MAUSDROID_TOMTOM_API: tomtom.url, MAUSDROID_TFNSW_API: tfnsw.url } });
   t.after(async () => {
     await e.stop();
     composio.close();
