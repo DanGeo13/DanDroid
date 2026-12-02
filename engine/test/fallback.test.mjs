@@ -18,7 +18,7 @@ test("order: the bot's AI, then the saved order, then Claude/ChatGPT by default;
   const all = [P("claude"), P("chatgpt"), P("openrouter", { needsKey: true }), P("groq", { needsKey: true }), P("local", { enabled: false }), P("mine")];
   const has = (id) => id === "groq";
   assert.deepEqual(fb.fallbackOrder(all[3], all, undefined, has).map((p) => p.id), ["groq", "claude", "chatgpt", "mine"], "no key = skipped, switched-off = skipped");
-  assert.deepEqual(fb.fallbackOrder(all[1], all, ["mine", "groq"], has).map((p) => p.id), ["chatgpt", "mine", "groq", "claude"]);
+  assert.deepEqual(fb.fallbackOrder(all[1], all, ["mine", "groq"], has).map((p) => p.id), ["chatgpt", "mine", "groq"], "an AI left out of the saved order is not tried");
   assert.equal(all.find((p) => p.id === "local").enabled, false, "never turns anything on");
   assert.deepEqual(fb.DEFAULT_PROVIDER_ORDER.slice(0, 2), ["claude", "chatgpt"]);
 });
@@ -255,4 +255,54 @@ test("Claude 'reported an error' moves to the next AI; the status-less error and
   } finally {
     await r.done();
   }
+});
+
+// ---------- part B: the backup order in Settings ----------
+test("backup order: read and saved through the API; unknown ids refused; keys and switches untouched", async () => {
+  const r = await rig([() => ({ text: "A" }), () => ({ text: "B" })]);
+  try {
+    const [a, b] = r.ids;
+    const before = (await r.e.call("/api/settings")).data.providers.map((p) => [p.id, p.enabled, p.hasKey, p.defaultModel]);
+    assert.deepEqual((await r.e.call("/api/settings")).data.providerOrder, r.ids);
+    assert.equal((await r.e.call("/api/settings/general", "PUT", { providerOrder: [b, a] })).data.providerOrder.join(), [b, a].join());
+    assert.equal((await r.e.call("/api/settings")).data.providerOrder.join(), [b, a].join(), "saved");
+    for (const bad of [["nope"], [a, "nope"], "claude", [1], null]) {
+      const res = await r.e.call("/api/settings/general", "PUT", { providerOrder: bad });
+      assert.equal(res.status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await r.e.call("/api/settings")).data.providerOrder.join(), [b, a].join(), "refused saves change nothing");
+    assert.equal((await r.e.call("/api/settings/general", "PUT", { providerOrder: [a, a] })).data.providerOrder.join(), a, "repeats are dropped");
+    assert.deepEqual((await r.e.call("/api/settings/general", "PUT", { providerOrder: [] })).data.providerOrder, [], "an empty list is allowed");
+    const after = (await r.e.call("/api/settings")).data.providers.map((p) => [p.id, p.enabled, p.hasKey, p.defaultModel]);
+    assert.deepEqual(after, before);
+  } finally { await r.done(); }
+});
+
+test("a provider removed from the order is skipped by the fallback", () => {
+  const all = [P("claude"), P("chatgpt"), P("groq"), P("mine")];
+  const ids = (primary, order) => fb.fallbackOrder(primary, all, order, () => true).map((p) => p.id);
+  assert.deepEqual(ids(all[0], ["chatgpt", "groq"]), ["claude", "chatgpt", "groq"], "mine was not in the order");
+  assert.deepEqual(ids(all[0], ["groq"]), ["claude", "groq"], "chatgpt removed");
+  assert.deepEqual(ids(all[0], []), ["claude"], "no backups at all");
+});
+
+test("a removed provider is not called when the first AI fails", async () => {
+  const r = await rig([() => ({ status: 402, error: "no credit" }), () => ({ text: "B answered" }), () => ({ text: "C answered" })]);
+  try {
+    await r.e.call("/api/settings/general", "PUT", { providerOrder: [r.ids[0], r.ids[2]] });
+    const b = await r.use(0);
+    await ask(r, b);
+    await r.e.until(async () => (await r.chat(b)).some((m) => m.text === "C answered"), "third AI answers", 15000);
+    assert.equal(r.models[1].seen.length, 0, "the removed AI was never asked");
+  } finally { await r.done(); }
+});
+
+test("Settings source: 'If an AI fails' with move up, move down, remove, add back and the last answer per bot", async () => {
+  const src = fs.readFileSync(new URL("../../ui/src/settings.tsx", import.meta.url), "utf8");
+  const sec = src.slice(src.indexOf("function FallbackOrder"), src.indexOf("/** Smart model choice"));
+  for (const t of ["If an AI fails", "Move up", "Move down", "Remove", "Add back", "backup used", "The bot's own AI"]) assert.ok(sec.includes(t), t);
+  assert.match(sec, /providerOrder/);
+  assert.match(sec, /lastProvider/);
+  assert.match(src, /<FallbackOrder /);
+  assert.ok(!/enabled:|key:|defaultModel|providerId/.test(sec.replace(/p\.enabled|\.hasKey/g, "")), "only the order is written");
 });

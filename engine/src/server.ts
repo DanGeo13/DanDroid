@@ -274,9 +274,16 @@ route("POST", "/api/alerts/clear", (req) => json({ cleared: clearAlerts(req.body
 route("GET", "/api/settings", () => json(publicSettings()));
 route("PUT", "/api/settings/general", (req) => {
   const b = req.body ?? {};
+  // The backup order: a list of known AI ids with no repeats. It only orders AIs; it never switches one on or changes a key.
+  let order: string[] | undefined;
+  if ("providerOrder" in b) {
+    const ids = b.providerOrder;
+    if (!Array.isArray(ids) || ids.some((x: unknown) => typeof x !== "string" || !provider(x))) throw new HttpError(400, "That backup order has an AI that doesn't exist.");
+    order = [...new Set<string>(ids)];
+  }
   updateSettings((s) => {
     if ("defaultProvider" in b) s.defaultProvider = b.defaultProvider;
-    if (Array.isArray(b.providerOrder)) s.providerOrder = b.providerOrder.filter((x: unknown) => typeof x === "string");
+    if (order) s.providerOrder = order;
     if (b.timeZone) s.timeZone = b.timeZone;
     if ("quietHours" in b) s.quietHours = b.quietHours;
     if ("notifyUpdates" in b) s.notifyUpdates = Boolean(b.notifyUpdates);
