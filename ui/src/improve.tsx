@@ -364,6 +364,10 @@ function Settings({ o, onDone }: { o: any; onDone: () => void }) {
         <p class="help">Changes are built in the cloud, in the background; you get progress updates and any questions. Each platform needs its key added on GitHub once (see the DanDroid repo: .github/workflows/improver.yml).</p>
       </div>
       <label class="inline">
+        <input type="checkbox" checked={s.autoApplySafe !== false} onChange={() => setS({ ...s, autoApplySafe: s.autoApplySafe === false })} /> Apply safe changes automatically
+      </label>
+      <p class="help">Small, safe fixes (a routine's wording or timing, a skill, the voice, a tested code change) are applied right away and you can Undo them. Anything that could send, post, pay, delete or change accounts, keys, providers or spending still waits for you.</p>
+      <label class="inline">
         <input type="checkbox" checked={!s.askBeforeInstall} onChange={() => setS({ ...s, askBeforeInstall: !s.askBeforeInstall })} /> Program changes I ask Improver for install by themselves once every test passes
       </label>
       <p class="help">
@@ -582,6 +586,27 @@ export function Improve({ onBack, openBot, openJobs, focus }: { onBack: () => vo
               </div>
             ) : null}
             <Versions v={o.versions} onDone={load} />
+            {o.autoApplied?.length ? (
+              <div class="section">
+                <h2>Applied automatically</h2>
+                {o.autoApplied.map((p: any) => (
+                  <details class="row-detail" id={`imp-${p.id}`}>
+                    <summary>
+                      <span class={`pill ${p.auto.undone ? "" : "ok"}`}>{p.auto.undone ? "Undone" : "Applied automatically"}</span> {p.title}
+                    </summary>
+                    <p class="muted">{p.change}</p>
+                    <p>Why it was safe: {p.auto.reason}</p>
+                    {p.result ? <pre>{p.result}</pre> : null}
+                    {p.auto.undone || p.auto.undoBuildId || !["routine", "skill", "voice", "code"].includes(p.area) ? null : (
+                      <button class="btn secondary small" onClick={async () => confirm(p.area === "code" ? `Ask Improver to undo "${p.title}"? It starts a new cloud build that reverts the change.` : `Undo "${p.title}"? Only this change is put back.`) && (await api(`improve/${p.id}/undo`, { body: {} }).catch((e: any) => alert(e.message ?? String(e))), load())}>
+                        {p.area === "code" ? "Ask Improver to undo" : "Undo"}
+                      </button>
+                    )}
+                    <JobLink p={p} openJobs={openJobs} />
+                  </details>
+                ))}
+              </div>
+            ) : null}
             {o.history.length ? (
               <div class="section">
                 <h2>Earlier</h2>

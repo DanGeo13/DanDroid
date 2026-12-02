@@ -18,6 +18,8 @@ interface Pending {
   /** Plain description of the permission type ("changing things in googlecalendar"). */
   toolLabel?: string;
   options?: string[];
+  /** Where the card points the person (e.g. a settings screen), for things only Android can grant. */
+  link?: string;
   resolve: (r: { allow: boolean; answer?: string; always?: boolean }) => void;
   createdAt: string;
 }
@@ -51,6 +53,13 @@ export function requestOneTimeApproval(botId: string, title: string, detail: str
   return { cardId, result };
 }
 
+/** A card for something a feature is missing (a choice, a permission, a key). Notifies like any card; `link` points at the setting when the card can't grant it itself. */
+export function requestNeed(botId: string, spec: { kind: "approval" | "question"; title: string; detail: string; options?: string[]; link?: string }) {
+  let cardId = "";
+  const result = open({ kind: spec.kind, botId, title: spec.title, detail: spec.detail, options: spec.options, link: spec.link }, undefined, (card) => { cardId = card.id; }, true);
+  return { cardId, result };
+}
+
 export function askQuestion(botId: string, question: string, options: string[] | undefined, signal?: AbortSignal) {
   return open({ kind: "question", botId, title: question, detail: "", options }, signal);
 }
@@ -68,6 +77,7 @@ function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSi
       body: p.kind === "approval" ? `${p.title}\n${p.detail}`.slice(0, 300) : p.title,
       botId: p.botId,
       cardId: card.id,
+      link: p.link,
       actions: p.kind === "approval" ? ["Allow", "Deny"] : undefined,
       priority: "high",
     });

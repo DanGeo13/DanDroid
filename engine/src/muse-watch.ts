@@ -7,6 +7,7 @@ import { createRoutine, deleteRoutine, getRoutine, listRoutines, type Routine } 
 import { getMainBotId } from "./playbook.ts";
 import * as improve from "./improve.ts";
 import { emit } from "./events.ts";
+import { needDevicePermission } from "./needs.ts";
 
 /**
  * Muse watch: once a day DanDroid looks at the Muse notifications it read
@@ -247,7 +248,11 @@ export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promi
     });
     emit("muse-watch.changed", {});
     const fresh = receivedSince(since, "muse");
-    if (!fresh.length) return { ...res, ran: true, reason: "none" };
+    if (!fresh.length) {
+      // Nothing from ANY app for two weeks usually means notification access is off: say so once, on a card.
+      if (!recent({ sinceHours: WATCH_DAYS * 24, limit: 1 }).length) needDevicePermission("Muse watch", "see notifications", "Settings → Phone → Notification reading", "settings:phone");
+      return { ...res, ran: true, reason: "none" };
+    }
     const freshIds = new Set(fresh.map((n) => n.id));
     const history = recent({ app: "muse", sinceHours: WATCH_DAYS * 24, limit: 3000 });
     const classified = history.map((n) => classify(n, freshIds.has(n.id))).filter((c): c is Classified => !!c);
