@@ -1483,6 +1483,7 @@ function VoiceQuality({ save }: { save: (b: object) => void }) {
           {r.wps ? `· ${r.wps} words/s ` : ""}
           {r.firstAudioMs !== undefined ? `· first audio ${r.firstAudioMs} ms ` : ""}
           {r.interruptMs !== undefined ? `· interrupt ${r.interruptMs} ms ` : ""}
+          {r.notes?.length ? `· ${r.notes.join(" ")} ` : ""}
           {r.problems?.length ? `— ${r.problems.join("; ")}` : ""}
           {r.heard && !r.pass ? ` — heard: “${r.heard}”` : ""}
           {r.missed?.length ? ` — misheard: ${r.missed.join(", ")}` : ""}
@@ -1519,7 +1520,7 @@ function VoiceQuality({ save }: { save: (b: object) => void }) {
           {ranked.map((r) => (
             <div class="toggle">
               <span>
-                {r.pass ? "✅" : "⚠️"} {r.voice || "engine default"} · {Math.round((r.rate ?? 1) * 100)}% · clarity {pct(r.clarity)} {r.wps ? `· ${r.wps} w/s` : ""}
+                {r.pass ? "✅" : "⚠️"} {r.voice || "engine default"} · {Math.round((r.rate ?? 1) * 100)}% · {r.error ? `couldn't be checked — ${r.error}` : `clarity ${pct(r.clarity)}`} {r.wps ? `· ${r.wps} w/s` : ""}
               </span>
               <button class="btn small" onClick={() => save({ voiceName: r.voice ?? "", rate: r.rate ?? 1 })}>
                 Use

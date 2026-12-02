@@ -4,6 +4,7 @@ import { emit } from "./events.ts";
 import { settings } from "./settings.ts";
 import { clip, errorText, id as newId, now } from "./util.ts";
 import { plainForSpeech, pronounce } from "./speech-style.ts";
+import { listenWithRetry, listenCode, plainListenProblem, type ListenAttempt } from "./listen-retry.ts";
 
 /**
  * DanDroid checks its own voice: it makes (or takes) speech, recognises it
@@ -43,6 +44,11 @@ export interface CheckResult {
   error?: string;
   /** Words meant but not heard (often names the voice says wrong). */
   missed?: string[];
+  /** Each listen attempt's status (never the spoken text), for diagnosis. */
+  attempts?: ListenAttempt[];
+  /** Interruption: the target it was measured against, and a plain sentence about it. */
+  interruptTargetMs?: number;
+  notes?: string[];
 }
 
 const store = collection<{ criteria: VoiceCriteria; results: CheckResult[] }>("voice-checks", { criteria: DEFAULT_CRITERIA, results: [] });
@@ -136,15 +142,28 @@ export const TEST_SENTENCES = [
   "Quick reminder, Dan: the staff meeting moved to Wednesday, so bring the reports with you.",
 ];
 
-type SelfCheck = { heard?: string; speechMs?: number; audioMs?: number; error?: string };
+type SelfCheck = { heard?: string; speechMs?: number; audioMs?: number; error?: string; code?: number; attempts?: ListenAttempt[]; message?: string };
 async function selfCheck(body: Record<string, unknown>): Promise<SelfCheck> {
   if (!bridgeAvailable()) return { error: "Voice checks need the Android app." };
-  try {
-    return await bridge<SelfCheck>("/voice/self-check", body, 150_000);
-  } catch (e) {
-    const msg = errorText(e);
-    return { error: /unknown \/voice\/self-check/.test(msg) ? "Voice checks need the newer DanDroid app." : msg };
-  }
+  const res = await listenWithRetry(
+    [
+      {
+        name: "on-device",
+        run: async () => {
+          try {
+            const r = await bridge<SelfCheck>("/voice/self-check", body, 150_000);
+            return { ...r, text: r.heard };
+          } catch (e) {
+            const msg = errorText(e);
+            return { error: /unknown \/voice\/self-check/.test(msg) ? "Voice checks need the newer DanDroid app." : msg };
+          }
+        },
+      },
+    ],
+    // Only the on-device recogniser can listen to a recording, so it's retried but there's nothing to fall back to.
+  );
+  const r = res.reply as SelfCheck & { text?: string };
+  return { heard: r.heard, speechMs: r.speechMs, audioMs: r.audioMs, error: r.error, code: listenCode(r), attempts: res.attempts, message: res.message };
 }
 
 function voiceNow(over: { engine?: string; voice?: string; rate?: number } = {}) {
@@ -153,10 +172,15 @@ function voiceNow(over: { engine?: string; voice?: string; rate?: number } = {})
 }
 
 function score(kind: CheckResult["kind"], expected: string, r: SelfCheck, v: { engine: string; voice: string; rate: number }): CheckResult {
-  if (r.error || !r.heard) return record({ kind, engine: v.engine, voice: v.voice, rate: v.rate, expected: clip(expected, 400), heard: r.heard, error: r.error || "Nothing was recognised.", problems: [r.error || "nothing recognised"] });
+  // A failed listen is never a pass: it's reported in plain words, with the code.
+  if (r.error) {
+    const why = r.message ?? `Couldn't check: ${plainListenProblem(r)}${r.code !== undefined ? ` (code ${r.code})` : ""}.`;
+    return record({ kind, engine: v.engine, voice: v.voice, rate: v.rate, expected: clip(expected, 400), error: why, problems: [why], attempts: r.attempts });
+  }
+  if (!r.heard) return record({ kind, engine: v.engine, voice: v.voice, rate: v.rate, expected: clip(expected, 400), error: "Nothing was recognised.", problems: ["nothing recognised"], attempts: r.attempts });
   const clarity = Math.max(0, Math.round((1 - wordErrorRate(expected, r.heard)) * 1000) / 1000);
   const wps = r.speechMs ? Math.round((normalizeWords(expected).length / (r.speechMs / 1000)) * 100) / 100 : undefined;
-  return record({ kind, engine: v.engine, voice: v.voice, rate: v.rate, expected: clip(expected, 400), heard: clip(r.heard, 400), clarity, wps, missed: missedWords(expected, r.heard) });
+  return record({ kind, engine: v.engine, voice: v.voice, rate: v.rate, expected: clip(expected, 400), heard: clip(r.heard, 400), clarity, wps, missed: missedWords(expected, r.heard), attempts: r.attempts });
 }
 
 /** Speaks test sentences (silently, to a file) with the current voice or another one, and scores them. */
@@ -173,14 +197,32 @@ export async function checkRecording(path: string, expected: string, startMs?: n
   return score(kind, expected, await selfCheck({ path, startMs, endMs }), v);
 }
 
-/** A call's timing, against the criteria. */
-export function recordCall(firstAudioMs: number[], interruptMs: number[]) {
+/** The interruption time against its target, in plain words. Passes only when it was measured and is within the target. */
+export function interruptReport(interruptMs: number[], targetMs = voiceCriteria().interruptMs) {
+  if (!interruptMs.length) return { measuredMs: undefined, targetMs, pass: false, text: `Interruption wasn't measured (nobody talked over it). Target: ${targetMs} ms.` };
+  const measuredMs = Math.round(interruptMs.reduce((x, y) => x + y, 0) / interruptMs.length);
+  const pass = measuredMs <= targetMs;
+  return { measuredMs, targetMs, pass, text: `Interruption took ${measuredMs} ms against the ${targetMs} ms target — ${pass ? "met" : "not met"}.` };
+}
+
+/** A call's timing, against the criteria. Failed listens count against it (they're never a pass). */
+export function recordCall(firstAudioMs: number[], interruptMs: number[], listens: ListenAttempt[] = []) {
   const avg = (a: number[]) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : undefined);
   const f = avg(firstAudioMs);
   const i = avg(interruptMs);
-  if (f === undefined && i === undefined) return null;
+  const failed = listens.filter((a) => a.status === "failed").length;
+  if (f === undefined && i === undefined && !failed) return null;
   const v = voiceNow();
-  return record({ kind: "call", engine: v.engine, voice: v.voice, rate: v.rate, firstAudioMs: f, interruptMs: i });
+  const r: Omit<CheckResult, "id" | "at" | "pass" | "problems"> & { problems?: string[] } = { kind: "call", engine: v.engine, voice: v.voice, rate: v.rate, firstAudioMs: f, interruptMs: i, attempts: listens.slice(-20) };
+  if (i !== undefined) {
+    const rep = interruptReport(interruptMs);
+    r.interruptTargetMs = rep.targetMs;
+    r.notes = [rep.text];
+  }
+  const problems = judge(r, voiceCriteria());
+  if (failed) problems.push(`listening failed ${failed} time${failed === 1 ? "" : "s"} during the call`);
+  r.problems = problems;
+  return record(r);
 }
 
 /**

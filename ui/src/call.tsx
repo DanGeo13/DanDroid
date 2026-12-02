@@ -55,6 +55,13 @@ export function CallScreen({ callId, botId, onEnd }: { callId?: string; botId?: 
   }, []);
   const [holdTap, setHoldTap] = useState(false);
   const [stats, setStats] = useState<any>(null);
+  const [typed, setTyped] = useState("");
+  const sendTyped = () => {
+    const text = typed.trim();
+    if (!text || !id.current) return;
+    setTyped("");
+    void api(`calls/${id.current}/typed`, { body: { text } }).catch((e) => setNote((e as Error).message));
+  };
   const hangUp = () => {
     if (ended.current) return;
     ended.current = true;
@@ -93,6 +100,14 @@ export function CallScreen({ callId, botId, onEnd }: { callId?: string; botId?: 
           </p>
         ))}
       </div>
+      {stats?.canTypeReply && phase !== "ended" ? (
+        <div class="inline" style={{ gap: ".4rem", margin: ".5rem 0" }}>
+          <input style={{ flex: 1 }} value={typed} placeholder="Can't hear you — type your reply here" onInput={(e) => setTyped((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && sendTyped()} />
+          <button class="btn small" disabled={!typed.trim()} onClick={sendTyped}>
+            Send
+          </button>
+        </div>
+      ) : null}
       {holdTap ? (
         <button class="btn call-btn" onClick={() => void api(`calls/${id.current}/resume`, { body: {} })}>
           Resume
