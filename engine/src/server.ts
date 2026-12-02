@@ -27,6 +27,7 @@ import * as selfupdate from "./selfupdate.ts";
 import * as cloudKeys from "./cloud-keys.ts";
 import * as phoneNotes from "./phone-notifications.ts";
 import * as museWatch from "./muse-watch.ts";
+import * as compassSync from "./compass-sync.ts";
 import * as playbook from "./playbook.ts";
 import * as pairing from "./pairing.ts";
 import { readMemory, writeMemory } from "./memory.ts";
@@ -628,6 +629,15 @@ route("POST", "/api/assistant/ask", async (req) => json(await voice.askAssistant
 
 // Calendars (Google Calendar through Composio, all connected accounts)
 route("GET", "/api/calendars", async (req) => json({ destination: calendar.getDestination(), ...(req.query.get("refresh") === "0" && calendar.lastDiscovery() ? calendar.lastDiscovery()! : await calendar.discoverCalendars()) }));
+// Compass classes added to the main calendar (Compass itself is only ever read).
+route("GET", "/api/compass-sync", async () => (calendar.lastDiscovery() || (await calendar.discoverCalendars().catch(() => null)), json(compassSync.status())));
+route("PUT", "/api/compass-sync", (req) => {
+  return json(compassSync.configure(req.body));
+});
+route("POST", "/api/compass-sync/run", async () => {
+  const ran = await compassSync.syncCompass();
+  return json({ ...compassSync.status(), ran });
+});
 route("GET", "/api/calendars/commitments", () => json({ appointments: committedAppointments() }));
 route("POST", "/api/calendars/commitments/review", (req) => {
   try {

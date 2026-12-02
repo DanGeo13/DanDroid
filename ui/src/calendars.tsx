@@ -1,6 +1,87 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
 
+const refKey = (c: any) => (c ? JSON.stringify([c.accountId, c.calendarId]) : "");
+
+/** Compass classes added to the main calendar automatically (Compass itself is only ever read). */
+function CompassSync() {
+  const [d, setD] = useState<any | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const load = () => api("compass-sync").then(setD).catch((e) => setMsg(e.message));
+  useEffect(() => void load(), []);
+  const save = async (body: any) => {
+    try {
+      setD(await api("compass-sync", { method: "PUT", body }));
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+  const syncNow = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      setD(await api("compass-sync/run", { body: {} }));
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+    setBusy(false);
+  };
+  const pick = (value: string, key: "compass" | "target") => {
+    const c = (d?.calendars ?? []).find((x: any) => refKey(x) === value);
+    if (c) void save({ [key]: { accountId: c.accountId, calendarId: c.calendarId } }).then(syncNow);
+  };
+  if (!d) return msg ? <p class="help">{msg}</p> : null;
+  const writable = (d.calendars ?? []).filter((c: any) => c.writable);
+  return (
+    <div class="subsection" style={{ marginTop: ".8rem" }}>
+      <div class="toggle">
+        <span>
+          <b>Add Compass classes to my calendar automatically</b> <span class={`pill ${d.enabled ? "ok" : ""}`}>{d.enabled ? "on" : "off"}</span>
+        </span>
+        <button class="btn secondary small" onClick={() => save({ enabled: !d.enabled })}>
+          {d.enabled ? "Turn off" : "Turn on"}
+        </button>
+      </div>
+      <p class="help">Each morning (about {d.dailyAt}) and on Sunday evening ({d.sundayAt}), DanDroid reads your Compass timetable for today and the next 7 days and adds any class that's missing from your calendar. It never changes anything you already have, and never writes to Compass. If an entry of yours has a different time or room, it just tells you.</p>
+      <label>Which calendar is Compass?</label>
+      <select value={refKey(d.compass)} onChange={(e) => pick((e.target as HTMLSelectElement).value, "compass")}>
+        {!d.compass ? <option value="">Choose…</option> : null}
+        {(d.calendars ?? []).map((c: any) => (
+          <option value={refKey(c)}>
+            {c.name} ({c.accountAlias})
+          </option>
+        ))}
+      </select>
+      {d.needsCompass ? <p class="help" style={{ color: "var(--warn)" }}>DanDroid can't tell which calendar is Compass, so it's doing nothing until you choose one.</p> : null}
+      <label>Add classes to</label>
+      <select value={refKey(d.target)} disabled={!d.compass} onChange={(e) => pick((e.target as HTMLSelectElement).value, "target")}>
+        {!d.target ? <option value="">Choose…</option> : null}
+        {writable.map((c: any) => (
+          <option value={refKey(c)}>
+            {c.name} ({c.accountAlias})
+          </option>
+        ))}
+      </select>
+      <p class="help">
+        Last sync: {d.lastRunAt ? new Date(d.lastRunAt).toLocaleString() : "not yet"}
+        {d.lastResult ? ` — ${d.lastResult}` : ""}
+      </p>
+      {d.differences?.length ? (
+        <ul>
+          {d.differences.map((x: string) => (
+            <li class="help">{x}</li>
+          ))}
+        </ul>
+      ) : null}
+      <button class="btn secondary small" disabled={busy || !d.enabled} onClick={syncNow}>
+        {busy ? "Syncing…" : "Sync now"}
+      </button>
+      {msg ? <p class="help">{msg}</p> : null}
+    </div>
+  );
+}
+
 /** Calendars from every connected Google account; choose where events go; test write access. */
 export function Calendars() {
   const [d, setD] = useState<any | null>(null);
@@ -96,6 +177,7 @@ export function Calendars() {
         </button>
       ) : null}
       {msg ? <p class="help" style={{ marginTop: ".5rem" }}>{msg}</p> : null}
+      <CompassSync />
     </div>
   );
 }

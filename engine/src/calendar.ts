@@ -17,6 +17,7 @@ export const SLUGS = {
   events: "GOOGLECALENDAR_EVENTS_LIST",
   create: "GOOGLECALENDAR_CREATE_EVENT",
   remove: "GOOGLECALENDAR_DELETE_EVENT",
+  update: "GOOGLECALENDAR_UPDATE_EVENT",
 };
 
 export interface CalendarInfo {
@@ -195,6 +196,42 @@ export async function createEvent(ev: NewEvent, target?: { accountId?: string; c
   return found
     ? { status: "created", verified: true, calendar: label, eventId: found.id, link: found.htmlLink, detail: `Added "${ev.summary}" to ${label} and confirmed it's there.` }
     : { status: "created", verified: false, calendar: label, eventId, detail: `Google accepted "${ev.summary}" for ${label}, but it didn't show up when checked. Please look in the calendar.` };
+}
+
+/** Reads one calendar's events between two moments (repeats expanded). Throws when it can't be read. */
+export async function listEvents(accountId: string, calendarId: string, from: Date, to: Date): Promise<any[]> {
+  const args = await argsFor(SLUGS.events, {
+    cal: { names: ["calendarId", "calendar_id"], value: calendarId },
+    min: { names: ["timeMin", "time_min"], value: from.toISOString() },
+    max: { names: ["timeMax", "time_max"], value: to.toISOString() },
+    single: { names: ["singleEvents", "single_events"], value: true },
+    order: { names: ["orderBy", "order_by"], value: "startTime" },
+  });
+  return findArray(await executeTool(SLUGS.events, args, accountId), ["items", "events"]);
+}
+
+/** Moves or re-words an event in a calendar you can edit (used only on events DanDroid added itself). */
+export async function updateEvent(target: { accountId: string; calendarId: string }, eventId: string, ev: NewEvent) {
+  writableCheck(target.accountId, target.calendarId);
+  const minutes = ev.durationMinutes ?? 60;
+  const args = await argsFor(SLUGS.update, {
+    cal: { names: ["calendar_id", "calendarId"], value: target.calendarId },
+    id: { names: ["event_id", "eventId"], value: eventId },
+    summary: { names: ["summary", "title"], value: ev.summary },
+    start: { names: ["start_datetime", "start_time", "startDateTime"], value: ev.start },
+    hours: { names: ["event_duration_hour"], value: Math.floor(minutes / 60) },
+    mins: { names: ["event_duration_minutes"], value: minutes % 60 },
+    desc: { names: ["description"], value: ev.description },
+    loc: { names: ["location"], value: ev.location },
+  });
+  return executeTool(SLUGS.update, args, target.accountId);
+}
+
+/** Removes an event from a calendar you can edit (used only on events DanDroid added itself). */
+export async function deleteEvent(target: { accountId: string; calendarId: string }, eventId: string) {
+  writableCheck(target.accountId, target.calendarId);
+  const args = await argsFor(SLUGS.remove, { cal: { names: ["calendar_id", "calendarId"], value: target.calendarId }, id: { names: ["event_id", "eventId"], value: eventId } });
+  return executeTool(SLUGS.remove, args, target.accountId);
 }
 
 /** Find only an event bearing this appointment's marker, never a same-title event. */
