@@ -3,7 +3,9 @@ import { emit } from "./events.ts";
 import { clip, now } from "./util.ts";
 import { getSecret, hasSecret, setSecret } from "./secrets.ts";
 import { notifyUser } from "./notify.ts";
-import { cachedDay, expectedDay, homePlace, listPlaces, type ExpectedStop, type Place } from "./places.ts";
+import { cachedDay, expectedDay, homePlace, listPlaces, placeAt, type ExpectedStop, type Place } from "./places.ts";
+import { getLocation } from "./location.ts";
+import { bridgeAvailable } from "./bridge.ts";
 
 /**
  * Journeys (Stage 3): driving with TomTom (live traffic; with and without tolls)
@@ -42,10 +44,12 @@ export interface DriveResult {
   checkedAt: string;
   mapsUrl: string;
   problem?: string;
+  /** Dan is already at (or next door to) the destination: no trip, no alert, nothing shown. */
+  alreadyThere?: boolean;
 }
 export interface TransitLeg { mode: string; line?: string; from: string; to: string; depart: string; arrive: string; delayMinutes?: number; realtime: boolean }
 export interface TransitOption { depart: string; arrive: string; minutes: number; legs: TransitLeg[]; realtime: boolean; delayMinutes: number; alerts: string[] }
-export interface TransitResult { key: string; title: string; start: string; destination: string; origin: string; options: TransitOption[]; checkedAt: string; live: boolean; mapsUrl: string; problem?: string }
+export interface TransitResult { key: string; title: string; start: string; destination: string; origin: string; options: TransitOption[]; checkedAt: string; live: boolean; mapsUrl: string; problem?: string; alreadyThere?: boolean }
 
 interface Settings {
   enabled: Record<Provider, boolean>;
@@ -54,6 +58,8 @@ interface Settings {
   alerts: boolean;
   /** Let the "leave now" alert make a sound (off until Dan turns it on). */
   sound: boolean;
+  /** Start from the phone's location when it's fresh (one quick fix before a trip, never tracking). */
+  useLocation?: boolean;
 }
 const store = collection<{ settings: Settings; usage: Record<string, number>; geocodes: Record<string, Coords | null>; acknowledged: string[]; alerted: string[]; drive: Record<string, DriveResult>; transit: Record<string, TransitResult> }>("journeys", {
   settings: { enabled: { tomtom: true, tfnsw: true }, caps: { ...DEFAULT_CAP }, alerts: true, sound: false },
@@ -109,6 +115,7 @@ export async function saveJourneySettings(input: any) {
     }
     if (typeof input?.alerts === "boolean") s.settings.alerts = input.alerts;
     if (typeof input?.sound === "boolean") s.settings.sound = input.sound;
+    if (typeof input?.useLocation === "boolean") s.settings.useLocation = input.useLocation;
   });
   changed();
   return journeySettings();
@@ -165,23 +172,81 @@ async function placeCoords(p: Place): Promise<Coords | null> {
   return p.address ? geocode(p.address) : null;
 }
 
-async function ends(stop: ExpectedStop): Promise<{ from: Coords; fromLabel: string; to: Coords; toLabel: string; buffer: number }> {
+const PHONE_FRESH_MS = 15 * 60_000;
+const SAME_SPOT_M = 300;
+const metres = (a: Coords, b: Coords) => {
+  const r = Math.PI / 180;
+  const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r);
+  const y = (b.lat - a.lat) * r;
+  return Math.sqrt(x * x + y * y) * 6_371_000;
+};
+
+/** The event just before this one, if Dan will still be there (it ends at most 2 hours before). */
+export function previousStop(stop: ExpectedStop, day: ExpectedStop[]): ExpectedStop | undefined {
+  const start = Date.parse(stop.start);
+  const prev = day.filter((s) => !s.home && s.key !== stop.key && Date.parse(s.start) < start && (s.place || s.venue)).pop();
+  if (!prev) return undefined;
+  return start - Date.parse(prev.end ?? prev.start) <= 2 * 3600_000 ? prev : undefined;
+}
+
+/** Already at the destination because the previous event is at the same saved place (no network needed). */
+export function samePlaceAsBefore(stop: ExpectedStop, day: ExpectedStop[]): boolean {
+  const prev = previousStop(stop, day);
+  return Boolean(prev?.place && stop.place && prev.place.id === stop.place.id);
+}
+
+/**
+ * Where a trip starts: the phone's location when it's fresh (within 15 minutes, for a trip in the next 3 hours),
+ * otherwise the previous event's place (if it ends within 2 hours), otherwise Home.
+ */
+async function startPoint(stop: ExpectedStop, day: ExpectedStop[]): Promise<{ from: Coords | null; label: string; placeId?: string }> {
+  const s = store.get().settings;
+  if (s.useLocation !== false && bridgeAvailable() && Date.parse(stop.start) - Date.now() <= 3 * 3600_000) {
+    const r = await getLocation("Journeys: where your trip starts", PHONE_FRESH_MS).catch(() => null);
+    if (r && typeof r.latitude === "number" && typeof r.longitude === "number" && !r.stale && (r.age_s ?? 0) * 1000 <= PHONE_FRESH_MS) {
+      const at = placeAt(r.latitude, r.longitude);
+      return { from: { lat: r.latitude, lon: r.longitude }, label: at ? `${at.name} (where you are)` : "Where you are now", placeId: at?.id };
+    }
+  }
+  const prev = previousStop(stop, day);
+  if (prev) {
+    const place = prev.place ? listPlaces().find((p) => p.id === prev.place!.id) : undefined;
+    const label = `${place?.name ?? prev.venue} (after ${prev.title})`;
+    if (place && stop.place?.id === place.id) return { from: null, label, placeId: place.id };
+    const from = place ? await placeCoords(place) : prev.venue ? await geocode(prev.venue) : null;
+    if (from) return { from, label, placeId: place?.id };
+  }
   const home = homePlace();
   if (!home) throw new JourneyError("Save your Home in Places (with its address, or tap I'm here) so DanDroid knows where you start.");
   const from = await placeCoords(home);
   if (!from) throw new JourneyError("Home has no address or saved position yet. Add one in Places.");
+  return { from, label: `${home.name} (saved)`, placeId: home.id };
+}
+
+type Ends = { here: false; from: Coords; fromLabel: string; to: Coords; toLabel: string; buffer: number } | { here: true; toLabel: string; fromLabel: string; buffer: number };
+
+async function ends(stop: ExpectedStop): Promise<Ends> {
   const place = stop.place ? listPlaces().find((p) => p.id === stop.place!.id) : undefined;
+  const toLabel = place?.name ?? stop.venue ?? stop.title;
+  const buffer = place?.bufferMinutes ?? 10;
+  const start = await startPoint(stop, await today());
+  if (place && start.placeId === place.id) return { here: true, toLabel, fromLabel: start.label, buffer };
   const to = place ? await placeCoords(place) : stop.venue ? await geocode(stop.venue) : null;
   if (!to) throw new JourneyError(stop.venue || place ? `DanDroid couldn't find "${place?.address ?? stop.venue ?? place?.name}" on the map. Add an address in Places.` : "This plan has no venue. Choose one in Places.");
-  return { from, fromLabel: `${home.name} (saved)`, to, toLabel: place?.name ?? stop.venue ?? stop.title, buffer: place?.bufferMinutes ?? 10 };
+  if (!start.from || metres(start.from, to) < SAME_SPOT_M) return { here: true, toLabel, fromLabel: start.label, buffer };
+  return { here: false, from: start.from, fromLabel: start.label, to, toLabel, buffer };
 }
 
 const mapsLink = (from: Coords, to: Coords, mode: "driving" | "transit") => `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lon}&destination=${to.lat},${to.lon}&travelmode=${mode}`;
 const mins = (s: number) => Math.round(s / 60);
 
-async function upcoming(key?: string): Promise<ExpectedStop[]> {
+async function today(): Promise<ExpectedStop[]> {
   const day = cachedDay("today") && Date.now() - Date.parse(cachedDay("today")!.checkedAt) < 15 * 60_000 ? cachedDay("today")! : await expectedDay("today");
-  return day.stops.filter((s) => !s.home && (key ? s.key === key : Date.parse(s.start) > Date.now() - 15 * 60_000));
+  return day.stops;
+}
+
+async function upcoming(key?: string): Promise<ExpectedStop[]> {
+  return (await today()).filter((s) => !s.home && (key ? s.key === key : Date.parse(s.start) > Date.now() - 15 * 60_000));
 }
 
 // ---------------- Driving ----------------
@@ -192,6 +257,7 @@ export async function drive(key: string, force = false): Promise<DriveResult> {
   const [stop] = await upcoming(key);
   if (!stop) throw new JourneyError("That plan isn't in today's calendar any more.");
   const e = await ends(stop);
+  if (e.here) return remember("drive", { key, title: stop.title, start: stop.start, destination: e.toLabel, origin: e.fromLabel, bufferMinutes: e.buffer, options: [], live: false, checkedAt: now(), mapsUrl: "", alreadyThere: true });
   const start = Date.parse(stop.start);
   const route = async (tolls: boolean): Promise<DriveOption> => {
     const q = `traffic=true&travelMode=car&departAt=now&routeType=fastest${tolls ? "" : "&avoid=tollRoads"}`;
@@ -224,6 +290,12 @@ export async function drive(key: string, force = false): Promise<DriveResult> {
   return result;
 }
 
+function remember<K extends "drive" | "transit">(kind: K, r: K extends "drive" ? DriveResult : TransitResult) {
+  store.update((s) => void ((s[kind] as Record<string, unknown>)[r.key] = r));
+  changed();
+  return r;
+}
+
 // ---------------- Public transport ----------------
 
 const ymd = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
@@ -235,6 +307,7 @@ export async function transit(key: string, force = false): Promise<TransitResult
   const [stop] = await upcoming(key);
   if (!stop) throw new JourneyError("That plan isn't in today's calendar any more.");
   const e = await ends(stop);
+  if (e.here) return remember("transit", { key, title: stop.title, start: stop.start, destination: e.toLabel, origin: e.fromLabel, options: [], checkedAt: now(), live: false, mapsUrl: "", alreadyThere: true });
   const arriveBy = new Date(Date.parse(stop.start) - e.buffer * 60_000);
   const q = new URLSearchParams({
     outputFormat: "rapidJSON", coordOutputFormat: "EPSG:4326", depArrMacro: "arr", itdDate: ymd(arriveBy), itdTime: hhmm(arriveBy),
@@ -280,8 +353,11 @@ export async function transit(key: string, force = false): Promise<TransitResult
 // ---------------- The list, acknowledgement and alerts ----------------
 
 export async function journeyList() {
-  const stops = await upcoming().catch(() => [] as ExpectedStop[]);
+  const day = await today().catch(() => [] as ExpectedStop[]);
   const s = store.get();
+  // Nothing to show when Dan is already there (same place as the event before, or the last check found him there).
+  const thereNow = (k: string) => Boolean(s.drive[k]?.alreadyThere && Date.now() - Date.parse(s.drive[k].checkedAt) < 15 * 60_000);
+  const stops = day.filter((x) => !x.home && Date.parse(x.start) > Date.now() - 15 * 60_000 && !samePlaceAsBefore(x, day) && !thereNow(x.key));
   return {
     providers: providerStatus(),
     settings: s.settings,
@@ -323,14 +399,16 @@ export async function checkDepartures(at = Date.now()) {
   const s = store.get().settings;
   if (!s.alerts || !s.enabled.tomtom || !hasSecret(KEY_NAME.tomtom)) return [];
   const sent: string[] = [];
-  for (const stop of (await upcoming().catch(() => [])).slice(0, 3)) {
+  const day = await today().catch(() => [] as ExpectedStop[]);
+  const next = day.filter((x) => !x.home && Date.parse(x.start) > at - 15 * 60_000 && !samePlaceAsBefore(x, day));
+  for (const stop of next.slice(0, 3)) {
     const st = store.get();
     if (st.acknowledged.includes(stop.key) || Date.parse(stop.start) <= at || !(stop.place || stop.venue)) continue;
     const last = st.drive[stop.key];
-    const estLeave = last ? Math.min(...last.options.map((o) => Date.parse(o.leaveBy))) : Date.parse(stop.start) - 90 * 60_000;
+    const estLeave = last?.options.length ? Math.min(...last.options.map((o) => Date.parse(o.leaveBy))) : Date.parse(stop.start) - 90 * 60_000;
     if (estLeave - at > 60 * 60_000) continue; // not in the window yet
     const r = await drive(stop.key, !last || at - Date.parse(last.checkedAt) > 10 * 60_000).catch(() => null);
-    if (!r) continue;
+    if (!r || r.alreadyThere || !r.options.length) continue;
     const best = r.options.reduce((a, b) => (Date.parse(b.leaveBy) > Date.parse(a.leaveBy) ? b : a), r.options[0]);
     const leaveBy = Date.parse(best.leaveBy);
     const stage = best.lateMinutes > 0 || leaveBy <= at + 2 * 60_000 ? "now" : leaveBy - at <= 15 * 60_000 ? "soon" : null;
