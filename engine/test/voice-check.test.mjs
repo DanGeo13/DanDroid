@@ -69,6 +69,7 @@ test("self-check, audition, Improver suggests a voice fix that applies only when
   const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
   try {
     await useModel(e, m.url);
+    await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
     await e.call("/api/settings/voice", "PUT", { ttsEngine: "io.github.vrivrixd.phonon", voiceName: "pt_voice", rate: 1 });
     // Criteria are saved (a percentage is understood).
     const crit = (await e.call("/api/voice/criteria", "PUT", { clarity: 90, maxWps: 3.2 })).data;

@@ -32,6 +32,7 @@ async function setup(env = {}) {
   const { m, queue } = await improverModel();
   const e = await startEngine({ env });
   await useModel(e, m.url);
+  await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
   const imp = (await e.call("/api/state")).data.bots.find((b) => b.name === "Improver");
   await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake", approvalMode: "auto" });
   const say = async (calls) => {
