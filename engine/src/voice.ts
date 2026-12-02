@@ -5,6 +5,7 @@ import { getBot, listBots } from "./bots.ts";
 import { settings, speechPrefs } from "./settings.ts";
 import { CUE_GUIDE, SPOKEN_STYLE, SpeechChunker, planPhrase, plainForSpeech, pronounce, stripCues } from "./speech-style.ts";
 import { notifyUser } from "./notify.ts";
+import { emit } from "./events.ts";
 import type { Attachment } from "./files.ts";
 
 /**
@@ -34,6 +35,19 @@ export function voiceParams() {
   return { rate: v.rate, engine: v.ttsEngine ?? "", voice: v.voiceName ?? "", pitch: v.pitch ?? 1 };
 }
 
+/** What the person is told when the phone can't speak: the words stay on screen. */
+export const SPEECH_FALLBACK_NOTICE = "I couldn't speak that out loud, so it's shown on the screen instead.";
+let speechNoticed = false;
+/** Speaking failed everywhere: say so once (not per sentence) and keep the text on screen. Returns true the first time. */
+export function speechFailed(): boolean {
+  if (speechNoticed) return false;
+  speechNoticed = true;
+  emit("voice.notice", { message: SPEECH_FALLBACK_NOTICE });
+  return true;
+}
+/** Speaking worked again: a later failure is worth one new notice. */
+export const speechWorked = () => void (speechNoticed = false);
+
 let playerSeen: { ok: boolean; at: number } | null = null;
 /** The phone has the phrase player (newer app); checked again after a minute if not. */
 async function hasPlayer(): Promise<boolean> {
@@ -51,14 +65,17 @@ export function speechItems(text: string) {
   return pieces.flatMap((p, seq) => planPhrase(speakable(p)).map((it) => ({ ...it, seq }))).filter((i) => reactions || i.kind !== "clip");
 }
 
-/** Speaks text; with wait=true returns only when the phone has finished speaking (for calls). */
-export async function speak(text: string, wait = false, voiceOverride?: { engine?: string; voice?: string }) {
-  if (!bridgeAvailable() || !text.trim()) return;
+/**
+ * Speaks text; with wait=true returns only when the phone has finished speaking (for calls).
+ * Returns false when speaking failed (the text stays on screen, and the person is told once).
+ */
+export async function speak(text: string, wait = false, voiceOverride?: { engine?: string; voice?: string }): Promise<boolean> {
+  if (!bridgeAvailable() || !text.trim()) return true;
   const vp = { ...voiceParams(), ...(voiceOverride ?? {}) };
   // Natural speech: phrase by phrase through the voice engine (e.g. Phonon), with delivery cues.
   if (speechPrefs().natural && (await hasPlayer())) {
     const items = speechItems(text);
-    if (!items.length) return;
+    if (!items.length) return true;
     const ok = await enqueueSpeech({ items, turn: "read", flush: true, ...vp }).then(() => true).catch(() => false);
     if (ok) {
       if (wait) for (let i = 0; i < 900; i++) {
@@ -66,17 +83,25 @@ export async function speak(text: string, wait = false, voiceOverride?: { engine
         const st = await bridge<{ speaking?: boolean }>("/speech/state", {}).catch(() => ({ speaking: false }));
         if (!st.speaking) break;
       }
-      return;
+      speechWorked();
+      return true;
     }
   }
-  await bridge("/voice/speak", { text: pronounce(plainForSpeech(speakable(stripCues(text)))), ...vp, wait }, wait ? 180_000 : 60_000).catch(() => {});
+  // The next option once; if that fails too, the text on screen is all there is (no more tries).
+  const spoke = await bridge("/voice/speak", { text: pronounce(plainForSpeech(speakable(stripCues(text)))), ...vp, wait }, wait ? 180_000 : 60_000).then(() => true).catch(() => false);
+  if (spoke) speechWorked();
+  else speechFailed();
+  return spoke;
 }
 
 /** Adds a piece to what's being said, without waiting (calls speak replies as they arrive). */
-export async function say(text: string, flush = false) {
+export async function say(text: string, flush = false): Promise<boolean> {
   const t = pronounce(plainForSpeech(speakable(stripCues(text))));
-  if (!bridgeAvailable() || !t) return;
-  await bridge("/voice/say", { text: t, ...voiceParams(), flush }, 15_000).catch(() => {});
+  if (!bridgeAvailable() || !t) return true;
+  const ok = await bridge("/voice/say", { text: t, ...voiceParams(), flush }, 15_000).then(() => true).catch(() => false);
+  if (ok) speechWorked();
+  else speechFailed();
+  return ok;
 }
 
 /** Bots that last heard you by voice answer out loud (setting: "voice" / "always" / "never"). */

@@ -1,10 +1,11 @@
 import { enqueueSpeech } from "./speech-queue.ts";
 import { bridge } from "./bridge.ts";
+import { listenWithRetry, type ListenAttempt } from "./listen-retry.ts";
 import { emit, subscribe } from "./events.ts";
 import { currentRunTags, onTurnEnd, sendToBot, stopBot } from "./agent.ts";
 import { getBot } from "./bots.ts";
 import { readMemory } from "./memory.ts";
-import { say, speakable, voiceParams } from "./voice.ts";
+import { SPEECH_FALLBACK_NOTICE, say, speakable, voiceParams } from "./voice.ts";
 import { CUE_GUIDE, SPOKEN_STYLE, TOOL_PREAMBLE, beatMs, heardText, interruptionKind, isHoldRequest, planPhrase, silenceFor, toolWords, stripCues, turnFinished, wakeFrom, type PlayItem } from "./speech-style.ts";
 import { callSettings, endCall, getCall } from "./calls.ts";
 import { settings, speechPrefs } from "./settings.ts";
@@ -146,6 +147,13 @@ export interface Live {
   interruptMs: number[];
   /** Jobs still running in the background while you talk. */
   background: Turn[];
+  botId: string;
+  /** Listening keeps failing: the screen offers a box to type a reply instead. */
+  textReply: boolean;
+  /** Failed listens in a row. */
+  listenFailures: number;
+  /** Per-attempt status of the last listens (never what was said). */
+  listenLog: ListenAttempt[];
 }
 
 const live = new Map<string, Live>();
@@ -153,7 +161,7 @@ const live = new Map<string, Live>();
 export const anyLiveCall = () => live.size > 0;
 export const liveCall = (callId: string) => {
   const l = live.get(callId);
-  return l ? { callId, phase: l.phase, lines: l.lines.slice(-12), note: l.note, active: l.active, interruptions: l.interruptions, onHold: l.phase === "on-hold", canResumeByVoice: l.local, firstAudioMs: l.firstAudioMs.slice(-5), interruptMs: l.interruptMs.slice(-5), working: l.background.filter((t) => !t.done).length } : null;
+  return l ? { callId, phase: l.phase, lines: l.lines.slice(-12), note: l.note, active: l.active, interruptions: l.interruptions, onHold: l.phase === "on-hold", canResumeByVoice: l.local, firstAudioMs: l.firstAudioMs.slice(-5), interruptMs: l.interruptMs.slice(-5), working: l.background.filter((t) => !t.done).length, canTypeReply: l.textReply, listenLog: l.listenLog.slice(-8) } : null;
 };
 
 const changed = (l: Live) => emit("call.live", { callId: l.callId, phase: l.phase });
@@ -170,7 +178,7 @@ export function runCall(callId: string) {
   if (existing?.active) return existing;
   const c = getCall(callId);
   if (!c || c.state !== "active") throw new Error("This call isn't active.");
-  const l: Live = { callId, phase: "connecting", lines: [], note: "", active: true, interruptions: 0, turn: null, holds: new Map(), player: false, local: false, beatUntil: 0, woke: null, resumeAsked: false, firstAudioMs: [], interruptMs: [], background: [] };
+  const l: Live = { callId, phase: "connecting", lines: [], note: "", active: true, interruptions: 0, turn: null, holds: new Map(), player: false, local: false, beatUntil: 0, woke: null, resumeAsked: false, firstAudioMs: [], interruptMs: [], background: [], botId: c.botId, textReply: false, listenFailures: 0, listenLog: [] };
   live.set(callId, l);
   void conversation(l, c.botId, c.direction === "incoming" ? c.openingLine || c.reason : "")
     .catch((e) => (l.note = (e as Error).message))
@@ -197,9 +205,25 @@ export function resumeHold(callId: string) {
   return liveCall(callId);
 }
 
+/** A reply typed on the call screen (when listening isn't working): the same as saying it. */
+export function typedReply(callId: string, text: string) {
+  const l = live.get(callId);
+  const t = text.trim();
+  if (!l || !l.active) throw new Error("This call isn't active.");
+  if (!t) throw new Error("Type something to say.");
+  cancelTurn(l);
+  l.lines.push({ at: Date.now(), who: "you", text: t });
+  l.listenFailures = 0;
+  l.note = "";
+  changed(l);
+  l.beatUntil = 0;
+  startTurn(l, l.botId, t, userName());
+  return liveCall(callId);
+}
+
 async function finish(l: Live) {
   // The call's timing goes into the voice checks (first audio, interruptions).
-  if (l.firstAudioMs.length || l.interruptMs.length) void import("./voice-check.ts").then((vc) => vc.recordCall(l.firstAudioMs, l.interruptMs)).catch(() => {});
+  if (l.firstAudioMs.length || l.interruptMs.length || l.listenLog.some((a) => a.status === "failed")) void import("./voice-check.ts").then((vc) => vc.recordCall(l.firstAudioMs, l.interruptMs, l.listenLog)).catch(() => {});
   l.active = false;
   cancelTurn(l);
   for (const h of l.holds.values()) if (h.turn) dropTurn(h.turn);
@@ -243,10 +267,10 @@ export function allowListenSound(peek = false): boolean {
   return true;
 }
 
-export async function play(l: Pick<Live, "player">, turnId: string, phrases: Phrase[], opts: { flush?: boolean; leadMs?: number } = {}) {
+export async function play(l: Pick<Live, "player"> & Partial<Pick<Live, "note">>, turnId: string, phrases: Phrase[], opts: { flush?: boolean; leadMs?: number } = {}) {
   if (!phrases.length) return;
   if (!l.player) {
-    for (const [i, p] of phrases.entries()) await say(p.text, Boolean(opts.flush) && i === 0);
+    await sayAll(l, phrases, opts.flush);
     return;
   }
   const prefs = speechPrefs();
@@ -259,9 +283,17 @@ export async function play(l: Pick<Live, "player">, turnId: string, phrases: Phr
   // The beat before answering is a timed silence at the front of the queue: the first phrase is
   // made during it, and if you start talking again it's cancelled with everything else.
   if (opts.leadMs && opts.leadMs > 30 && prefs.smartWaiting) items.unshift({ kind: "pause", ms: Math.round(Math.min(opts.leadMs, 1500)), seq: phrases[0].seq });
-  await enqueueSpeech({ items, turn: turnId, flush: Boolean(opts.flush), ...voiceParams() }).catch(async () => {
-    for (const p of phrases) await say(p.text);
-  });
+  await enqueueSpeech({ items, turn: turnId, flush: Boolean(opts.flush), ...voiceParams() }).catch(() => sayAll(l, phrases));
+}
+
+/** Says phrases one by one; if the voice fails, stops there (the words are already on the call screen) and says so once. */
+async function sayAll(l: Partial<Pick<Live, "note">>, phrases: Phrase[], flush = false) {
+  for (const [i, p] of phrases.entries()) {
+    if (!(await say(p.text, flush && i === 0))) {
+      if (!l.note) l.note = SPEECH_FALLBACK_NOTICE;
+      return;
+    }
+  }
 }
 
 export function makePhrase(seq: number, raw: string, cues: boolean): Phrase {
@@ -419,20 +451,40 @@ export function sentenceStart(phrases: { seq: number; text: string }[], seq: num
   return phrases[i].seq;
 }
 
-type Heard = { text?: string; missed?: boolean; error?: string; nods?: number };
-/** One listen: after an interruption, on-device with a pre-roll so the first word is kept. */
-export async function listen(l: Pick<Live, "local">, opts: { preroll?: number; silenceMs?: number; timeoutSec?: number } = {}): Promise<Heard> {
+type Heard = { text?: string; missed?: boolean; error?: string; nods?: number; code?: number; message?: string };
+/**
+ * One listen: after an interruption, on-device with a pre-roll so the first word is kept. A recoverable
+ * failure (codes 8, 11, 13 or a timeout) is retried twice with a short wait, then the phone's other
+ * speech option is tried; `message` is set only when all of that failed.
+ */
+export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listenLog" | "active">>, opts: { preroll?: number; silenceMs?: number; timeoutSec?: number } = {}): Promise<Heard> {
   const silenceMs = opts.silenceMs ?? silenceFor(speechPrefs().beat);
   const timeoutSec = opts.timeoutSec ?? 30;
+  const wait = (timeoutSec + 10) * 1000;
+  const options: { name: string; run: () => Promise<Heard> }[] = [];
   // On-device recognition from DanDroid's own microphone whenever the phone has it: it doesn't depend on
   // the phone's default speech app (which can be an assistant like Grok that won't listen) and makes no beeps.
   if (l.local) {
-    const nod = speechPrefs().natural && allowListenSound(true) ? { backchannel: true, ...voiceParams() } : {};
-    const r = await bridge<Heard>("/voice/listen-local", { prerollMs: opts.preroll || 300, silenceMs, timeoutSec, ...nod }, (timeoutSec + 10) * 1000).catch((e) => ({ error: (e as Error).message }) as Heard);
-    if (r.nods) lastListenSoundAt = Date.now(); // the phone nodded while you talked: that counts
-    if (!r.error) return r;
+    options.push({
+      name: "on-device",
+      run: async () => {
+        const nod = speechPrefs().natural && allowListenSound(true) ? { backchannel: true, ...voiceParams() } : {};
+        const r = await bridge<Heard>("/voice/listen-local", { prerollMs: opts.preroll || 300, silenceMs, timeoutSec, ...nod }, wait).catch((e) => ({ error: (e as Error).message }) as Heard);
+        if (r.nods) lastListenSoundAt = Date.now(); // the phone nodded while you talked: that counts
+        return r;
+      },
+    });
   }
-  return bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "" }, (timeoutSec + 10) * 1000).catch((e) => ({ text: "", missed: false, error: (e as Error).message }));
+  options.push({
+    name: "phone speech service",
+    run: () => bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "" }, wait).catch((e) => ({ text: "", missed: false, error: (e as Error).message })),
+  });
+  const res = await listenWithRetry(options, { stop: () => l.active === false });
+  if (l.listenLog) {
+    l.listenLog.push(...res.attempts);
+    if (l.listenLog.length > 30) l.listenLog.splice(0, l.listenLog.length - 30);
+  }
+  return res.message ? { ...res.reply, message: res.message } : res.reply;
 }
 
 /**
@@ -603,16 +655,26 @@ async function conversation(l: Live, botId: string, reason: string) {
     if (!l.active) break;
     if (r.error && !r.missed) {
       if (interrupted) cancelTurn(l);
-      l.note = r.error;
-      changed(l);
-      failures++;
-      if (/permission/i.test(r.error) || failures >= 2) {
-        await speakLine(l, `Sorry${name ? ` ${name}` : ""}, I can't hear you. ${r.error}`);
+      const why = r.message ?? r.error;
+      l.note = why;
+      failures = ++l.listenFailures;
+      if (/permission/i.test(r.error) || failures >= 4) {
+        // Gives up cleanly: says why, then hangs up (no stuck call).
+        await speakLine(l, `Sorry${name ? ` ${name}` : ""}, I can't hear you. ${why}`);
         await waitWhileBusy(l);
         break;
       }
+      // Not silent: say it once, offer typing, and keep trying to listen.
+      l.textReply = true;
+      changed(l);
+      if (failures === 1) {
+        await speakLine(l, "Sorry, I'm having trouble hearing you. You can type your reply on the screen, and I'll keep trying to listen.");
+        await waitWhileBusy(l);
+      } else await sleep(1000);
       continue;
     }
+    if (l.listenFailures) l.textReply = false;
+    l.listenFailures = 0;
     failures = 0;
     let text = (r.text ?? "").trim();
     if (!text) {

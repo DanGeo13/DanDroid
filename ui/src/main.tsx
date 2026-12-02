@@ -186,6 +186,7 @@ function Home({ poll }: { poll: boolean }) {
           setUnreadAlerts((n) => n + 1);
           if (document.visibilityState === "visible" && !e.alert.cardId) toast(`${e.alert.title}: ${e.alert.body}`.slice(0, 140));
         }
+        if (e.type === "voice.notice" && document.visibilityState === "visible") toast(String(e.message ?? "").slice(0, 140));
         if (e.type === "alerts.read") setUnreadAlerts(e.unread ?? 0);
         if (["message", "message.updated", "settings.changed"].includes(e.type)) softRefresh();
         if (e.type === "reply-desk") setPendingReplies(e.pending ?? 0);

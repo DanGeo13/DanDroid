@@ -416,7 +416,12 @@ route("PUT", "/api/settings/voice", (req) => {
   emit("settings.changed");
   return json(publicSettings());
 });
-route("POST", "/api/voice/listen", async (req) => json(await bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "" }, 60_000)));
+route("POST", "/api/voice/listen", async (req) => {
+  // Busy / disconnected / timed-out listens are retried twice; if it still fails, one plain message.
+  const run = () => bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "" }, 60_000).catch((e) => ({ text: "", error: errorText(e) }));
+  const res = await (await import("./listen-retry.ts")).listenWithRetry([{ name: "phone speech service", run }]);
+  return json(res.message ? { ...res.reply, error: res.message } : res.reply);
+});
 route("GET", "/api/voice/recognizers", async () => json(await bridge("/voice/recognizers", {})));
 route("GET", "/api/voice/engines", async () => json(await bridge("/voice/engines", {})));
 route("POST", "/api/voice/voices", async (req) => json(await bridge("/voice/voices", { engine: String(req.body?.engine ?? "") }, 20_000)));
@@ -698,6 +703,7 @@ route("POST", "/api/calls/:id/turn", async (req, [id]) => {
   }
 });
 route("POST", "/api/calls/:id/end", async (_r, [id]) => (await callSession.hangUp(id), json(calls.getCall(id) ?? {})));
+route("POST", "/api/calls/:id/typed", (req, [id]) => json(badRequest(() => callSession.typedReply(id, String(req.body?.text ?? "")))));
 route("POST", "/api/calls/:id/resume", (_r, [id]) => json(callSession.resumeHold(id) ?? {}));
 route("POST", "/api/calls/:id/run", (_r, [id]) => json(badRequest(() => callSession.runCall(id))));
 route("GET", "/api/calls/:id/live", (_r, [id]) => json(callSession.liveCall(id) ?? { callId: id, phase: "ended", lines: [], note: "", active: false }));
