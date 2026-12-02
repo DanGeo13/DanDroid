@@ -34,6 +34,16 @@ export function requestApproval(botId: string, tool: string, title: string, deta
   return open({ kind: "approval", botId, tool, toolLabel: label, title, detail }, signal);
 }
 
+/**
+ * A one-off approval with a phone notification but no "always allow" option: every request is asked on its own.
+ * Returns the card id so the caller can expire it (settle) if what it was asked about changes.
+ */
+export function requestBoundApproval(botId: string, title: string, detail: string) {
+  let cardId = "";
+  const result = open({ kind: "approval", botId, title, detail }, undefined, (card) => { cardId = card.id; }, true);
+  return { cardId, result };
+}
+
 /** A user-initiated card with no standing permission option or phone notification. */
 export function requestOneTimeApproval(botId: string, title: string, detail: string, signal: AbortSignal) {
   let cardId = "";
@@ -45,7 +55,7 @@ export function askQuestion(botId: string, question: string, options: string[] |
   return open({ kind: "question", botId, title: question, detail: "", options }, signal);
 }
 
-function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSignal, userInitiated?: (card: Pending) => void) {
+function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSignal, userInitiated?: (card: Pending) => void, notifyAnyway = false) {
   return new Promise<{ allow: boolean; answer?: string; always?: boolean }>((resolve) => {
     const card: Pending = { ...p, id: id("card"), createdAt: new Date().toISOString(), resolve };
     pending.set(card.id, card);
@@ -53,7 +63,7 @@ function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSi
     emit("card", { card: pub });
     const bot = getBot(p.botId);
     if (userInitiated) userInitiated(card);
-    else void notifyUser({
+    if (!userInitiated || notifyAnyway) void notifyUser({
       title: `${bot?.emoji ?? "🤖"} ${bot?.name ?? "Bot"} ${p.kind === "approval" ? "needs your OK" : "has a question"}`,
       body: p.kind === "approval" ? `${p.title}\n${p.detail}`.slice(0, 300) : p.title,
       botId: p.botId,
