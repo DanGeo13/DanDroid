@@ -20,6 +20,8 @@ export interface CliRun {
   engine: "claude" | "codex";
   prompt: string;
   model?: string;
+  /** Claude Code effort level (only sent when set). */
+  effort?: string;
   resume?: string;
   mcpUrl: string;
   mcpToken: string;
@@ -74,6 +76,7 @@ export function cliArgs(run: CliRun): string[] {
       "--permission-mode", "bypassPermissions", "--disallowedTools", ...CLI_DISALLOWED_TOOLS,
       "--allowedTools", ...CLI_ALLOWED_TOOLS];
     if (run.model && run.model !== "default") args.push("--model", run.model);
+    if (run.effort) args.push("--effort", run.effort);
     if (run.resume) args.push("--resume", run.resume);
     return args;
   }
