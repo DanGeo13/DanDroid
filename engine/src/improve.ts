@@ -692,7 +692,7 @@ async function startCodeBuild(p: Proposal, direct: boolean): Promise<Proposal> {
   if (!agent) return patch(p.id, { status: "shown", result: "Building is switched off (Improvements → Settings → Coding platform), so this is kept as a suggestion." })!;
   try {
     if (agent === "codex") await refreshCodexSecret();
-    await selfupdate.startBuild(p.id, requestText(p), "", 1, agent);
+    await selfupdate.startBuild(p.id, requestText(p), "", 1, agent, !settingsFile.get().askBeforeInstall);
   } catch (e) {
     return patch(p.id, { status: "failed", decidedAt: now(), result: `Couldn't start the cloud build: ${(e as Error).message}` })!;
   }
@@ -720,7 +720,7 @@ export async function answerBuild(pid: string, answers: string): Promise<Proposa
   const all = [...(p.build.answers ?? []), `Questions:\n${p.build.questions}\n\nAnswers:\n${answers.trim()}`];
   const attempt = (p.build.attempt ?? 1) + 1;
   try {
-    await selfupdate.startBuild(p.id, requestText(p), all.join("\n\n---\n\n"), attempt, p.build.agent ?? codingAgent() ?? "claude");
+    await selfupdate.startBuild(p.id, requestText(p), all.join("\n\n---\n\n"), attempt, p.build.agent ?? codingAgent() ?? "claude", !settingsFile.get().askBeforeInstall);
   } catch (e) {
     throw new Error(`Couldn't send the answers: ${(e as Error).message}`);
   }
@@ -800,8 +800,8 @@ export async function checkBuilds() {
       progressNote(p, `couldn't be built — ${st.detail ?? "the cloud build failed"}`);
       void notifyUser({ title: `${bot?.emoji ?? "🛠️"} Improvement couldn't be built`, body: `${p.title} — ${st.detail ?? ""}`.slice(0, 300), botId: bot?.id, type: "improvement", link: "improve:" });
     } else if (st.state === "merged") {
-      jobLog.endAttempt(p.id, p.build?.attempt, "succeeded", "Built and merged.", { prUrl: st.prUrl });
-      patch(p.id, { build, status: "applied", result: "Installed." });
+      jobLog.endAttempt(p.id, p.build?.attempt, "succeeded", "Built and merged into main.", { prUrl: st.prUrl });
+      patch(p.id, { build, status: "applied", result: "Merged into main. It reaches the phone with the next release you approve." });
     } else if (st.state === "closed") {
       jobLog.endAttempt(p.id, p.build?.attempt, "cancelled", "The change was closed without installing.", { prUrl: st.prUrl });
       patch(p.id, { build, status: "declined", result: "The change was closed without installing." });

@@ -1,7 +1,8 @@
 # Improver's cloud builds: DanDroid's Improver bot (on the phone) starts this
 # with a change request. Claude Code makes the change, every test runs (like
-# on the phone), and a pull request is opened. Installing it (merging, from
-# the phone) runs release.yml, which publishes a signed engine update.
+# on the phone), then a pull request is opened and merged into main (unless
+# automerge is false). Merging never publishes: a phone gets the change only
+# through the separate, approved release workflow (docs/HOW-TO-RELEASE.md).
 #
 # Only the engine and screens may change (so updates install without a new
 # APK); the Android app, signing, the website relay, build scripts and these
@@ -32,6 +33,10 @@ on:
         description: Attempt number (goes up each time questions are answered)
         required: false
         default: "1"
+      automerge:
+        description: Merge the pull request automatically once every test passes (true or false)
+        required: false
+        default: "true"
       platform:
         description: Which coding agent does the work (claude or codex)
         required: false
@@ -161,14 +166,18 @@ jobs:
         run: |
           ./scripts/package-engine.sh
           curl -sSL https://nodejs.org/dist/v18.20.4/node-v18.20.4-linux-x64.tar.xz | tar xJ -C /tmp
-          cd engine && ENGINE_NODE=/tmp/node-v18.20.4-linux-x64/bin/node ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phone-like.cjs" /tmp/node-v18.20.4-linux-x64/bin/node --test --test-concurrency=1 test/*.test.mjs
+          set -o pipefail
+          cd engine && ENGINE_NODE=/tmp/node-v18.20.4-linux-x64/bin/node ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phone-like.cjs" /tmp/node-v18.20.4-linux-x64/bin/node --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=/tmp/tests.tap test/*.test.mjs
 
-      - name: Open the pull request
+      - name: Open the pull request and merge it
         if: steps.q.outputs.asked != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ inputs.id }}
           REQUEST: ${{ inputs.request }}
+          AUTOMERGE: ${{ inputs.automerge }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           git config user.name "mausdroid-improver"
           git config user.email "actions@users.noreply.github.com"
@@ -178,6 +187,17 @@ jobs:
           git commit -qm "Improver: $TITLE" -m "Requested from DanDroid's Improver ($ID)."
           git push -qf origin "improve/$ID"
           git push -q origin --delete "improve/$ID-questions" 2>/dev/null || true
-          printf 'Built by Claude Code from a request made through DanDroid'"'"'s Improver (%s). All tests passed.\n\n<details><summary>Request</summary>\n\n%s\n\n</details>\n' "$ID" "$REQUEST" > /tmp/body.md
+          # The pull request says what really happened: tests (with skips), files, the run, and Claude Code's own summary.
+          node .github/scripts/improver-pr-body.mjs > /tmp/body.md
           # GitHub may not let its own runs open pull requests (a repository setting); DanDroid then opens it from the phone.
-          gh pr create --base main --head "improve/$ID" --title "Improver: $TITLE" --body-file /tmp/body.md || echo "::notice::Branch improve/$ID is ready; DanDroid opens the pull request."
+          if ! gh pr create --base main --head "improve/$ID" --title "Improver: $TITLE" --body-file /tmp/body.md; then
+            echo "::notice::Branch improve/$ID is ready; DanDroid opens the pull request (turn on 'Allow GitHub Actions to create and approve pull requests' to let Improver open it)."
+            exit 0
+          fi
+          # Merging puts the change on main only. Nothing reaches the phone until Dan approves a release.
+          if [ "$AUTOMERGE" = "false" ]; then echo "::notice::Pull request opened; left for review (automerge off)."; exit 0; fi
+          if gh pr merge "improve/$ID" --squash --delete-branch; then
+            echo "::notice::Merged into main. It reaches the phone with the next release Dan approves."
+          else
+            echo "::warning::Couldn't merge automatically (it may clash with another change on main). The pull request stays open for review."
+          fi

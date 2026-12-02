@@ -98,10 +98,10 @@ async function ghJson(p: string, init: RequestInit = {}) {
 export type Agent = "claude" | "codex";
 export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 
-export async function startBuild(id: string, request: string, answers = "", attempt = 1, agent: Agent = "claude") {
+export async function startBuild(id: string, request: string, answers = "", attempt = 1, agent: Agent = "claude", automerge = true) {
   await ghJson(`/repos/${CODE_REPO}/actions/workflows/${WORKFLOW}/dispatches`, {
     method: "POST",
-    body: JSON.stringify({ ref: "main", inputs: { id, request: clip(request, 6000), answers: clip(answers, 4000), attempt: String(attempt), platform: agent } }),
+    body: JSON.stringify({ ref: "main", inputs: { id, request: clip(request, 6000), answers: clip(answers, 4000), attempt: String(attempt), platform: agent, automerge: String(automerge) } }),
   });
 }
 
@@ -150,7 +150,7 @@ export async function buildState(id: string, attempt = 1, title = ""): Promise<B
   if (run && run.status === "completed" && run.conclusion === "success") {
     const br = await gh(`/repos/${CODE_REPO}/branches/${encodeURIComponent(`improve/${id}`)}`);
     if (br.ok) {
-      const created = await ghJson(`/repos/${CODE_REPO}/pulls`, { method: "POST", body: JSON.stringify({ title: `Improver: ${clip(title || id, 70)}`, head: `improve/${id}`, base: "main", body: `Built by the cloud coding agent from a request made through DanDroid's Improver (${id}). All tests passed.` }) });
+      const created = await ghJson(`/repos/${CODE_REPO}/pulls`, { method: "POST", body: JSON.stringify({ title: `Improver: ${clip(title || id, 70)}`, head: `improve/${id}`, base: "main", body: `Built by the cloud coding agent from a request made through DanDroid's Improver (${id}). The build's tests passed before this branch was pushed; see the run for the counts.` }) });
       return { state: "ready", prNumber: created.number, prUrl: created.html_url };
     }
   }
@@ -169,7 +169,7 @@ export async function buildState(id: string, attempt = 1, title = ""): Promise<B
   return { state: "building", runUrl: run?.html_url, progress };
 }
 
-/** Installs a finished build: merges its pull request, which publishes the update. */
+/** Merges a finished build's pull request into main. Publishing to phones is a separate, approved release. */
 export async function mergeBuild(prNumber: number) {
   await ghJson(`/repos/${CODE_REPO}/pulls/${prNumber}/merge`, { method: "PUT", body: JSON.stringify({ merge_method: "squash" }) });
 }
