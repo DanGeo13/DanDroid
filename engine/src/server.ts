@@ -26,6 +26,7 @@ import * as botAdmin from "./bot-admin.ts";
 import * as selfupdate from "./selfupdate.ts";
 import * as cloudKeys from "./cloud-keys.ts";
 import * as phoneNotes from "./phone-notifications.ts";
+import * as museWatch from "./muse-watch.ts";
 import * as playbook from "./playbook.ts";
 import * as pairing from "./pairing.ts";
 import { readMemory, writeMemory } from "./memory.ts";
@@ -865,6 +866,10 @@ route("POST", "/api/notifications/allow", async () => json(await bridge("/notifi
 route("PUT", "/api/notifications/watch", async (req) => json(await bridge("/notifications/watch", { packages: (req.body?.packages ?? []).map(String) })));
 route("POST", "/api/notifications/rescan", async () => json(await bridge("/notifications/rescan", {})));
 route("POST", "/api/notifications/review", () => json(reviewMuse()));
+// Muse watch: DanDroid does by itself what Muse anticipates (read-only or notify-only), with Undo.
+route("GET", "/api/muse-watch", () => json(museWatch.status()));
+route("PUT", "/api/muse-watch", (req) => json(museWatch.setEnabled(req.body?.enabled !== false)));
+route("POST", "/api/muse-watch/:id/undo", (_r, [id]) => json(badRequest(() => museWatch.undo(id))));
 // Your playbook (kept only on this phone).
 route("GET", "/api/playbook", () => json({ ...playbook.playbookState(), mainBotId: playbook.getMainBotId() }));
 route("GET", "/api/playbook/:id/text", (_r, [id]) => json({ text: playbook.readDoc(id) }));

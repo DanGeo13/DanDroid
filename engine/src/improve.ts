@@ -64,6 +64,8 @@ export interface Proposal {
   changedAt?: string;
   /** Separate from status: a verified card closed by Improver (with the person's approval) or by the person. */
   completion?: Completion;
+  /** Set up by Muse watch: the routine it made, so Undo removes exactly that. */
+  museWatch?: { routineId: string; undone?: boolean };
 }
 
 export interface Completion {
@@ -842,11 +844,18 @@ function listen() {
 }
 
 /** A change Improver made straight away at the person's request (shows in history as applied). */
-export function recordApplied(title: string, change: string, area: Area = "other"): Proposal {
-  const p: Proposal = { id: id("imp"), runId: "direct", createdAt: now(), showFrom: localParts(new Date()).ymd, title: clip(title, 120), problem: "Asked for directly.", change: clip(change, 2000), area, risk: "low", status: "applied", decidedAt: now(), result: "Done at your request." };
+export function recordApplied(title: string, change: string, area: Area = "other", extra: Partial<Proposal> = {}): Proposal {
+  const p: Proposal = { id: id("imp"), runId: "direct", createdAt: now(), showFrom: localParts(new Date()).ymd, title: clip(title, 120), problem: "Asked for directly.", change: clip(change, 2000), area, risk: "low", status: "applied", decidedAt: now(), result: "Done at your request.", ...extra };
   proposals.update((l) => void l.push(p));
   emit("improve.changed", {});
   return p;
+}
+
+/** A Muse watch change was undone: the card stays in history, marked so. */
+export function markMuseUndone(pid: string, result: string): Proposal | undefined {
+  const p = getProposal(pid);
+  if (!p?.museWatch) return undefined;
+  return patch(pid, { status: "declined", result, museWatch: { ...p.museWatch, undone: true } });
 }
 
 /** Withdraws waiting / shown suggestions by id or title words. */

@@ -98,6 +98,8 @@ async function main() {
   const { startExportEmailChecks } = await import("./frollo-email.ts");
   await step("frollo-email", () => startExportEmailChecks());
   await step("improver-reveal", () => startImprover());
+  const { startMuseWatch } = await import("./muse-watch.ts");
+  await step("muse-watch", () => startMuseWatch());
   await step("website", () => startRelayClient());
   await step("auto-update", () => startAutoUpdate());
   const ts = settings().tailscale;

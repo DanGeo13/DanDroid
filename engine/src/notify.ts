@@ -57,7 +57,7 @@ export const onAlert = (fn: AlertListener) => {
 
 const alerts = collection<Alert[]>("alerts", []);
 
-function inQuietHours(): boolean {
+export function inQuietHours(): boolean {
   const q = settings().quietHours;
   if (!q) return false;
   const t = localParts(new Date()).hm;

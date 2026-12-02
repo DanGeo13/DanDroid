@@ -593,6 +593,11 @@ export function Improve({ onBack, openBot, openJobs, focus }: { onBack: () => vo
                     <p class="muted">{p.change}</p>
                     {p.result ? <pre>{p.result}</pre> : null}
                     <JobLink p={p} openJobs={openJobs} />
+                    {p.museWatch && !p.museWatch.undone ? (
+                      <button class="btn secondary small" onClick={async () => confirm(`Undo "${p.title}"? Only the routine it made is removed.`) && (await api(`muse-watch/${p.id}/undo`, { body: {} }).catch((e: any) => alert(e.message ?? String(e))), load())}>
+                        Undo
+                      </button>
+                    ) : null}
                     <CompletionControls p={p} onDone={load} />
                   </details>
                 ))}
