@@ -4,7 +4,7 @@ import { api } from "./api.ts";
 import { FrolloImport } from "./frollo.tsx";
 import { CardView } from "./chat.tsx";
 import type { Card } from "./types.ts";
-import { IconArrow, IconBack, IconBell, IconCalendar, IconCloudRain, IconDoc, IconNews, IconRing } from "./icons.tsx";
+import { IconArrow, IconBack, IconBell, IconCalendar, IconCar, IconClock, IconCloudRain, IconDoc, IconNews, IconRing } from "./icons.tsx";
 import { SignRow } from "./places.tsx";
 
 type Pay = { amountCents: number; firstPayDate: string; cycleDays: number };
@@ -69,15 +69,81 @@ function Status({ error, load }: { error: string; load: () => void }) {
 
 const openExpenses = (expenses: Expense[]) => expenses.filter((expense) => expense.nextDueDate !== null).sort((a, b) => a.nextDueDate!.localeCompare(b.nextDueDate!));
 
-export function Today({ onBack, openTracker, openArrange, openPlaces, openWeather, openJourneys, openBriefing }: { onBack: () => void; openTracker: () => void; openArrange: () => void; openPlaces: () => void; openWeather: () => void; openJourneys: () => void; openBriefing: () => void }) {
+type Stop = { key: string; start: string; title: string; venue?: string; place?: { id: string; name: string }; home?: boolean };
+type DayPlans = { stops: Stop[]; problem?: string };
+type TodayJourney = { key: string; title: string; start: string; place?: string; onMyWay: boolean; drive: { options: { leaveBy: string; lateMinutes: number }[] } | null };
+type Load<T> = { data: T | null; error: string };
+
+const hm = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "am" : "pm"}`;
+};
+
+/** Loads one route on its own, so a slow or failing route never blanks the rest of the screen. */
+function useRoute<T>(path: string): Load<T> {
+  const [state, setState] = useState<Load<T>>({ data: null, error: "" });
+  useEffect(() => {
+    let live = true;
+    api<T>(path).then((data) => live && setState({ data, error: "" })).catch((e) => live && setState({ data: null, error: (e as Error).message || "Couldn't load this." }));
+    return () => { live = false; };
+  }, [path]);
+  return state;
+}
+
+type Next = { icon: ComponentChildren; title: string; status: string; note?: string; onClick: () => void };
+
+function nextJourney(list: TodayJourney[], openJourney: (key: string) => void): Next | null {
+  const now = Date.now();
+  for (const j of list) {
+    if (j.onMyWay || !j.drive?.options.length) continue;
+    const best = j.drive.options.reduce((a, b) => (Date.parse(b.leaveBy) > Date.parse(a.leaveBy) ? b : a), j.drive.options[0]);
+    const leave = Date.parse(best.leaveBy);
+    if (leave - now > 60 * 60_000 || Date.parse(j.start) <= now) continue;
+    const late = best.lateMinutes > 0 || leave <= now;
+    return { icon: <IconClock />, title: late ? `Leave now for ${j.title}` : `Leave by ${hm(best.leaveBy)} for ${j.title}`, status: best.lateMinutes > 0 ? `About ${best.lateMinutes} min late` : `Starts ${hm(j.start)}`, note: j.place, onClick: () => openJourney(j.key) };
+  }
+  return null;
+}
+
+function nextBill(overview: Overview, openTracker: () => void): Next | null {
+  const today = todayDate();
+  const bills = overview.expenses.filter((e) => e.kind === "bill" && e.nextDueDate);
+  const find = (id: string) => bills.find((e) => e.id === id);
+  const waiting = (overview.payments ?? []).find((p) => p.status === "handed-off" && find(p.expenseId));
+  const reminded = (overview.reminders ?? []).find((r) => Date.parse(r.at) <= Date.now() && find(r.expenseId));
+  const overdue = bills.find((e) => e.nextDueDate! < today);
+  const expense = (waiting && find(waiting.expenseId)) || (reminded && find(reminded.expenseId)) || overdue;
+  if (!expense) return null;
+  const isOverdue = expense.nextDueDate! < today;
+  return { icon: <IconDoc />, title: `${expense.title} · ${dollars(expense.amountCents)}`, status: waiting && find(waiting.expenseId) === expense ? "Waiting for your OK" : isOverdue ? "Overdue" : `Due ${dateLabel(expense.nextDueDate!)}`, onClick: openTracker };
+}
+
+function PlanRows({ plans, journeyKeys, openJourney, openPlaces }: { plans: Stop[]; journeyKeys: Set<string>; openJourney: (key: string) => void; openPlaces: () => void }) {
+  return <>{plans.map((s) => {
+    const where = s.place?.name || s.venue;
+    return <SignRow key={s.key} icon={<IconRing />} title={`${hm(s.start)} · ${s.title}`} note={where || "No venue yet"} onClick={() => (where && journeyKeys.has(s.key) ? openJourney(s.key) : openPlaces())} />;
+  })}</>;
+}
+
+export function Today({ onBack, openTracker, openArrange, openPlaces, openWeather, openJourneys, openBriefing, openJourney }: { onBack: () => void; openTracker: () => void; openArrange: () => void; openPlaces: () => void; openWeather: () => void; openJourneys: () => void; openBriefing: () => void; openJourney: (key: string) => void }) {
   const { data, error, load } = useOverview();
   const [warning, setWarning] = useState<{ title: string; places: string[]; plans: number } | null>(null);
+  const journeys = useRoute<{ journeys: TodayJourney[] }>("journeys");
+  const todayPlans = useRoute<DayPlans>("places/expected?day=today");
+  const tomorrowPlans = useRoute<DayPlans>("places/expected?day=tomorrow");
   useEffect(() => {
     void api("weather").then((w) => {
       const x = w?.affecting?.[0];
       setWarning(x ? { title: String(x.title).replace(/\s+for\s+.*$/i, ""), places: [...new Set<string>(x.related.map((r: any) => r.place))], plans: x.related.length } : null);
     }).catch(() => {});
   }, []);
+  const journeyKeys = new Set((journeys.data?.journeys ?? []).map((j) => j.key));
+  const todayStops = (todayPlans.data?.stops ?? []).filter((s) => !s.home);
+  const tomorrowStops = (tomorrowPlans.data?.stops ?? []).filter((s) => !s.home).slice(0, 5);
+  // "Next" band: a journey first, then a bill waiting on Dan, then the weather warning, otherwise nothing.
+  const nextItem: Next | null = nextJourney(journeys.data?.journeys ?? [], openJourney)
+    ?? (data ? nextBill(data, openTracker) : null)
+    ?? (warning ? { icon: <IconBell />, title: warning.title, status: `Weather · ${warning.plans === 1 ? "1 plan" : `${warning.plans} plans`}`, note: `Near ${warning.places.join(", ")}`, onClick: openWeather } : null);
   const upcoming: { title: string; date: string; amountCents?: number }[] = [];
   const next = data && openExpenses(data.expenses)[0];
   if (next?.nextDueDate) upcoming.push({ title: next.title, date: next.nextDueDate, amountCents: next.amountCents });
@@ -87,11 +153,19 @@ export function Today({ onBack, openTracker, openArrange, openPlaces, openWeathe
     <Header title="Today" onBack={onBack} />
     <div class="page payday-page">
       <p class="muted payday-date">{new Date().toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "long" })}</p>
-      {warning ? <button class="callout" onClick={openWeather}>
-        <span class="sq"><IconBell /></span>
-        <span class="what"><b>{warning.title}</b><span class="status">Weather · {warning.plans === 1 ? "1 plan" : `${warning.plans} plans`}</span><span>Near {warning.places.join(", ")}</span></span>
+      {nextItem ? <button class="callout" onClick={nextItem.onClick}>
+        <span class="sq">{nextItem.icon}</span>
+        <span class="what"><b>{nextItem.title}</b><span class="status">{nextItem.status}</span>{nextItem.note ? <span>{nextItem.note}</span> : null}</span>
         <span class="go"><IconArrow /></span>
       </button> : null}
+      <section class="section">
+        <h2>Today</h2>
+        {todayPlans.error ? <p role="alert">{todayPlans.error}</p> : !todayPlans.data ? <p class="muted" role="status">Loading…</p> : todayPlans.data.problem ? <p role="alert">{todayPlans.data.problem}</p> : !todayStops.length ? <p class="muted">Nothing in your calendar today.</p> : <PlanRows plans={todayStops} journeyKeys={journeyKeys} openJourney={openJourney} openPlaces={openPlaces} />}
+      </section>
+      <section class="section">
+        <h2>Tomorrow</h2>
+        {tomorrowPlans.error ? <p role="alert">{tomorrowPlans.error}</p> : !tomorrowPlans.data ? <p class="muted" role="status">Loading…</p> : tomorrowPlans.data.problem ? <p role="alert">{tomorrowPlans.data.problem}</p> : !tomorrowStops.length ? <p class="muted">Nothing in your calendar tomorrow.</p> : <PlanRows plans={tomorrowStops} journeyKeys={new Set()} openJourney={openJourney} openPlaces={openPlaces} />}
+      </section>
       <section class="section">
         <h2>Coming up</h2>
         {error || !data ? <Status error={error} load={load} /> : <>
