@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { api } from "./api.ts";
 import type { Bot, Provider } from "./types.ts";
@@ -824,6 +824,50 @@ function PhoneTab() {
   const [sys, reloadSys] = useLoad<any>("system");
   const [authKey, setAuthKey] = useState("");
   const [host, setHost] = useState("");
+  // Check now: { text, error } is the status line; busy disables the button.
+  const [chk, setChk] = useState<{ text: string; error?: boolean } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [installFallback, setInstallFallback] = useState(false);
+  const statusRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (chk) statusRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [chk?.text]);
+  const checkNow = async () => {
+    setChecking(true);
+    setInstallFallback(false);
+    setChk({ text: "Checking for an update…" });
+    try {
+      await api("update/check", { body: {} });
+      let u: any = await api("update");
+      const norm = (x: any) => String(x ?? "").toLowerCase().replace(/[^a-z]/g, "");
+      for (let i = 0; i < 900 && (u?.state === "checking" || u?.state === "downloading"); i++) {
+        setChk({ text: u.state === "downloading" ? `Downloading ${u.available ?? "the update"}…` : "Checking for an update…" });
+        await new Promise((r) => setTimeout(r, 2000));
+        u = await api("update");
+      }
+      reloadUpd();
+      const st = norm(u?.state);
+      if (st === "ready" && u.available) {
+        setChk({ text: `Installing ${u.available}. DanDroid restarts in a moment.` });
+        try {
+          await api("update/apply", { body: {} });
+        } catch (e) {
+          setInstallFallback(true);
+          setChk({ text: `Couldn’t install ${u.available}: ${(e as Error).message}. Try again in a minute, or tap Install below.`, error: true });
+        }
+      } else if (st === "uptodate" || st === "idle" || st === "current") {
+        setChk({ text: `You're up to date (engine ${u?.engineVersion ?? "?"}).` });
+      } else if (st.includes("needsapp") || u?.appUpdate) {
+        setChk({ text: `${u?.message || "A new app version is needed."} Install the new app version first.`, error: true });
+      } else {
+        setChk({ text: `${u?.message || `Update status: ${u?.state ?? "unknown"}.`} Try again in a minute.`, error: true });
+      }
+    } catch (e) {
+      setChk({ text: `Couldn’t check for updates: ${(e as Error).message}. Try again in a minute.`, error: true });
+    } finally {
+      setChecking(false);
+    }
+  };
   useEffect(() => {
     const t = setInterval(() => (reloadTs(), reloadUpd()), 5000);
     return () => clearInterval(t);
@@ -904,6 +948,15 @@ function PhoneTab() {
       </div>
       <div class="section">
         <h2>Updates</h2>
+        <div ref={statusRef}>
+          {chk ? (
+            chk.error ? (
+              <div class="callout" role="alert">{chk.text}</div>
+            ) : (
+              <div class="callout" role="status">{chk.text}</div>
+            )
+          ) : null}
+        </div>
         <p class="help">DanDroid updates itself in the background: new screens and features arrive without reinstalling. A new app file is only needed for rare core changes, and you'd get a one-tap prompt.</p>
         <div class="muted" style={{ fontSize: 13 }}>
           App {upd?.apkVersion ?? "?"} · Engine {upd?.engineVersion ?? "?"} · {upd?.state ?? ""} {upd?.lastChecked ? `· checked ${new Date(upd.lastChecked).toLocaleString()}` : ""}
@@ -917,10 +970,10 @@ function PhoneTab() {
           ) : null}
         </div>
         <div class="inline" style={{ marginTop: 8 }}>
-          <button class="btn secondary" disabled={upd?.state === "checking" || upd?.state === "downloading"} onClick={run(async () => (await api("update/check", { body: {} }), reloadUpd()))}>
+          <button class="btn secondary" disabled={checking || upd?.state === "checking" || upd?.state === "downloading"} onClick={checkNow}>
             Check now
           </button>
-          {upd?.state === "ready" && upd.available ? (
+          {installFallback && upd?.state === "ready" && upd.available ? (
             <button class="btn" onClick={run(async () => api("update/apply", { body: {} }), "Updating — the app will refresh")}>
               Install {upd.available}
             </button>
