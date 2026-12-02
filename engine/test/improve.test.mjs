@@ -43,6 +43,7 @@ test("improver: setup, max 5, refusals, approve / not now / dismiss, code hand-o
   const e = await startEngine();
   try {
     await useModel(e, m.url);
+    await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
     const st = (await e.call("/api/state")).data;
     const imp = st.bots.find((b) => b.name === "Improver");
     assert.ok(imp, "Improver bot created");

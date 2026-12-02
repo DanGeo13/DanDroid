@@ -18,6 +18,7 @@ test("tools, Maus editing bots with approval + undo, Improver admin acting immed
   const e = await startEngine();
   try {
     await useModel(e, m.url);
+    await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
     const st = (await e.call("/api/state")).data;
     const maus = st.bots.find((b) => b.name === "Maus");
     const researcher = st.bots.find((b) => b.name === "Researcher");

@@ -8,7 +8,7 @@ import { localParts } from "./time.ts";
 import { createBot, getBot, listBots, messages, updateBot, type Bot } from "./bots.ts";
 import { createRoutine, deleteRoutine, getRoutine, listRoutines, listRuns, pauseRoutine, resumeRoutine, updateRoutine, type Routine } from "./routines.ts";
 import { validateSchedule, type Schedule } from "./schedule.ts";
-import { listSkills, parseFrontmatter, saveSkill } from "./skills.ts";
+import { listSkills, parseFrontmatter, removeSkill, saveSkill } from "./skills.ts";
 import { notifyUser } from "./notify.ts";
 import { onTurnEnd, sendToBot } from "./agent.ts";
 import { addMessage } from "./bots.ts";
@@ -23,6 +23,7 @@ import { setPronunciations } from "./speech-style.ts";
 import { settings, updateSettings } from "./settings.ts";
 import * as jobLog from "./job-log.ts";
 import { requestBoundApproval, settle } from "./approvals.ts";
+import { isWriteAction } from "./write-actions.ts";
 
 /**
  * The Improver: a bot that checks DanDroid once a night (10 minutes at most,
@@ -64,8 +65,23 @@ export interface Proposal {
   changedAt?: string;
   /** Separate from status: a verified card closed by Improver (with the person's approval) or by the person. */
   completion?: Completion;
+  /** Applied by itself because it was SAFE (see isSafeChange): why, when, and what Undo needs. */
+  auto?: AutoRecord;
   /** Set up by Muse watch: the routine it made, so Undo removes exactly that. */
   museWatch?: { routineId: string; undone?: boolean };
+}
+
+export interface AutoRecord {
+  /** Plain reason it counted as safe. */
+  reason: string;
+  at: string;
+  /** Already mentioned in a daily note. */
+  noted?: boolean;
+  /** Voice changes: the pronunciation list before, so Undo restores it exactly. */
+  prevPronunciations?: { from: string; to: string }[];
+  undone?: boolean;
+  /** Code changes: the id of the card for the revert build that Improver was asked to start. */
+  undoBuildId?: string;
 }
 
 export interface Completion {
@@ -93,6 +109,10 @@ export interface ImproveSettings {
   lastRevealDate?: string;
   /** Program changes you asked for directly install by themselves once their tests pass (default). */
   askBeforeInstall?: boolean;
+  /** Safe suggestions are applied right away, with an Undo (default on). Everything else waits as a card. */
+  autoApplySafe?: boolean;
+  /** Day (YYYY-MM-DD) the last "Improver applied…" note went out. */
+  lastAutoNoteDate?: string;
   /** Where program changes are built: GitHub + Claude Code (default), GitHub + Codex, or off (only record them). */
   codingPlatform?: "github-claude" | "github-codex" | "off";
 }
@@ -105,6 +125,7 @@ settingsFile.update((s) => {
   if ((s.codingPlatform as string) === "github") s.codingPlatform = "github-claude";
 });
 export const improveSettings = () => settingsFile.get();
+export const autoApplyOn = () => settingsFile.get().autoApplySafe !== false;
 export const listProposals = () => proposals.get().slice().reverse();
 export const getProposal = (pid: string) => proposals.get().find((p) => p.id === pid);
 export const nightFor = (runId: string) => nights.get().find((n) => n.runId === runId);
@@ -189,7 +210,7 @@ export function saveImproveSettings(input: Partial<ImproveSettings>): ImproveSet
   if (input.showTime !== undefined && !HM.test(input.showTime)) throw new Error("Show time must be HH:MM.");
   if (input.botId !== undefined && input.botId !== null && !getBot(input.botId)) throw new Error("No such bot.");
   settingsFile.update((s) => {
-    for (const k of ["enabled", "nightTime", "showTime", "botId", "askBeforeInstall", "codingPlatform"] as const) if (input[k] !== undefined) (s as any)[k] = input[k];
+    for (const k of ["enabled", "nightTime", "showTime", "botId", "askBeforeInstall", "autoApplySafe", "codingPlatform"] as const) if (input[k] !== undefined) (s as any)[k] = input[k];
   });
   const s = settingsFile.get();
   const r = improveRoutine();
@@ -294,6 +315,80 @@ export function showDateFor(at: Date, showTime: string): string {
   return localParts(t).ymd;
 }
 
+// ---------------- Safe changes apply by themselves ----------------
+
+/** Words that mean it would send, post, pay, buy or delete something. Deliberately broad: when in doubt it stays a card. */
+const OUTSIDE_WORDS = /\b(send|sends|sending|sent|e-?mails?|e-?mailing|reply|replies|replying|forward|forwards|post|posts|posting|publish|tweet|pay|pays|paying|payments?|buy|buys|buying|purchases?|order|orders|transfer|transfers|refunds?|charge|charges|delete|deletes|deleting|erase|wipe|unsubscribe|cancel(?:s|ling)?)\b/i;
+/** Words that mean it would touch accounts, keys, connected apps, providers, models, spending, approvals or permissions. */
+const TRUST_WORDS = /\b(accounts?|passwords?|api keys?|keys?|tokens?|credentials?|logins?|connected apps?|composio|providers?|models?|spending|budgets?|limits?|permissions?|approvals?|approve|always[- ]allow|auto[- ]?approve)\b/i;
+
+export interface SafeVerdict {
+  safe: boolean;
+  /** Plain-words reason, shown on the card and in history. */
+  reason: string;
+}
+
+const hits = (re: RegExp, text: string) => (text.match(new RegExp(re.source, "gi")) ?? []).map((x) => x.toLowerCase());
+
+/**
+ * Is this suggestion SAFE to apply without asking? One place decides, with a plain reason either way.
+ * Safe: a routine fix that adds no tool that sends, posts, pays, buys, deletes or changes anything outside DanDroid and
+ * doesn't switch on a paused routine; a skill added or updated; a voice setting change; a code change built in the cloud
+ * (it still needs your release approval to reach the phone); an "other" change only if its risk is low.
+ * Never safe: high risk, or anything that would send, post, pay, buy, delete, change accounts, keys, connected apps,
+ * providers, models or spending limits, or touch approvals or permissions.
+ */
+export function isSafeChange(p: Proposal): SafeVerdict {
+  const no = (reason: string): SafeVerdict => ({ safe: false, reason });
+  if (p.risk === "high") return no("It's marked high risk, so it needs your OK.");
+  const words = `${p.title}\n${p.change}`;
+  const out = hits(OUTSIDE_WORDS, words)[0];
+  if (out) return no(`It mentions "${out}": it could send, post, pay, buy or delete something, so it needs your OK.`);
+  const trust = hits(TRUST_WORDS, words)[0];
+  if (trust) return no(`It mentions "${trust}": it could touch accounts, keys, providers, spending, approvals or permissions, so it needs your OK.`);
+  if (p.area === "routine") {
+    const rp = p.routinePatch;
+    if (!rp) return no("There's no routine change to check, so it needs your OK.");
+    const r = getRoutine(rp.routineId);
+    if (rp.after.enabled === true && r && !r.enabled) return no("It would switch on a routine you paused, so it needs your OK.");
+    if (rp.after.allowedTools !== undefined) {
+      const had = new Set(Array.isArray(rp.before.allowedTools) ? (rp.before.allowedTools as string[]) : []);
+      const wasOpen = !Array.isArray(rp.before.allowedTools);
+      const added = (rp.after.allowedTools as string[]).filter((t) => !wasOpen && !had.has(t));
+      const bad = added.find((t) => t.includes("*") || isWriteAction(t));
+      if (bad) return no(`It would let the routine use "${bad}", which can send, post, pay or change things outside DanDroid, so it needs your OK.`);
+    }
+    if (typeof rp.after.prompt === "string") {
+      const had = new Set([...hits(OUTSIDE_WORDS, String(rp.before.prompt ?? "")), ...hits(TRUST_WORDS, String(rp.before.prompt ?? ""))]);
+      const extra = [...hits(OUTSIDE_WORDS, rp.after.prompt), ...hits(TRUST_WORDS, rp.after.prompt)].find((w) => !had.has(w));
+      if (extra) return no(`The new wording adds "${extra}": it could send, post, pay or change things, so it needs your OK.`);
+    }
+    return { safe: true, reason: "A routine fix: it only changes the routine itself and adds no tool that sends, posts, pays, buys, deletes or changes things outside DanDroid." };
+  }
+  if (p.area === "skill") return p.skill ? { safe: true, reason: `A skill ${p.skill.before === null ? "added" : "updated"}: it only gives bots written instructions; every action they take still asks as usual.` } : no("There's no skill to check, so it needs your OK.");
+  if (p.area === "voice") return p.voicePatch ? { safe: true, reason: "A voice setting change: it only changes how DanDroid sounds." } : no("There's no voice change to check, so it needs your OK.");
+  if (p.area === "code") return { safe: true, reason: "A code change built and tested in the cloud. Nothing reaches your phone until you approve a release." };
+  if (p.risk === "low") return { safe: true, reason: "A low-risk change that doesn't send, pay, delete or change accounts, keys, providers or spending." };
+  return no("It isn't marked low risk, so it needs your OK.");
+}
+
+/** Applies one safe suggestion by the same code as Approve. Failing keeps it as a card with the error: no retry. */
+async function autoApply(pid: string, reason: string): Promise<void> {
+  const p = getProposal(pid);
+  if (!p || p.status !== "waiting") return;
+  const prevPronunciations = p.area === "voice" ? (settings().voice.pronunciations ?? []).map((x) => ({ ...x })) : undefined;
+  const keep = (why: string) => void patch(pid, { status: "shown", decidedAt: undefined, auto: undefined, result: `Couldn't apply this by itself: ${why} It's waiting for you instead.` });
+  let out: Proposal;
+  try {
+    out = p.area === "code" ? await startCodeBuild(p, true) : await approve(pid);
+  } catch (e) {
+    return keep((e as Error).message);
+  }
+  if (out.status === "failed") return keep(out.result ?? "it didn't work.");
+  if (out.status === "shown" || out.status === "waiting") return; // e.g. building is switched off: stays a card as it is
+  patch(pid, { auto: { reason, at: now(), prevPronunciations } });
+}
+
 // ---------------- Suggestions ----------------
 
 export interface SuggestionInput {
@@ -303,7 +398,7 @@ export interface SuggestionInput {
   area?: string;
   risk?: string;
   evidence?: string;
-  routine_patch?: { routine_id?: string; title?: string; prompt?: string; schedule?: Schedule; timeout_minutes?: number; enabled?: boolean };
+  routine_patch?: { routine_id?: string; title?: string; prompt?: string; schedule?: Schedule; timeout_minutes?: number; enabled?: boolean; allowed_tools?: string[] };
   skill?: { name?: string; content?: string };
   voice_patch?: { engine?: string; voice?: string; rate?: number; pronunciations?: { from?: string; to?: string }[] };
 }
@@ -314,6 +409,7 @@ const ROUTINE_FIELDS: [keyof NonNullable<SuggestionInput["routine_patch"]>, keyo
   ["schedule", "schedule"],
   ["timeout_minutes", "timeoutMinutes"],
   ["enabled", "enabled"],
+  ["allowed_tools", "allowedTools"],
 ];
 
 function buildProposal(runId: string, s: SuggestionInput): Proposal {
@@ -347,6 +443,7 @@ function buildProposal(runId: string, s: SuggestionInput): Proposal {
       if (r.system === IMPROVE_SYSTEM && t > 10) throw new Error("the nightly check stays at 10 minutes or less");
     }
     if (after.title !== undefined && !String(after.title).trim()) throw new Error("title can't be empty");
+    if (after.allowedTools !== undefined && (!Array.isArray(after.allowedTools) || after.allowedTools.some((x) => typeof x !== "string" || !x.trim()))) throw new Error("allowed_tools must be a list of tool names");
     p.routinePatch = { routineId: r.id, routineTitle: r.title, before, after };
   }
   if (area === "skill") {
@@ -379,7 +476,7 @@ function buildProposal(runId: string, s: SuggestionInput): Proposal {
 }
 
 /** Records tonight's suggestions: at most 5 per night, no repeats of open or recently declined ones. */
-export function addSuggestions(runId: string, list: SuggestionInput[]): { added: Proposal[]; refused: { title: string; reason: string }[] } {
+export function addSuggestions(runId: string, list: SuggestionInput[]): { added: Proposal[]; refused: { title: string; reason: string }[]; settled: Promise<void> } {
   beginNight(runId);
   const added: Proposal[] = [];
   const refused: { title: string; reason: string }[] = [];
@@ -414,7 +511,14 @@ export function addSuggestions(runId: string, list: SuggestionInput[]): { added:
     if (n) n.count = count;
   });
   emit("improve.changed", {});
-  return { added, refused };
+  // Safe ones are applied right away (same code as Approve); the rest wait as cards.
+  const jobs: Promise<void>[] = [];
+  if (autoApplyOn())
+    for (const p of added) {
+      const v = isSafeChange(p);
+      if (v.safe) jobs.push(autoApply(p.id, v.reason).catch(() => {}));
+    }
+  return { added, refused, settled: Promise.all(jobs).then(() => {}) };
 }
 
 // ---------------- Midday reveal ----------------
@@ -424,6 +528,7 @@ export async function revealDue(at = new Date(), force = false): Promise<Proposa
   const s = settingsFile.get();
   const p = localParts(at);
   if (!force && p.hm < s.showTime) return [];
+  if (!force) await dailyAutoNote(p.ymd);
   const due = proposals.get().filter((x) => x.status === "waiting" && (force || x.showFrom <= p.ymd));
   // Suggestions nobody decided on fade after a week.
   for (const x of proposals.get()) if (x.status === "shown" && !since(x.createdAt, 24 * 7)) patch(x.id, { status: "expired", decidedAt: now() });
@@ -444,6 +549,27 @@ export async function revealDue(at = new Date(), force = false): Promise<Proposa
     });
   }
   return due;
+}
+
+/** One short note a day, only if something was applied by itself since the last one. Normal priority; it links to Improvements. */
+async function dailyAutoNote(ymd: string) {
+  if (settingsFile.get().lastAutoNoteDate === ymd) return;
+  const fresh = proposals.get().filter((x) => x.auto && !x.auto.noted);
+  if (!fresh.length) return;
+  settingsFile.update((x) => void (x.lastAutoNoteDate = ymd));
+  proposals.update((l) => {
+    for (const x of l) if (x.auto && !x.auto.noted) x.auto.noted = true;
+  });
+  const bot = improverBot();
+  await notifyUser({
+    title: `${bot?.emoji ?? "🛠️"} Improver applied ${fresh.length} change${fresh.length === 1 ? "" : "s"}`,
+    body: `Improver applied ${fresh.length} change${fresh.length === 1 ? "" : "s"}: ${fresh.map((x) => x.title).join("; ")}`.slice(0, 300),
+    botId: bot?.id,
+    priority: "normal",
+    type: "improvement",
+    source: bot?.name ?? "Improver",
+    link: "improve:",
+  });
 }
 
 let ticker: NodeJS.Timeout | null = null;
@@ -524,6 +650,60 @@ Change: ${p.change}
 Area: ${p.area} · Risk: ${p.risk}
 
 Rules: ${p.area === "code" ? "make the change in the DanDroid source (github.com/DanGeo13/DanDroid) on a new branch named improve/<short-name>, with tests where possible. Never push to main or the updates branch, never publish a release or APK, never touch signing keys. Any push or pull request goes through an approval card. " : ""}Every action that needs approval still asks. Never store credentials anywhere. If you can't finish it from here, say exactly what's left. End with a short summary of what changed.`;
+}
+
+/**
+ * Undo for a change that was applied by itself. Routine, skill and voice changes go back to exactly what they were
+ * before, and only if nobody has changed them since (so Undo never overwrites a later edit). A code change is already
+ * merged and can't be undone instantly: this asks the cloud builder for a revert build. Undo changes nothing else.
+ */
+export async function undoAuto(pid: string): Promise<Proposal> {
+  const p = getProposal(pid);
+  if (!p?.auto) throw new Error("That change wasn't applied automatically.");
+  if (p.auto.undone) throw new Error("Already undone.");
+  if (p.auto.undoBuildId) throw new Error("An undo build was already started for this.");
+  if (p.status !== "applied") throw new Error("It isn't applied (yet), so there's nothing to undo.");
+  const done = (what: string) => patch(pid, { status: "declined", decidedAt: now(), result: `Undone: ${what}`, auto: { ...p.auto!, undone: true } })!;
+  if (p.area === "routine" && p.routinePatch) {
+    const r = getRoutine(p.routinePatch.routineId);
+    if (!r) throw new Error("The routine no longer exists, so there's nothing to undo.");
+    const moved = Object.entries(p.routinePatch.after).find(([k, v]) => !same((r as any)[k] ?? null, v));
+    if (moved) throw new Error(`The routine's ${moved[0]} was changed again since, so Undo left it alone.`);
+    const back: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(p.routinePatch.before)) back[k] = v === null ? undefined : v;
+    updateRoutine(r.id, back as Partial<Routine>);
+    return done(`routine "${r.title}" is back to how it was.`);
+  }
+  if (p.area === "skill" && p.skill) {
+    const cur = listSkills().find((x) => x.name === p.skill!.name);
+    const text = cur ? fs.readFileSync(path.join(cur.dir, "SKILL.md"), "utf8") : null;
+    if (text !== p.skill.after) throw new Error("The skill was changed again since, so Undo left it alone.");
+    if (p.skill.before === null) removeSkill(p.skill.name);
+    else fs.writeFileSync(path.join(cur!.dir, "SKILL.md"), p.skill.before);
+    return done(p.skill.before === null ? `skill "${p.skill.name}" removed.` : `skill "${p.skill.name}" is back to how it was.`);
+  }
+  if (p.area === "voice" && p.voicePatch) {
+    const a = p.voicePatch.after;
+    const v = settings().voice;
+    const moved = (a.engine !== undefined && (v.ttsEngine ?? "") !== a.engine) || (a.voice !== undefined && (v.voiceName ?? "") !== a.voice) || (a.rate !== undefined && (v.rate ?? 1) !== a.rate);
+    if (moved) throw new Error("The voice settings were changed again since, so Undo left them alone.");
+    const b = p.voicePatch.before;
+    updateSettings((st) => {
+      if (a.engine !== undefined) st.voice.ttsEngine = b.engine || undefined;
+      if (a.voice !== undefined) st.voice.voiceName = b.voice || undefined;
+      if (a.rate !== undefined) st.voice.rate = b.rate;
+      if (a.pronunciations?.length) st.voice.pronunciations = p.auto!.prevPronunciations ?? [];
+    });
+    setPronunciations(settings().voice.pronunciations);
+    return done("the voice settings are back to how they were.");
+  }
+  if (p.area === "code") {
+    if (!p.build?.prNumber) throw new Error("This change's pull request isn't known yet, so there's nothing to revert.");
+    const b = await requestBuild(`Undo: ${p.title}`, `Revert the earlier change "${p.title}" (pull request #${p.build.prNumber}${p.build.prUrl ? `, ${p.build.prUrl}` : ""}). Put the code back exactly as it was before that change, and change nothing else. Keep every test passing.`);
+    if (b.status === "failed") throw new Error(b.result ?? "Couldn't start the undo build.");
+    return patch(pid, { result: `${p.result ?? ""} Undo requested: a revert build was started.`.trim(), auto: { ...p.auto, undoBuildId: b.id } })!;
+  }
+  throw new Error("This kind of change can't be undone from here. Ask Improver to put it back.");
 }
 
 export function snooze(pid: string): Proposal {
@@ -750,6 +930,7 @@ let buildTimer: NodeJS.Timeout | null = null;
 export function watchBuilds() {
   if (buildTimer) return;
   buildTimer = setInterval(() => void checkBuilds(), Number(process.env.MAUSDROID_BUILD_POLL_MS ?? 120_000));
+  buildTimer.unref?.();
 }
 
 export async function checkBuilds() {
@@ -838,7 +1019,10 @@ function listen() {
     for (const t of info?.tags ?? []) {
       const p = getProposal(t);
       if (!p || p.status !== "applying") continue;
-      patch(t, { status: info.failed || info.aborted ? "failed" : "applied", result: clip(reply || (info.aborted ? "Stopped before it finished." : ""), 2000) });
+      const bad = Boolean(info.failed || info.aborted);
+      const text = clip(reply || (info.aborted ? "Stopped before it finished." : ""), 2000);
+      if (bad && p.auto) patch(t, { status: "shown", decidedAt: undefined, auto: undefined, result: `Couldn't apply this by itself: ${text} It's waiting for you instead.` });
+      else patch(t, { status: bad ? "failed" : "applied", result: text });
     }
   });
 }
@@ -880,7 +1064,8 @@ export function overview() {
     routine: r ? { id: r.id, enabled: r.enabled, nextRunAt: r.nextRunAt ?? null, lastResult: r.lastResult ?? null } : null,
     shown: all.filter((p) => p.status === "shown").map(withJob),
     waiting: all.filter((p) => p.status === "waiting").length,
-    history: all.filter((p) => !["shown", "waiting", "building"].includes(p.status)).slice(0, 30).map(withJob),
+    autoApplied: all.filter((p) => p.auto && ["applied", "declined"].includes(p.status)).slice(0, 30).map(withJob),
+    history: all.filter((p) => !["shown", "waiting", "building"].includes(p.status) && !(p.auto && ["applied", "declined"].includes(p.status))).slice(0, 30).map(withJob),
     lastNight: listNights()[0] ?? null,
     building: all.filter((p) => p.status === "building").map(withJob),
     versions: selfupdate.engineVersions(),

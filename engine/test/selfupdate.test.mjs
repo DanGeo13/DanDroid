@@ -82,6 +82,7 @@ test("cloud builds: direct request installs itself; nightly code card builds the
   const e = await startEngine({ env: { MAUSDROID_GITHUB_API: gh.url, MAUSDROID_CODE_REPO: "me/app", MAUSDROID_BUILD_POLL_MS: "300" } });
   try {
     await useModel(e, m.url);
+    await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
     await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
     const imp = (await e.call("/api/state")).data.bots.find((b) => b.name === "Improver");
     await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake" });
@@ -165,6 +166,7 @@ test("cloud builds: progress lines, a question comes back, answers carry it on; 
   const e = await startEngine({ env: { MAUSDROID_GITHUB_API: gh.url, MAUSDROID_CODE_REPO: "me/app", MAUSDROID_BUILD_POLL_MS: "300" } });
   try {
     await useModel(e, m.url);
+    await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
     await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
     const imp = (await e.call("/api/state")).data.bots.find((b) => b.name === "Improver");
     await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake" });
