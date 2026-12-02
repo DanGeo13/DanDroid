@@ -290,7 +290,9 @@ function History({ id }: { id: string }) {
       {runs.map((r) => (
         <div style={{ padding: ".4rem 0", borderTop: "1px solid var(--line)", fontSize: ".82rem" }}>
           <span class={`pill ${STATUS[r.status] ?? ""}`}>{r.status.replace("_", " ")}</span> {new Date(r.queuedAt).toLocaleString()} · {r.trigger}
+          {r.via ? ` · by ${r.via === "script" ? "script (no AI)" : "AI"}` : ""}
           {r.attempt > 1 ? ` · attempt ${r.attempt}` : ""}
+          {r.note ? <div class="muted">{r.note}</div> : null}
           {r.result || r.error ? <div class="muted">{(r.result ?? r.error).slice(0, 240)}</div> : null}
         </div>
       ))}
@@ -302,7 +304,11 @@ export function Routines({ bots }: { bots: Bot[] }) {
   const [list, setList] = useState<any[] | null>(null);
   const [editing, setEditing] = useState<{ routine?: any; template?: ScheduleTemplate } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const reload = () => void api("routines").then(setList);
+  const [stats, setStats] = useState<{ scriptRunsThisWeek: number } | null>(null);
+  const reload = () => {
+    void api("routines").then(setList);
+    void api("routines/script-stats").then(setStats).catch(() => {});
+  };
   useEffect(reload, []);
   const name = (id: string) => {
     const b = bots.find((x) => x.id === id);
@@ -332,6 +338,7 @@ export function Routines({ bots }: { bots: Bot[] }) {
           </button>
         </div>
         <p class="help">Or ask a bot: “every weekday at 7am give me a briefing”, “when Compass posts a notice, summarise it”.</p>
+        {stats ? <p class="help">Runs that used a saved script (no AI) this week: <b>{stats.scriptRunsThisWeek}</b>. When a routine has worked twice, DanDroid can turn it into a script so it stops using AI.</p> : null}
         {!list ? <p class="muted">Loading…</p> : !list.length ? <p class="muted">No routines yet.</p> : null}
         {list?.map((r) => (
           <div style={{ padding: ".7rem 0", borderTop: "1px solid var(--line)" }}>
@@ -350,6 +357,19 @@ export function Routines({ bots }: { bots: Bot[] }) {
                 </div>
               </div>
             </div>
+            <div class="muted" style={{ fontSize: ".78rem", marginTop: ".2rem" }}>
+              <b>{r.mode === "script" ? "Runs by script (no AI)" : "Runs by AI"}</b>
+              {r.scriptNote ? ` · ${r.scriptNote}` : ""}
+            </div>
+            {r.script ? (
+              <details style={{ marginTop: ".3rem" }}>
+                <summary class="muted" style={{ fontSize: ".78rem" }}>Show the script (read-only)</summary>
+                <pre style={{ whiteSpace: "pre-wrap", fontSize: ".75rem", margin: ".3rem 0" }}>{r.script}</pre>
+              </details>
+            ) : null}
+            <label class="inline" style={{ marginTop: ".3rem", fontSize: ".85rem" }}>
+              <input type="checkbox" checked={!!r.forceAi} onChange={(e) => act(api(`routines/${r.id}`, { method: "PATCH", body: { forceAi: (e.target as HTMLInputElement).checked } }))} /> Always use AI for this routine
+            </label>
             <div class="inline" style={{ marginTop: ".4rem" }}>
               <button class="btn secondary small" onClick={() => act(api(`routines/${r.id}/run`, { body: {} }), "Started — see History")}>
                 Run now

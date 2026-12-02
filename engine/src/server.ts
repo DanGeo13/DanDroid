@@ -970,6 +970,7 @@ route("PUT", "/api/jobs/:key/hold", (req, [key]) => json(badRequest(() => jobs.h
 route("DELETE", "/api/jobs/:key/hold", (_r, [key]) => json(badRequest(() => jobs.clearHold(decodeURIComponent(key)))));
 route("POST", "/api/jobs/:id/verified", (_r, [id]) => json(badRequest(() => jobs.verify(id))));
 route("GET", "/api/routines", (req) => json(routines.listRoutines(req.query.get("bot") ?? undefined).map(routines.routineDetails)));
+route("GET", "/api/routines/script-stats", () => json({ scriptRunsThisWeek: routines.scriptRunsThisWeek() }));
 route("POST", "/api/routines", (req) => json(routines.routineDetails(badRequest(() => routines.createRoutine(req.body)) as routines.Routine)));
 route("PATCH", "/api/routines/:id", (req, [id]) => json(routines.routineDetails(badRequest(() => routines.updateRoutine(id, req.body ?? {})) as routines.Routine)));
 route("DELETE", "/api/routines/:id", (_r, [id]) => (routines.deleteRoutine(id), json({ ok: true })));
