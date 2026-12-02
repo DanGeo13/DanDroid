@@ -62,7 +62,8 @@ test("improver: when a check fails, the work is kept on a side branch (never mai
   const open = steps.findIndex((x) => x.startsWith("Open the pull request and merge it"));
   const tests = steps.findIndex((x) => x.startsWith("Build and test like the phone"));
   assert.ok(i > tests && i < open, "after the tests, before the PR step");
-  assert.match(steps[i], /if: failure\(\) && steps\.q\.outputs\.asked != 'true'/);
+  assert.match(steps[i], /if: \(failure\(\) \|\| cancelled\(\)\) && steps\.q\.outputs\.asked != 'true'/, "also when a run is stopped");
+  assert.match(steps[tests], /timeout-minutes: 30/, "a hung test can't block the queue");
   assert.match(steps[i], /git push -qf origin "improve\/\$ID-failed"/);
   assert.doesNotMatch(steps[i], /origin main|:main\b|refs\/heads\/main|gh pr (create|merge)/, "never pushes main, never a pull request");
 });

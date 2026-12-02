@@ -171,6 +171,8 @@ jobs:
 
       - name: Build and test like the phone (Node 18, no Intl/WebAssembly/TextDecoder)
         if: steps.q.outputs.asked != 'true'
+        # A hung test must not block every build queued behind it (run #30 hung for 20+ minutes).
+        timeout-minutes: 30
         run: |
           ./scripts/package-engine.sh
           curl -sSL https://nodejs.org/dist/v18.20.4/node-v18.20.4-linux-x64.tar.xz | tar xJ -C /tmp
@@ -179,7 +181,7 @@ jobs:
             --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=/tmp/tests.tap test/*.test.mjs
 
       - name: Keep the work for review if a check failed
-        if: failure() && steps.q.outputs.asked != 'true'
+        if: (failure() || cancelled()) && steps.q.outputs.asked != 'true'
         env:
           ID: ${{ inputs.id }}
         run: |
