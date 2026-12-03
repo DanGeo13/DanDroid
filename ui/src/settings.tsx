@@ -46,7 +46,15 @@ function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
   const [link, setLink] = useState("");
   useEffect(() => {
     const t = setInterval(reload, 2000);
-    return () => clearInterval(t);
+    // The phone's file picker answers here with the chosen file (a content:// link).
+    (window as any).mausdroidModelPicked = (uri: string | null, error: string | null) => {
+      if (error) return alert(error);
+      if (uri) run(async () => (await api("local-model/import", { method: "POST", body: { uri } }), reload()), "Copying the model into DanDroid")();
+    };
+    return () => {
+      clearInterval(t);
+      delete (window as any).mausdroidModelPicked;
+    };
   }, []);
   if (!st) return null;
   const gb = (b?: number) => (b ? `${(b / 1e9).toFixed(1)} GB` : "?");
@@ -67,7 +75,7 @@ function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
           {st.error ? <p class="help" style={{ color: "var(--danger, #c33)" }}>{st.error}</p> : null}
           {st.download ? (
             <div class="kv">
-              <span>Downloading {st.download.name}</span>
+              <span>Getting {st.download.name}</span>
               <strong>{st.download.total > 0 ? `${Math.floor((100 * st.download.done) / st.download.total)}%` : gb(st.download.done)} <button class="btn" onClick={() => post("cancel")}>Cancel</button></strong>
             </div>
           ) : st.downloadError ? <p class="help">Last download failed: {st.downloadError}</p> : null}
@@ -99,6 +107,15 @@ function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
               </strong>
             </div>
           ))}
+          <div class="row-detail" style={{ padding: ".4rem 0", borderTop: "1px solid var(--line, #8883)" }}>
+            <div><b>A model file already on this phone</b></div>
+            <div class="help">Downloaded it on a computer? Copy the .gguf file to the phone (e.g. into Downloads by USB), then pick it here. DanDroid copies it into its own storage, so it needs that much free space; you can delete the original afterwards. A file with the same name as one above shows up as that model.</div>
+            {(window as any).MausDroidShell?.pickModelFile ? (
+              <button class="btn" disabled={Boolean(st.download)} onClick={() => (window as any).MausDroidShell.pickModelFile()}>Load a model file from this phone</button>
+            ) : (
+              <span class="muted">Update the DanDroid app to load files from the phone.</span>
+            )}
+          </div>
           <details class="row-detail">
             <summary>Another model (Hugging Face or GitHub link)</summary>
             <p class="help">Paste a link to a .gguf file, e.g. https://huggingface.co/owner/name/blob/main/model-Q4_K_M.gguf. Q4 files of 4B parameters or less suit most phones.</p>

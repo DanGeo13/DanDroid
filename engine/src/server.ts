@@ -1232,6 +1232,13 @@ route("POST", "/api/local-model/download", async (req) => {
     throw new HttpError(400, (e as Error).message);
   }
 });
+route("POST", "/api/local-model/import", async (req) => {
+  try {
+    return json(await localModel.importFile(String(req.body?.uri ?? "")));
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
 route("POST", "/api/local-model/cancel", async () => json(await bridge("/local-model/cancel", {})));
 route("POST", "/api/local-model/start", async (req) => {
   try {

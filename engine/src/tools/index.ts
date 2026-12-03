@@ -1407,7 +1407,7 @@ function adminTools(): Tool[] {
       spec: {
         name: "local_model",
         description:
-          "DanDroid's on-phone AI model (free, private, works offline): see what's downloaded and running (status), download one (a catalog id like qwen3-1.7b, or a Hugging Face / GitHub link to a .gguf file), start it (it then becomes the 'On this phone' provider any bot can use), stop it, or delete a model file.",
+          "DanDroid's on-phone AI model (free, private, works offline): see what's downloaded and running (status), download one (a catalog id like qwen3-1.7b, or a Hugging Face / GitHub link to a .gguf file), start it (it then becomes the 'On this phone' provider any bot can use), stop it, or delete a model file. A .gguf file already on the phone (e.g. copied from a laptop) is loaded by the person: Settings → AI → On-phone AI model → 'Load a model file from this phone'; after that it shows under Downloaded and can be started.",
         inputSchema: obj(
           {
             action: { type: "string", enum: ["status", "download", "start", "stop", "delete"] },

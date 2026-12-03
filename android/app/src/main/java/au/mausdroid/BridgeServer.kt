@@ -99,6 +99,7 @@ class BridgeServer(
                 "/update/apply" -> ok(JSONObject().put("restarting", hooks.applyUpdate()))
                 "/local-model/status" -> ok(localModel.status())
                 "/local-model/download" -> ok(localModel.download(body.getString("url"), body.getString("name")))
+                "/local-model/import" -> ok(localModel.importFrom(body.getString("uri")))
                 "/local-model/cancel" -> { localModel.cancelDownload(); ok() }
                 "/local-model/start" -> ok(localModel.start(body.getString("name"), body.optInt("contextSize", 4096), body.optInt("threads", 0)))
                 "/local-model/stop" -> ok(localModel.stop())

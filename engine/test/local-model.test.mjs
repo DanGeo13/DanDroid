@@ -20,6 +20,7 @@ async function fakePhone() {
       if (req.url === "/local-model/status")
         return send({ available: true, state: st.running ? "ready" : "off", model: st.running, error: null, models: st.models.map((name) => ({ name, size: 1_800_000_000 })), ramTotal: 12e9, ramFree: 6e9, storageFree: 50e9, download: st.download, downloadError: null });
       if (req.url === "/local-model/download") return st.models.push(body.name), send({ ok: true });
+      if (req.url === "/local-model/import") return st.models.push("FromLaptop-Q4_K_M.gguf"), send({ ok: true, name: "FromLaptop-Q4_K_M.gguf" });
       if (req.url === "/local-model/start") return (st.running = body.name), send({ ok: true });
       if (req.url === "/local-model/stop") return (st.running = null), send({ ok: true });
       if (req.url === "/local-model/delete") return (st.models = st.models.filter((m) => m !== body.name)), send({ ok: true });
@@ -48,6 +49,15 @@ test("local model: catalog download, custom Hugging Face link, start makes it th
     assert.deepEqual(ph.st.calls.filter(([u]) => u === "/local-model/download")[1][1], { url: "https://huggingface.co/someone/tiny-GGUF/resolve/main/tiny-Q4_K_M.gguf", name: "tiny-Q4_K_M.gguf" });
     assert.equal((await e.call("/api/local-model/download", "POST", { url: "https://example.com/model.gguf" })).status, 400);
     assert.equal((await e.call("/api/local-model/download", "POST", { url: "https://huggingface.co/a/b/blob/main/README.md" })).status, 400);
+
+    // A file already on the phone (picked with the phone's file picker) is copied in; only picker links are accepted.
+    const imp = await e.call("/api/local-model/import", "POST", { uri: "content://com.android.providers.downloads.documents/document/msf%3A42" });
+    assert.equal(imp.status, 200);
+    assert.equal(imp.data.name, "FromLaptop-Q4_K_M.gguf");
+    assert.equal(ph.st.calls.find(([u]) => u === "/local-model/import")[1].uri, "content://com.android.providers.downloads.documents/document/msf%3A42");
+    assert.equal((await e.call("/api/local-model/import", "POST", { uri: "file:///data/data/au.mausdroid/files/secret" })).status, 400);
+    assert.ok((await e.call("/api/local-model")).data.models.some((m) => m.name === "FromLaptop-Q4_K_M.gguf"));
+    await e.call("/api/local-model/delete", "POST", { name: "FromLaptop-Q4_K_M.gguf" });
 
     // Start → the Local provider points at the phone's model.
     const s = await e.call("/api/local-model/start", "POST", { name: "Qwen3-1.7B-Q8_0.gguf" });
