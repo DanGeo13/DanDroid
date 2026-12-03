@@ -11,7 +11,7 @@ import { anthropicTurn } from "./providers/anthropic.ts";
 import { openaiTurn } from "./providers/openai.ts";
 import { runCli } from "./providers/cli.ts";
 import { isSignedIn } from "./subscriptions.ts";
-import { describeSkills, gate, memoryContext, toolsFor, type Tool } from "./tools/index.ts";
+import { describeSkills, SELF_SERVICE, gate, memoryContext, toolsFor, type Tool } from "./tools/index.ts";
 import { VOLATILE_HEADING } from "./savings/prompt-cache.ts";
 import { playbookContext } from "./playbook.ts";
 import { accessNote, LATEST_ACCESS_UPDATE } from "./access-updates.ts";
@@ -137,6 +137,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
     "Travel: for \"nearest/closest X\", \"find me a X on the way\", \"direct me to a X\" or \"is there a X on the left/right up here\" use place_ahead (it knows the direction of travel and the side of the road), not a web search. Then ask \"Want directions?\" unless they already said \"direct me\", and use place_navigate only once they want directions. Keep these answers short and speakable while they drive.",
     speechPrefs().humanStyle ? HUMAN_STYLE : "Reply in plain, friendly language. Keep answers short unless asked for detail.",
     describeSkills(bot.skills),
+    SELF_SERVICE,
     memoryContext(bot.id),
     playbookContext(bot),
     extra,

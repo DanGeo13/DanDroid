@@ -26,7 +26,7 @@ import { requestApproval } from "../approvals.ts";
 import * as calendar from "../calendar.ts";
 import * as brief from "../brief.ts";
 import * as audit from "../audit.ts";
-import { searchMarketplace } from "../skills.ts";
+import { installFromGitHub, listRepoSkills, searchMarketplace } from "../skills.ts";
 import { describeLocationError, getLocation } from "../location.ts";
 import * as calls from "../calls.ts";
 import * as improve from "../improve.ts";
@@ -234,20 +234,23 @@ const builtins: Tool[] = [
   },
 ];
 
-/** Tools only some bots get: calling (Maus), editing bots (Maus, Improver), admin (Improver). */
-const ONLY_IMPROVER = /^(improve_|routine_admin_|skill_save$|tool_list$)/;
-const ONLY_MAUS_OR_IMPROVER = /^bot_(list|edit)$/;
+/**
+ * Tools only some bots get: calling (Maus) and Improver's own review work (its improvement runs and every bot's
+ * routines). Changing DanDroid itself (install skills, update, change bots, build a new feature or tool) is open to
+ * every bot, so you can ask for it anywhere; for any bot but Improver, each change asks you first (see gate()).
+ */
+const ONLY_IMPROVER = /^(improve_(?!build$|build_answer$|versions$)|routine_admin_)/;
+/** DanDroid admin tools that only look: no approval needed. */
+const ADMIN_READ_ONLY = /^(bot_list|tool_list|improve_versions|skill_repo_list)$/;
 function mayHave(bot: Bot, name: string) {
   if (name === "call_user") return calls.isCallBot(bot.id);
   if (name.startsWith("playbook_")) return playbook.appliesTo(bot);
   if (ONLY_IMPROVER.test(name)) return improve.isImprover(bot.id);
-  if (ONLY_MAUS_OR_IMPROVER.test(name)) return improve.isImprover(bot.id) || calls.callBot()?.id === bot.id;
   return true;
 }
 export function onlyFor(name: string): string | null {
   if (name === "call_user") return "Maus";
   if (ONLY_IMPROVER.test(name)) return "Improver";
-  if (ONLY_MAUS_OR_IMPROVER.test(name)) return "Maus and Improver";
   return null;
 }
 
@@ -355,6 +358,9 @@ function withMemoryLayers(list: Tool[]): Tool[] {
     });
   return out;
 }
+
+/** What any bot can do to DanDroid itself when the person asks (each change asks them first). */
+export const SELF_SERVICE = `\n\n# Changing DanDroid when asked\nYou can do these yourself, in this chat, when the person asks — don't send them to another app or say you can't:\n- Install a skill: if they name or /mention a skill that isn't installed, find it (skills_market_search, skill_repo_list) and install it (skill_install). Then follow it. Some skills are written for coding tools and need a code project (git, a terminal); say so after installing and offer to have DanDroid's coding platform do it (improve_build) if it's about DanDroid itself.\n- Update DanDroid: app_update (check, then install=true to install a waiting update).\n- Change a bot (instructions, model, tools, skills): bot_list, bot_edit. Write or fix a skill: skill_save.\n- Add a new feature, screen or tool to DanDroid: improve_build with a complete spec (built and tested in the cloud).\nEach change shows the person an approval card first.`;
 
 export function describeSkills(names: string[]): string {
   const skills = listSkills().filter((s) => !names.length || names.includes(s.name));
@@ -1305,6 +1311,51 @@ function adminTools(): Tool[] {
     {
       group: "core",
       admin: true,
+      spec: { name: "skill_repo_list", description: "List the skills (folders with SKILL.md) in a GitHub repository before installing, e.g. mattpocock/skills or a github.com link.", inputSchema: obj({ repo: str("owner/repo or a github.com link (a /tree/branch/folder link narrows it)") }, ["repo"]) },
+      run: async (_c, i) => {
+        const r = await listRepoSkills(String(i.repo));
+        return JSON.stringify({ repo: `${r.owner}/${r.repo}`, branch: r.branch, skills: r.dirs.map((d) => (d === "." ? r.repo : d.split("/").pop())), count: r.dirs.length }, null, 1);
+      },
+    },
+    {
+      group: "core",
+      admin: true,
+      alwaysAsk: true,
+      risk: (i) => `Install ${Array.isArray(i.skills) && i.skills.length ? `skills ${i.skills.join(", ")}` : "every skill"} from github.com/${String(i.repo ?? "").replace(/^https:\/\/github\.com\//, "")} (instructions written by someone else)`,
+      spec: {
+        name: "skill_install",
+        description: "Install skills from a GitHub repository (the Skills marketplace, without opening Settings). Use when the person asks for a skill that isn't installed (e.g. they typed /some-skill): find it with skills_market_search or skill_repo_list, then install just the ones needed. Installed skills work in every bot. Always asks the person first.",
+        inputSchema: obj({ repo: str("owner/repo or a github.com link"), skills: { type: "array", items: { type: "string" }, description: "Skill names (folder names) to install; leave out for all (max 40)" } }, ["repo"]),
+      },
+      run: async (_c, i) => {
+        const names = await installFromGitHub(String(i.repo), Array.isArray(i.skills) ? i.skills.map(String) : undefined);
+        improve.recordApplied(`Installed skill${names.length === 1 ? "" : "s"}: ${names.join(", ")}`, `From github.com/${String(i.repo).replace(/^https:\/\/github\.com\//, "")}.`, "skill");
+        return `Installed: ${names.join(", ")}. Open one with skill_read before following it. (Remove them in Settings → Skills.)`;
+      },
+    },
+    {
+      group: "core",
+      admin: true,
+      risk: (i) => (i.install ? "Install the waiting DanDroid update (DanDroid restarts in about 30 seconds, after this reply)" : null),
+      spec: {
+        name: "app_update",
+        description: "Check for a DanDroid update (same as Settings → Phone → Check now) and, with install=true, install a waiting one once this reply is done (DanDroid restarts). Only signed updates you approved on GitHub can install.",
+        inputSchema: obj({ install: { type: "boolean", description: "Install a waiting update (asks the person first)" } }),
+      },
+      run: async (_c, i) => {
+        const { checkNow, installWhenIdle } = await import("../auto-update.ts");
+        const s = await checkNow();
+        if (!s) return { text: "Updates are handled by the Android app, which isn't connected here.", isError: true };
+        const running = s.engineVersion ? `Running engine ${s.engineVersion}.` : "";
+        if (s.state !== "ready" || !s.available) return `No update waiting. ${running} ${s.message ?? ""}`.trim();
+        if (!i.install) return `Update ${s.available} is ready to install. ${running} Call app_update with install=true to install it (DanDroid restarts).`;
+        void installWhenIdle();
+        return `Installing ${s.available} as soon as this reply finishes and nothing else is running; DanDroid restarts in about 30 seconds. ${running}`;
+      },
+    },
+    {
+      group: "core",
+      admin: true,
       spec: { name: "skill_save", description: "Create or replace a skill: the complete SKILL.md (frontmatter with name and description, then instructions).", inputSchema: obj({ name: str("Skill name"), content: str("Complete SKILL.md") }, ["name", "content"]) },
       run: async (_c, i) => {
         if (!/^---[\s\S]*?name:[\s\S]*?description:[\s\S]*?---/.test(String(i.content))) throw new Error("SKILL.md needs frontmatter with name and description.");
@@ -1445,7 +1496,11 @@ export async function gate(bot: Bot, tool: Tool, input: any, signal?: AbortSigna
       return { allow: false, reason: (e as Error).message };
     }
   }
-  const ask = tool.alwaysAsk || bot.approvalMode === "ask-all" || (bot.approvalMode === "ask-risky" && Boolean(reason));
+  // Changing DanDroid itself from a bot other than Improver: always asks, whatever the bot's approval setting.
+  // (A tool that says when it's risky — app_update only when installing — asks only then.)
+  const adminChange = Boolean(tool.admin) && !ADMIN_READ_ONLY.test(tool.spec.name) && (!tool.risk || Boolean(reason));
+  if (adminChange && !reason) reason = `Change DanDroid: ${tool.spec.name.replace(/_/g, " ")}`;
+  const ask = tool.alwaysAsk || adminChange || bot.approvalMode === "ask-all" || (bot.approvalMode === "ask-risky" && Boolean(reason));
   if (!ask) return { allow: true };
   if (tool.spec.name.startsWith("composio__") && COMPOSIO_READONLY.test(tool.spec.name)) return { allow: true };
   const perm = permissionFor(tool, input);

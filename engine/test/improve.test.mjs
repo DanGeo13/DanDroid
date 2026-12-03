@@ -71,7 +71,8 @@ test("improver: setup, max 5, refusals, approve / not now / dismiss, code hand-o
     await e.call(`/api/bots/${maus.id}/messages`, "POST", { text: "hi" });
     await e.until(async () => m.seen.some((b) => !/self-improvement bot/.test(JSON.stringify(b.messages?.[0] ?? ""))), "Maus turn");
     const mausReq = m.seen.find((b) => !/self-improvement bot/.test(JSON.stringify(b.messages?.[0] ?? "")));
-    assert.ok(!(mausReq.tools ?? []).some((t) => t.function?.name?.startsWith("improve_")), "other bots don't get improve tools");
+    const mausImprove = (mausReq.tools ?? []).map((t) => t.function?.name).filter((n) => n?.startsWith("improve_"));
+    assert.deepEqual(mausImprove.sort(), ["improve_build", "improve_build_answer", "improve_versions"], "other bots only get the ask-first build tools, not the improver's own");
 
     const msgs = (await e.call(`/api/bots/${imp.id}/messages`)).data;
     const proposeResult = msgs.find((x) => x.tool?.name === "improve_propose").tool.result;

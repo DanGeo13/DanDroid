@@ -28,7 +28,9 @@ test("tools, Maus editing bots with approval + undo, Improver admin acting immed
     // The tool list: everything, with who can have the special ones.
     const cat = (await e.call("/api/tools")).data;
     const byName = Object.fromEntries(cat.tools.map((t) => [t.name, t]));
-    assert.equal(byName.bot_edit.onlyFor, "Maus and Improver");
+    assert.equal(byName.bot_edit.onlyFor, null, "any bot can change bots when asked (with approval)");
+    assert.equal(byName.skill_install.onlyFor, null);
+    assert.equal(byName.improve_build.onlyFor, null);
     assert.equal(byName.improve_withdraw.onlyFor, "Improver");
     assert.equal(byName.web_search.onlyFor, null);
     assert.equal(byName.web_search.risky, false);
@@ -44,7 +46,9 @@ test("tools, Maus editing bots with approval + undo, Improver admin acting immed
     const rTools = (rReq.tools ?? []).map((t) => t.function?.name);
     assert.ok(!rTools.includes("web_search"), "switched-off tool hidden");
     assert.ok(rTools.includes("web_fetch"));
-    assert.ok(!rTools.includes("bot_edit"), "ordinary bots can't edit bots");
+    for (const t of ["bot_edit", "skill_install", "app_update", "improve_build", "skill_save"]) assert.ok(rTools.includes(t), `any bot has ${t}`);
+    assert.ok(!rTools.includes("improve_withdraw") && !rTools.includes("routine_admin_update"), "Improver's own review tools stay with Improver");
+    assert.match(JSON.stringify(rReq.messages[0]), /Changing DanDroid when asked/);
 
     // Maus edits Researcher: a card shows before → after; nothing changes until approved.
     scripts.set("maus", [{ tool: "bot_edit", args: { bot_id: "Researcher", persona: "You research school policies.", model: "fast-model" } }, { text: "Updated Researcher." }]);
