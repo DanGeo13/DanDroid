@@ -10,6 +10,7 @@ import { CUE_GUIDE, SPOKEN_STYLE, TOOL_PREAMBLE, beatMs, heardText, interruption
 import { callSettings, endCall, getCall } from "./calls.ts";
 import { settings, speechPrefs } from "./settings.ts";
 import { id as newId, sleep } from "./util.ts";
+import { recordVoice, tokensSince } from "./usage-ledger.ts";
 
 /**
  * A live voice call, run by the engine (so it keeps going with the screen
@@ -110,6 +111,8 @@ interface Turn {
   startedAt: number;
   /** It said "let me check" and is working in the background: talking doesn't cancel it. */
   working: boolean;
+  /** Voice timing for the usage ledger (Phase 8.7). Times are Date.now() values. */
+  timing?: { stt?: string; silenceMs?: number; beatMs: number; firstTokenAt?: number; firstQueuedAt?: number; leadMs?: number; recorded?: boolean; player: boolean };
   /** The tool it's using now (for progress updates). */
   tool?: string;
 }
@@ -154,6 +157,8 @@ export interface Live {
   listenFailures: number;
   /** Per-attempt status of the last listens (never what was said). */
   listenLog: ListenAttempt[];
+  /** How the last thing you said was heard: which recognizer and the silence window (for voice timing). */
+  lastHeard?: { stt: string; silenceMs: number };
 }
 
 const live = new Map<string, Live>();
@@ -234,8 +239,35 @@ async function finish(l: Live) {
   setTimeout(() => live.delete(l.callId), 10 * 60_000);
 }
 
+/** Writes this reply's voice timing to the usage ledger, once. Numbers only. */
+function recordTurnTiming(t: Turn, firstAudioMs?: number) {
+  const m = t.timing;
+  if (!m || m.recorded) return;
+  m.recorded = true;
+  const v = voiceParams();
+  const heardToToken = m.firstTokenAt ? m.firstTokenAt - t.startedAt : undefined;
+  const audioAt = m.firstQueuedAt !== undefined && firstAudioMs !== undefined ? m.firstQueuedAt + firstAudioMs + (m.leadMs ?? 0) : undefined;
+  try {
+    recordVoice({
+      event: "turn",
+      bot: getBot(t.botId)?.name ?? t.botId,
+      stt: m.stt,
+      tts: m.player ? "phrase player" : "plain",
+      ttsEngine: v.engine,
+      silenceMs: m.silenceMs,
+      beatMs: m.beatMs,
+      firstTokenMs: heardToToken,
+      tokenToAudioMs: audioAt !== undefined && m.firstTokenAt ? Math.max(0, audioAt - m.firstTokenAt) : undefined,
+      turnMs: audioAt !== undefined ? audioAt - t.startedAt : undefined,
+      tokens: tokensSince(getBot(t.botId)?.name ?? t.botId, t.startedAt),
+      noAudio: m.firstQueuedAt === undefined,
+    });
+  } catch {}
+}
+
 function dropTurn(t: Turn) {
   if (t.done && t.cancelled) return;
+  if (!t.spoke) recordTurnTiming(t);
   t.cancelled = true;
   t.done = true;
   t.off();
@@ -333,6 +365,7 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
   const id = newId("callturn");
   const chunker = new SpeechChunker();
   const turn: Turn = { id, botId, done: false, cancelled: false, spoke: false, line: -1, off: () => {}, phrases: [], muted: false, asked: text, startedAt: Date.now(), working: false };
+  turn.timing = { stt: l.lastHeard?.stt, silenceMs: l.lastHeard?.silenceMs, beatMs: Math.max(0, l.beatUntil - turn.startedAt), player: l.player };
   l.turn = turn;
   setPhase(l, "thinking");
   const speakPiece = (piece: string) => {
@@ -349,8 +382,16 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     turn.spoke = true;
     if (turn.muted) return; // interrupted or on hold: kept for "continue", not played
     setPhase(l, "speaking");
-    void play(l, id, [ph], { leadMs: ph.seq === 0 ? l.beatUntil - Date.now() : 0 });
-    if (ph.seq === 0 && l.player) void trackFirstAudio(l, id);
+    const leadMs = ph.seq === 0 ? l.beatUntil - Date.now() : 0;
+    if (turn.timing && turn.timing.firstQueuedAt === undefined) {
+      turn.timing.firstQueuedAt = Date.now();
+      // The beat is a silent pause at the front of the queue (see play()): sound starts after it.
+      turn.timing.leadMs = l.player && leadMs > 30 && speechPrefs().smartWaiting ? Math.round(Math.min(leadMs, 1500)) : 0;
+    }
+    void play(l, id, [ph], { leadMs });
+    if (ph.seq === 0 && l.player) void trackFirstAudio(l, id, turn);
+    // Plain speech (older app): the phone doesn't report when sound starts, so only the AI's timing is kept.
+    else if (ph.seq === 0) recordTurnTiming(turn);
   };
   let earlyTimer: NodeJS.Timeout | null = null;
   const unsub = subscribe((e) => {
@@ -359,6 +400,7 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     const msg = (e as any).message;
     if (e.type === "message" && msg?.role === "tool") turn.tool = String(msg.tool?.name ?? "");
     if (e.type !== "message.delta") return;
+    if (turn.timing && turn.timing.firstTokenAt === undefined && e.delta) turn.timing.firstTokenAt = Date.now();
     for (const piece of chunker.push(String(e.delta ?? ""))) speakPiece(piece);
     // Start talking after the first few words, even before a comma or full stop arrives.
     if (!turn.spoke && !earlyTimer) earlyTimer = setTimeout(() => {
@@ -432,15 +474,18 @@ async function sayAside(l: Live, text: string) {
 }
 
 /** How long from queuing the first phrase until it was heard (shown on the call screen). */
-async function trackFirstAudio(l: Live, turnId: string) {
+async function trackFirstAudio(l: Live, turnId: string, turn?: Turn) {
   for (let i = 0; i < 40 && l.active; i++) {
     await sleep(150);
     const st = await bridge<{ current?: { turn: string } | null; firstAudioMs?: number }>("/speech/state", {}).catch(() => null);
     if (st?.current?.turn === turnId && (st.firstAudioMs ?? -1) >= 0) {
       l.firstAudioMs.push(st.firstAudioMs!);
+      if (turn) recordTurnTiming(turn, st.firstAudioMs!);
       return;
     }
   }
+  // Never confirmed playing (stopped first, or an older app): keep what was measured.
+  if (turn) recordTurnTiming(turn);
 }
 
 /** The first phrase of the sentence that was playing, so "continue" starts that sentence again. */
@@ -457,7 +502,7 @@ type Heard = { text?: string; missed?: boolean; error?: string; nods?: number; c
  * failure (codes 8, 11, 13 or a timeout) is retried twice with a short wait, then the phone's other
  * speech option is tried; `message` is set only when all of that failed.
  */
-export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listenLog" | "active">>, opts: { preroll?: number; silenceMs?: number; timeoutSec?: number } = {}): Promise<Heard> {
+export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listenLog" | "active" | "lastHeard">>, opts: { preroll?: number; silenceMs?: number; timeoutSec?: number } = {}): Promise<Heard> {
   const silenceMs = opts.silenceMs ?? silenceFor(speechPrefs().beat);
   const timeoutSec = opts.timeoutSec ?? 30;
   const wait = (timeoutSec + 10) * 1000;
@@ -480,6 +525,8 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
     run: () => bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "" }, wait).catch((e) => ({ text: "", missed: false, error: (e as Error).message })),
   });
   const res = await listenWithRetry(options, { stop: () => l.active === false });
+  const okAttempt = [...res.attempts].reverse().find((a) => a.status === "ok");
+  if (okAttempt && l.listenLog) l.lastHeard = { stt: okAttempt.option, silenceMs };
   if (l.listenLog) {
     l.listenLog.push(...res.attempts);
     if (l.listenLog.length > 30) l.listenLog.splice(0, l.listenLog.length - 30);
@@ -638,7 +685,15 @@ async function conversation(l: Live, botId: string, reason: string) {
         stoppedAt = await stopInfo(l, t);
       } else if (l.lines.at(-1)?.who === "maus") l.lines[l.lines.length - 1].interrupted = true;
       l.interruptions++;
-      void bridge<{ interruptMs?: number }>("/speech/state", {}).then((st) => (st.interruptMs ?? -1) >= 0 && l.interruptMs.push(st.interruptMs!)).catch(() => {});
+      void bridge<{ interruptMs?: number }>("/speech/state", {})
+        .then((st) => {
+          if ((st.interruptMs ?? -1) < 0) return;
+          l.interruptMs.push(st.interruptMs!);
+          try {
+            recordVoice({ event: "interrupt", bot: getBot(l.botId)?.name ?? l.botId, tts: l.player ? "phrase player" : "plain", ttsEngine: voiceParams().engine, interruptMs: st.interruptMs });
+          } catch {}
+        })
+        .catch(() => {});
     }
     setPhase(l, "listening");
     let heardVoice = w === "speech";

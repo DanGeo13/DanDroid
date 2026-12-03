@@ -80,7 +80,7 @@ import * as location from "./location.ts";
 import * as models from "./models.ts";
 import * as calls from "./calls.ts";
 import * as features from "./features.ts";
-import { ledgerSummary } from "./usage-ledger.ts";
+import { ledgerSummary, voiceSummary } from "./usage-ledger.ts";
 import * as proactive from "./proactive/automations.ts";
 import { savePolicy } from "./proactive/policy.ts";
 import { heartbeat } from "./proactive/heartbeat.ts";
@@ -392,6 +392,7 @@ route(
   true,
 );
 route("GET", "/api/usage-ledger", (req) => json(ledgerSummary(Math.min(365, Math.max(1, Number(req.query.get("days") ?? 30) || 30)))));
+route("GET", "/api/usage-ledger/voice", (req) => json(voiceSummary(Math.min(365, Math.max(1, Number(req.query.get("days") ?? 30) || 30)))));
 route("GET", "/api/models/smart", () => json({ ...smartModels.smartModelSettings(), free: Object.fromEntries(settings().providers.map((p) => [p.id, smartModels.freeModels(p)])) }));
 route("PUT", "/api/models/smart", (req) => {
   try {

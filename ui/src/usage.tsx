@@ -27,6 +27,41 @@ type Ledger = {
   byDay: { day: string; calls: number; tokensIn: number; tokensOut: number; cacheRead: number }[];
   recent: Row[];
 };
+type VStat = { key: string; label: string; target: number | null; measured: boolean; count: number; median: number | null; p90: number | null };
+type Voice = { turns: number; interrupts: number; noAudio: number; stats: VStat[]; byStt: { name: string; turns: number; stats: VStat[] }[]; byTts: { name: string; turns: number; stats: VStat[] }[] };
+const msText = (v: number | null) => (v === null ? "—" : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${v} ms`);
+
+/** Voice timing (Phase 8.7): median and slowest 10% per step of a call reply, against the plan's targets. */
+function VoiceTimes({ v }: { v: Voice }) {
+  const row = (s: VStat) => (
+    <tr key={s.key} class="vt-row">
+      <td>{s.label}</td>
+      <td align="right">{s.target ? `< ${msText(s.target)}` : "—"}</td>
+      <td align="right">{s.measured ? msText(s.median) : <small class="muted">newer app</small>}</td>
+      <td align="right">{s.measured ? msText(s.p90) : ""}</td>
+      <td align="right">{s.measured && s.median !== null && s.target ? (s.median <= s.target ? "✓" : "✗") : ""}</td>
+    </tr>
+  );
+  return (
+    <section class="section">
+      <h2>Voice calls</h2>
+      <p class="help">{v.turns} spoken replies, {v.interrupts} interruptions{v.noAudio ? `, ${v.noAudio} stopped before any sound` : ""}. Times only: nothing you said is kept here.</p>
+      <div style={{ overflowX: "auto" }}>
+        <table class="vt" style={{ width: "100%", fontSize: ".85rem", borderCollapse: "collapse" }}>
+          <thead><tr><th align="left">Step</th><th align="right">Target</th><th align="right">Typical</th><th align="right">Slow&shy;est 10%</th><th aria-label="Meets target" /></tr></thead>
+          <tbody>{v.stats.map(row)}</tbody>
+        </table>
+      </div>
+      {v.byStt.length > 1 || v.byTts.length > 1 ? (
+        <p class="help">
+          {[...v.byStt, ...v.byTts].map((g) => `${g.name}: ${msText(g.stats.find((s) => s.key === "turnMs")?.median ?? null)} typical whole turn (${g.turns})`).join(" · ")}
+        </p>
+      ) : null}
+      <p class="help">"Whole turn" includes the short pause DanDroid leaves before answering (Settings → Voice). Two steps need a newer version of the app to measure.</p>
+    </section>
+  );
+}
+
 const SAVERS: Record<string, { label: string; flag: string }> = {
   layerCache: { label: "Prompt cache (Claude)", flag: "compress.layerCache" },
   contextGuru: { label: "Shrink old tool output", flag: "compress.contextGuru" },
@@ -56,7 +91,11 @@ export function Usage({ onBack }: { onBack: () => void }) {
   const flags = { layerCache: useFlag("compress.layerCache"), contextGuru: useFlag("compress.contextGuru"), responseCache: useFlag("mastra.responseCache") } as Record<string, boolean>;
   const [days, setDays] = useState(7);
   const [d, setD] = useState<Ledger | null>(null);
-  const load = (n = days) => api<Ledger>(`usage-ledger?days=${n}`).then(setD).catch(() => setD(null));
+  const [v, setV] = useState<Voice | null>(null);
+  const load = (n = days) => {
+    void api<Voice>(`usage-ledger/voice?days=${n}`).then(setV).catch(() => setV(null));
+    return api<Ledger>(`usage-ledger?days=${n}`).then(setD).catch(() => setD(null));
+  };
   useEffect(() => void load(days), [days]);
   const saved = d ? Object.values(d.savings).reduce((a, b) => a + b, 0) : 0;
   const total = (g: Group) => g.tokensIn + g.tokensOut;
@@ -75,6 +114,7 @@ export function Usage({ onBack }: { onBack: () => void }) {
               <button key={n} class={days === n ? "on" : ""} aria-pressed={days === n} onClick={() => setDays(n)}>{n === 1 ? "Today" : `${n} days`}</button>
             ))}
           </div>
+          {v && (v.turns || v.interrupts) ? <VoiceTimes v={v} /> : null}
           {!d ? <p class="muted" role="status">Loading…</p> : !d.calls ? (
             <p class="muted">No AI calls with an API key in this period. Calls through a Claude or ChatGPT subscription don't report tokens, so they aren't counted here.</p>
           ) : (

@@ -104,3 +104,14 @@ Built with DanDroid's own components. No new dependencies.
 
 **Rollback:** turn both switches off ("Turn all off" or `scripts/disable-all-features.ts`). The home screen and existing screens are then as before. Revert the PR to remove the code. Nothing new is stored.
 
+## Phase 8 — Voice (re-based)
+
+**Pre-work:** [docs/voice/00-current-state.md](../voice/00-current-state.md). The plan's baseline didn't match: calls already have partial words, speech detection, silence endpointing, rule-based turn detection and interruptions, and there's no Mastra. Re-based plan: [docs/voice/08-plan.md](../voice/08-plan.md) (model downloads from GitHub releases only).
+
+### Step A — voice timing (8.7)
+- Every spoken call reply and interruption is written to the usage ledger: AI response time, time to first sound, whole turn, interrupt speed, listening/speaking path, tokens. Numbers only ([docs](../integrations/voice-timing.md)).
+- `GET /api/usage-ledger/voice`; Usage screen → Voice calls, against the Phase 8 targets.
+- No switch (passive, like the ledger) and no new calls to the phone.
+- **Results:** [docs/voice/08-results.md](../voice/08-results.md).
+- **Rollback:** revert the PR. Voice rows don't affect token totals.
+
