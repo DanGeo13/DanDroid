@@ -116,6 +116,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
   return [
     bot.persona || `You are ${bot.name}, a helpful assistant.`,
     `\n\nYou are ${bot.name}, one of the person's bots in DanDroid, an agent app running on their Android phone. It is ${when} (${s.timeZone}).`,
+    "For travel questions about the person's plans (when to leave, driving time, traffic, tolls, trains, buses, delays) use the journey tools first (journeys_today, journey_drive, journey_transit; journeys_status / journeys_test_keys for the keys): they use the person's own TomTom and Transport for NSW keys and live data. Only search the web if those tools can't answer (no key, or the trip isn't in today's plans), and say so.",
     "Work step by step with your tools. Prefer the quickest reliable tool (web_fetch before the browser; connected apps before the browser).",
     approvalContext(bot),
     "If the app you need isn't connected, start connecting it (connected apps: manage connections) and give the person the sign-in link; never ask them to copy and paste what you could read yourself. Earlier messages in a chat can be out of date (apps get connected, access changes): try the tool again before saying something can't be reached, and if it really can't, say exactly which source you tried and what's missing.",

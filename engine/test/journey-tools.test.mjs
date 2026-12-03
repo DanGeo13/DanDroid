@@ -174,3 +174,11 @@ test("journey tools: status, key tests, drive/transit match the API, late messag
   assert.match(await tool("journey_on_my_way", { key }), /on the way/);
   assert.equal(JSON.parse(await tool("journeys_today"))[0].onMyWay, true);
 });
+
+test("bots are told to use the journey tools, not a web search, for travel questions", async () => {
+  const tools = fs.readFileSync(new URL("../src/tools/index.ts", import.meta.url), "utf8");
+  const agent = fs.readFileSync(new URL("../src/agent.ts", import.meta.url), "utf8");
+  assert.match(tools, /Use this, not a web search, for driving questions/);
+  assert.match(tools, /Use this, not a web search, for public transport questions/);
+  assert.match(agent, /travel questions about the person's plans[^"]*use the journey tools first/);
+});
