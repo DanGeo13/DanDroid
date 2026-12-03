@@ -93,6 +93,8 @@ async function main() {
   await step("journeys", () => startJourneys());
   const { startTriggers } = await import("./workflow/triggerManager.ts");
   await step("workflows", () => startTriggers());
+  const { startHeartbeats } = await import("./proactive/heartbeat.ts");
+  await step("check-ins", () => startHeartbeats());
   const { startPlaceReminders } = await import("./place-reminders.ts");
   await step("place-reminders", () => startPlaceReminders());
   const { startCommitmentSync } = await import("./calendar-commitments.ts");

@@ -76,6 +76,9 @@ import * as models from "./models.ts";
 import * as calls from "./calls.ts";
 import * as features from "./features.ts";
 import { ledgerSummary } from "./usage-ledger.ts";
+import * as proactive from "./proactive/automations.ts";
+import { savePolicy } from "./proactive/policy.ts";
+import { heartbeat } from "./proactive/heartbeat.ts";
 
 export type Via = "local" | "tailnet" | "relay";
 export interface Req {
@@ -242,7 +245,9 @@ route("POST", "/api/files/json", (req) => {
   const b = req.body ?? {};
   const data = Buffer.from(String(b.b64 ?? ""), "base64");
   if (!data.length) throw new HttpError(400, "Empty file");
-  return json(files.saveFile(String(b.name ?? "file"), b.mime, data, b.note));
+  const saved = files.saveFile(String(b.name ?? "file"), b.mime, data, b.note);
+  void wfTriggers.handleFile(saved).catch(() => {});
+  return json(saved);
 });
 route("GET", "/api/files/:id/info", (_r, [id]) => {
   const a = files.getFile(id);
@@ -347,6 +352,39 @@ route("PUT", "/api/features", (req) => {
   }
 });
 route("POST", "/api/features/disable-all", () => json(features.disableAllFeatures()));
+// Phase 2: Automations (guard rails, check-ins, decision log, approvals with edits, suggested routines, MEMORY.md).
+route("GET", "/api/automations", () => json(proactive.automationsOverview()));
+route("PUT", "/api/automations/policy", (req) => {
+  try {
+    return json(savePolicy(req.body ?? {}));
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("POST", "/api/automations/templates/:id", (_r, [id]) => {
+  try {
+    return json(proactive.addTemplate(id), 201);
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("POST", "/api/automations/heartbeat", async () => {
+  if (!features.feature("proactive.heartbeats")) throw new HttpError(400, "Check-ins are switched off.");
+  return json(await heartbeat());
+});
+route("GET", "/api/memory-export.md", () => ({ status: 200, headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store" }, body: proactive.memoryMarkdown() }));
+route("GET", "/api/goals/:id/hook", (req, [id]) => goalErr(() => json(wfTriggers.hookFor(id, req.query.get("rotate") === "1"))));
+// The webhook itself: no sign-in, but the workflow's secret is required (header x-dandroid-hook, or ?key=).
+route(
+  "POST",
+  "/api/hooks/:id",
+  async (req, [id]) => {
+    const secret = String(req.headers["x-dandroid-hook"] ?? req.query.get("key") ?? "");
+    const r = await wfTriggers.handleWebhook(id, secret, req.body);
+    return json({ message: r.message, ...(r.runId ? { runId: r.runId } : {}) }, r.status);
+  },
+  true,
+);
 route("GET", "/api/usage-ledger", (req) => json(ledgerSummary(Math.min(365, Math.max(1, Number(req.query.get("days") ?? 30) || 30)))));
 route("GET", "/api/models/smart", () => json({ ...smartModels.smartModelSettings(), free: Object.fromEntries(settings().providers.map((p) => [p.id, smartModels.freeModels(p)])) }));
 route("PUT", "/api/models/smart", (req) => {
@@ -545,7 +583,7 @@ route("POST", "/api/goals/drafts/:id/approve", (_r, [id]) => goalErr(() => json(
 route("DELETE", "/api/goals/drafts/:id", (_r, [id]) => (wfAuthoring.discardDraft(id), json({ ok: true })));
 route("POST", "/api/goals/run-text", (req) => goalErr(async () => json(await wfTriggers.runGoalText(String(req.body?.text ?? "")))));
 route("POST", "/api/goals/tools/:id", (req, [id]) => goalErr(() => json(wfAuthoring.decideProposedTool(id, req.body?.approve === true))));
-route("POST", "/api/goals/approvals/:id", (req, [id]) => json({ ok: resolveItem(id, req.body?.approve === true ? "approved" : req.body?.answer ? "answered" : "denied", req.body?.answer) }));
+route("POST", "/api/goals/approvals/:id", (req, [id]) => json({ ok: resolveItem(id, req.body?.approve === true ? "approved" : req.body?.answer ? "answered" : "denied", req.body?.answer, req.body?.approve === true && req.body?.edits && typeof req.body.edits === "object" ? req.body.edits : undefined) }));
 route("POST", "/api/goals/:id/change", (req, [id]) => goalErr(async () => json(await wfAuthoring.draftChange(id, String(req.body?.change ?? "")))));
 route("POST", "/api/goals/:id/run", (_r, [id]) => goalErr(async () => json(await wfRunner.startRun(id, { manual: true }))));
 route("PUT", "/api/goals/:id", (req, [id]) => goalErr(() => json(wfRegistry.setEnabled(id, req.body?.enabled !== false))));
@@ -1187,6 +1225,7 @@ export function startServer() {
       inc.pipe(up.stream);
       up.stream.on("finish", () => {
         up.finish(size);
+        void wfTriggers.handleFile({ ...up.attachment, size }).catch(() => {});
         out.writeHead(200, { "content-type": "application/json" });
         out.end(JSON.stringify({ ...up.attachment, size }));
       });

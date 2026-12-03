@@ -19,3 +19,40 @@
 **Results:** [phase-1-results.md](phase-1-results.md).
 
 **Rollback:** all flags off restores the old requests byte for byte (golden test). Use "Turn all off" in Settings, the API, or `scripts/disable-all-features.ts`. To remove the code, revert this phase's PR. The ledger file can stay or be deleted.
+
+## Phase 2 — Proactive automations
+
+Built on DanDroid's existing routines, workflows, approvals and quiet hours. There's no second scheduler.
+
+**Added (all flags off by default):**
+- `proactive.codo`, automation guard rails ([docs](../integrations/automation-guard-rails.md)):
+  - consent per kind of action (auto / ask / never; risky kinds always ask; buying is never)
+  - daily action limit (20)
+  - daily AI budget for automations (200k tokens)
+  - quiet hours hold automatic actions until they end
+  - a decision log of every automatic decision (why, what was proposed, the outcome, your answer)
+- **Edit before approving** for workflow approvals: email to/subject/body, calendar title/start/location, notification text.
+- `proactive.codo` also enables **webhook** and **new-file** workflow triggers ([docs](../integrations/webhook-file-triggers.md)).
+- `proactive.heartbeats`, check-ins ([docs](../integrations/check-ins.md)):
+  - every 15 minutes, no AI: new unread mail, events in the next hour, failed automations, things waiting on you
+  - one summary only when something is new
+  - failed routines are offered again, with approval
+- **Automations screen** (Goals → Automations):
+  - waiting approvals (Approve / Reject / Edit)
+  - guard rails and consent
+  - check-ins
+  - every routine and workflow, with its next run, last result and pause/resume
+  - suggested end-of-day review and weekly summary (added only on tap)
+  - the decision log
+- **MEMORY.md export** (`GET /api/memory-export.md`), read-only ([schema](../memory/MEMORY.md.schema.md)). Secret-looking lines are left out.
+- Usage ledger rows now carry `source: "you" | "automation"`.
+- Existing morning brief: unchanged (it's already a routine). With guard rails on, it follows them like any routine.
+
+**Not built:**
+- IMAP watcher: it would need a stored mail password. Gmail is already covered via Composio.
+- OpenDuet: CopilotKit's hosted service. Approvals are native instead.
+- GAIA / wake word: a large server platform, and an APK change. Optional in the plan; left for later.
+
+**Results:** [phase-2-results.md](phase-2-results.md).
+
+**Rollback:** turn both switches off ("Turn all off" or `scripts/disable-all-features.ts`). Routines, workflows and the authoring prompt then behave exactly as before (tested). To remove the code, revert this phase's PR. These files can stay or be deleted: `proactive-policy.json`, `proactive-decisions.json`, `heartbeat.json`, `wf-hooks.json`.

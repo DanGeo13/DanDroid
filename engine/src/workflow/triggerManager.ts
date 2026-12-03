@@ -7,6 +7,9 @@ import { listWorkflows, loadVersion } from "./registry.ts";
 import { startRun } from "./runner.ts";
 import { restorePending } from "./approvalQueue.ts";
 import type { WorkflowJson } from "./types.ts";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { feature } from "../features.ts";
+import { resumeDeferred } from "./runner.ts";
 
 /**
  * Triggers decide WHEN a workflow runs, with plain code (never an AI):
@@ -74,6 +77,65 @@ export async function handleCalendarEvent(ev: { id: string; title: string; start
   }
   return out;
 }
+
+// ---------------- Webhook and file triggers (features.proactive.codo) ----------------
+
+const hooks = collection<Record<string, string>>("wf-hooks", {});
+const hookHits = new Map<string, number[]>();
+
+/** The webhook address and secret for a webhook workflow (made on first ask; "rotate" makes a new secret). */
+export function hookFor(wfId: string, rotate = false) {
+  const wf = active().find((w) => w.id === wfId) ?? (() => {
+    try {
+      return loadVersion(wfId).json;
+    } catch {
+      return undefined;
+    }
+  })();
+  if (!wf || wf.trigger.type !== "webhook") throw new Error("That workflow doesn't start from a webhook.");
+  if (rotate || !hooks.get()[wfId]) hooks.update((h) => void (h[wfId] = randomBytes(24).toString("hex")));
+  return { path: `/api/hooks/${wfId}`, secret: hooks.get()[wfId], header: "x-dandroid-hook", on: feature("proactive.codo") };
+}
+
+const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/** Only short, plain values from the caller (max 20 fields), never code. */
+function cleanPayload(v: unknown, depth = 0): unknown {
+  if (depth > 3) return null;
+  if (typeof v === "string") return clip(v, 2000);
+  if (typeof v === "number" || typeof v === "boolean" || v === null) return v;
+  if (Array.isArray(v)) return v.slice(0, 20).map((x) => cleanPayload(x, depth + 1));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).slice(0, 20).map(([k, x]) => [clip(k, 40), cleanPayload(x, depth + 1)]));
+  return null;
+}
+
+/** A webhook call. Refused unless the switch is on, the workflow is enabled and the secret matches; max 30 an hour. */
+export async function handleWebhook(wfId: string, secret: string, payload: unknown): Promise<{ status: number; message: string; runId?: string }> {
+  if (!feature("proactive.codo")) return { status: 404, message: "Not found" };
+  const wf = active().find((w) => w.id === wfId && w.trigger.type === "webhook");
+  const want = hooks.get()[wfId];
+  if (!wf || !want || !secret || !same(secret, want)) return { status: 404, message: "Not found" };
+  const hits = (hookHits.get(wfId) ?? []).filter((t) => Date.now() - t < 3600_000);
+  if (hits.length >= 30) return { status: 429, message: "Too many calls this hour." };
+  hookHits.set(wfId, [...hits, Date.now()]);
+  const run = await startRun(wf.id, { webhook: cleanPayload(payload ?? {}), receivedAt: now() });
+  return { status: 202, message: "Started", runId: run.id };
+}
+
+/** A file you added or shared to DanDroid: run matching file workflows. */
+export async function handleFile(f: { id: string; name: string; mime: string; size: number }) {
+  if (!feature("proactive.codo")) return [];
+  const hits = active().filter((wf) => {
+    if (wf.trigger.type !== "file") return false;
+    const m = wf.trigger.match as { nameHas?: string[]; typeHas?: string[] };
+    if (!m.nameHas && !m.typeHas) return false;
+    return has(f.name, m.nameHas) && has(f.mime, m.typeHas);
+  });
+  return Promise.all(hits.map((wf) => startRun(wf.id, { fileName: clip(f.name, 200), fileType: f.mime, fileId: f.id, size: f.size })));
+}
+
+/** Next time each scheduled workflow will run (for the Automations screen). */
+export const scheduledNext = () => ({ ...state.get().nextAt });
 
 /** Schedules: run each scheduled workflow when its next time arrives (missed times while the phone was off run once). */
 export async function checkSchedules(at = new Date()) {
@@ -168,6 +230,7 @@ export function startTriggers() {
   timer = setInterval(() => {
     tick++;
     void checkSchedules().catch(() => {});
+    void resumeDeferred().catch(() => {});
     const morning = new Date().getHours() === 7 && new Date().getMinutes() === 0;
     if (tick % 15 === 0 || morning) {
       void pollEmail().catch(() => {});

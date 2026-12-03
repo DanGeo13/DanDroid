@@ -25,6 +25,8 @@ export interface LedgerRow {
   savings: { contextGuru?: number; layerCache?: number; responseCache?: number };
   /** Which flags were on for this call. */
   flags: string[];
+  /** "automation" = a routine or other automatic run (counts against the daily AI budget). */
+  source?: "you" | "automation";
 }
 
 const MAX_ROWS = 3000;
@@ -46,6 +48,7 @@ export function recordUsage(r: Omit<LedgerRow, "at" | "tokensIn" | "tokensOut" |
     responseCacheHit: r.responseCacheHit === true,
     savings: Object.fromEntries(Object.entries(r.savings ?? {}).filter(([, v]) => n(v) > 0).map(([k, v]) => [k, n(v)])),
     flags: r.flags.slice(0, 30),
+    ...(r.source ? { source: r.source } : {}),
   };
   ledger.update((all) => {
     all.push(row);

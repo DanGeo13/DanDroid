@@ -3,7 +3,7 @@
  * codegen turns it into a small JS module, and from then on triggers run that module with no AI at all.
  */
 
-export type TriggerType = "manual" | "schedule" | "email" | "calendar";
+export type TriggerType = "manual" | "schedule" | "email" | "calendar" | "webhook" | "file";
 
 export interface WorkflowTrigger {
   type: TriggerType;
@@ -12,6 +12,8 @@ export interface WorkflowTrigger {
    * schedule: a DanDroid schedule ({ kind: "daily", time: "07:00" }, { kind: "weekly", days: [1..5], time }, { kind: "interval", minutes })
    * email: { fromHas?: string[], subjectHas?: string[], bodyHas?: string[] } (each list: any word matches; every list given must match)
    * calendar: { titleHas: string[], minutesBefore?: number }
+   * webhook: {} — POST /api/hooks/<id> with the workflow's secret (fires only while features.proactive.codo is on)
+   * file: { nameHas?: string[], typeHas?: string[] } — a file you add or share to DanDroid (same switch)
    */
   match: Record<string, unknown>;
 }

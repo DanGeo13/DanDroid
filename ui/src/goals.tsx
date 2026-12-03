@@ -70,7 +70,7 @@ function DraftCard({ d, reload }: { d: Draft; reload: () => void }) {
   );
 }
 
-export function Goals({ onBack, openActivity }: { onBack: () => void; openActivity: () => void }) {
+export function Goals({ onBack, openActivity, openAutomations }: { onBack: () => void; openActivity: () => void; openAutomations?: () => void }) {
   const [data, setData] = useState<Goals | null>(null);
   const [goal, setGoal] = useState("");
   const [busy, setBusy] = useState(false);
@@ -92,7 +92,7 @@ export function Goals({ onBack, openActivity }: { onBack: () => void; openActivi
   const act = (p: Promise<unknown>) => void p.then(load).catch(fail);
   return (
     <>
-      <Header title="Goals" sub="Written once, then run by themselves" onBack={onBack} right={<button class="btn secondary small" onClick={openActivity}>Activity</button>} />
+      <Header title="Goals" sub="Written once, then run by themselves" onBack={onBack} right={<span style={{ display: "flex", gap: "6px" }}>{openAutomations ? <button class="btn secondary small" onClick={openAutomations}>Automations</button> : null}<button class="btn secondary small" onClick={openActivity}>Activity</button></span>} />
       <div class="page plan-page">
         <section class="section">
           <h2>New goal</h2>

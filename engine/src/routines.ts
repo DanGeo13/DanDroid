@@ -92,6 +92,8 @@ export interface Run {
   via?: "script" | "ai";
   /** A short plain note, e.g. "Script failed: …; used AI". */
   note?: string;
+  /** The alert text of a run held by quiet hours (given to it when it runs). */
+  extra?: string;
 }
 
 const file = collection<Routine[]>("routines", []);
