@@ -1,0 +1,8 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Termux:Boot: starts the Woolworths tracker after the phone restarts.
+# Install: mkdir -p ~/.termux/boot && cp boot/start-woolworths-tracker ~/.termux/boot/ && chmod +x ~/.termux/boot/start-woolworths-tracker
+# Change TRACKER_DIR if you cloned DanDroid somewhere else.
+TRACKER_DIR="${TRACKER_DIR:-$HOME/DanDroid/termux/woolworths-tracker}"
+cd "$TRACKER_DIR" || exit 1
+mkdir -p logs
+nohup node --no-warnings src/scheduler.js >> logs/scheduler.out 2>&1 &

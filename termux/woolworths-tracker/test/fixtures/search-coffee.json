@@ -1,0 +1,6 @@
+{"Products":[{"Products":[
+ {"Stockcode":12345,"Name":"Vittoria Coffee Espresso Beans 1kg","Brand":"Vittoria","Price":28.0,"WasPrice":40.0,"IsOnSpecial":true,"CupPrice":2.8,"CupMeasure":"100G","IsAvailable":true}]},
+ {"Products":[{"Stockcode":22222,"Name":"Lavazza Crema E Gusto Coffee Espresso Beans 1kg","Brand":"Lavazza","Price":22.0,"WasPrice":36.0,"IsOnSpecial":true,"CupPrice":2.2,"CupMeasure":"100G","IsAvailable":true,"CentreTag":{"TagContent":"Save $14"}}]},
+ {"Products":[{"Stockcode":33333,"Name":"Moccona Coffee Espresso Beans 500g","Brand":"Moccona","Price":20.0,"WasPrice":20.0,"IsOnSpecial":false,"CupPrice":4.0,"CupMeasure":"100G","IsAvailable":true}]},
+ {"Products":[{"Stockcode":44444,"Name":"Tea Bags 100 pack","Brand":"Lipton","Price":3.0,"WasPrice":6.0,"IsOnSpecial":true,"CupPrice":0.03,"CupMeasure":"1EA","IsAvailable":true}]}
+]}
