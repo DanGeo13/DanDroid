@@ -348,6 +348,7 @@ function AiTab({ bots }: { bots: Bot[] }) {
       <AddEndpoint onAdded={reload} />
       <FallbackOrder s={s} bots={bots} reload={reload} />
       <SmartModels providers={s.providers} />
+      <TokenSavings />
     </>
   );
 }
@@ -458,6 +459,52 @@ function SmartModels({ providers }: { providers: Provider[] }) {
           ))}
         </details>
       ) : null}
+    </div>
+  );
+}
+
+/** Settings → AI → Token savings: the update-plan flags (all off by default) and the usage ledger (always on, numbers only). */
+function TokenSavings() {
+  const [f, reloadF] = useLoad<any>("features");
+  const [u] = useLoad<any>("usage-ledger");
+  if (!f) return null;
+  const set = (name: string, on: boolean) => run(async () => (await api("features", { method: "PUT", body: { name, on } }), reloadF()))();
+  const ready = f.features.filter((x: any) => x.available);
+  const later = f.features.filter((x: any) => !x.available);
+  const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
+  return (
+    <div class="section">
+      <h2>Token savings</h2>
+      <p class="help">Ways to send the AI less. All are off until you switch them on; with all off, DanDroid works exactly as before.</p>
+      {ready.map((x: any) => (
+        <label class="toggle" style={{ alignItems: "flex-start" }}>
+          <span>
+            {x.label}
+            <br />
+            <span class="help">{x.note}</span>
+          </span>
+          <input type="checkbox" checked={x.on} onChange={() => set(x.name, !x.on)} />
+        </label>
+      ))}
+      {u ? (
+        <>
+          <div class="kv"><span>AI calls with a key (30 days)</span><strong>{u.calls}</strong></div>
+          <div class="kv"><span>Input / output tokens</span><strong>{k(u.tokensIn)} / {k(u.tokensOut)}</strong></div>
+          <div class="kv"><span>Read from prompt cache</span><strong>{k(u.cacheRead)}</strong></div>
+          <div class="kv"><span>Reused answers</span><strong>{u.responseCacheHits}</strong></div>
+          {Object.entries(u.savings ?? {}).map(([name, n]: any) => (
+            <div class="kv"><span>Saved by {name === "layerCache" ? "prompt caching" : name === "contextGuru" ? "shrinking old tool output" : "reused answers"} (estimate)</span><strong>{k(n)} tokens</strong></div>
+          ))}
+          <p class="help">Subscription programs (Claude, ChatGPT sign-in) report only how much of their limit is used, so they aren't counted here.</p>
+        </>
+      ) : null}
+      <details class="row-detail">
+        <summary>Planned, not available yet ({later.length})</summary>
+        {later.map((x: any) => (
+          <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
+        ))}
+      </details>
+      {f.features.some((x: any) => x.on) ? <button class="btn" onClick={run(async () => (await api("features/disable-all", { method: "POST" }), reloadF()))}>Turn all off</button> : null}
     </div>
   );
 }

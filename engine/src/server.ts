@@ -74,6 +74,8 @@ import * as audit from "./audit.ts";
 import * as location from "./location.ts";
 import * as models from "./models.ts";
 import * as calls from "./calls.ts";
+import * as features from "./features.ts";
+import { ledgerSummary } from "./usage-ledger.ts";
 
 export type Via = "local" | "tailnet" | "relay";
 export interface Req {
@@ -334,6 +336,18 @@ route("GET", "/api/models/:provider", (_r, [pid]) => {
   if (!p) throw new HttpError(404, "No such AI");
   return json({ provider: p.id, defaultModel: p.defaultModel, groups: models.modelGroups(p) });
 });
+// Update-plan feature flags (all off by default) and the always-on usage ledger (read-only).
+route("GET", "/api/features", () => json(features.listFeatures()));
+route("PUT", "/api/features", (req) => {
+  try {
+    if (req.body?.cacheTTLSeconds !== undefined) return json(features.setCacheTTL(Number(req.body.cacheTTLSeconds)));
+    return json(features.setFeature(String(req.body?.name ?? ""), req.body?.on === true));
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("POST", "/api/features/disable-all", () => json(features.disableAllFeatures()));
+route("GET", "/api/usage-ledger", (req) => json(ledgerSummary(Math.min(365, Math.max(1, Number(req.query.get("days") ?? 30) || 30)))));
 route("GET", "/api/models/smart", () => json({ ...smartModels.smartModelSettings(), free: Object.fromEntries(settings().providers.map((p) => [p.id, smartModels.freeModels(p)])) }));
 route("PUT", "/api/models/smart", (req) => {
   try {

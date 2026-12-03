@@ -18,7 +18,8 @@ export interface ToolSpec {
 export interface ModelTurn {
   blocks: Block[];
   stopReason: "end" | "tool_use" | "max_tokens" | "error";
-  usage?: { input?: number; output?: number };
+  /** input = all input tokens, including any read from / written to the provider's prompt cache. */
+  usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
 }
 
 export interface ModelRequest {
@@ -30,4 +31,6 @@ export interface ModelRequest {
   onText: (delta: string) => void;
   /** Most tokens the AI may write back (sent to OpenRouter only). */
   maxTokens?: number;
+  /** Add prompt-cache markers (compress.layerCache; Claude API only). Off: the request is exactly as before. */
+  cache?: boolean;
 }
