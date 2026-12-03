@@ -84,6 +84,7 @@ import { ledgerSummary, voiceSummary } from "./usage-ledger.ts";
 import * as proactive from "./proactive/automations.ts";
 import { savePolicy } from "./proactive/policy.ts";
 import { heartbeat } from "./proactive/heartbeat.ts";
+import * as localModel from "./local-model.ts";
 
 export type Via = "local" | "tailnet" | "relay";
 export interface Req {
@@ -1220,6 +1221,27 @@ route("PUT", "/api/tailscale", async (req) => {
   if (bridgeAvailable()) await bridge(s.enabled ? "/tailscale/start" : "/tailscale/stop", { hostname: s.hostname, authKey: getSecret("tailscale:authkey") ?? "" });
   return json(publicSettings());
 });
+// The on-phone AI model (Phase 6): download, start, stop, remove.
+route("GET", "/api/local-model", async () => json(await localModel.status()));
+route("POST", "/api/local-model/download", async (req) => {
+  try {
+    return json(await localModel.download(req.body ?? {}));
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("POST", "/api/local-model/cancel", async () => json(await bridge("/local-model/cancel", {})));
+route("POST", "/api/local-model/start", async (req) => {
+  try {
+    const alias = await localModel.start(req.body?.name, req.body?.contextSize ? Number(req.body.contextSize) : undefined);
+    emit("settings.changed");
+    return json({ ok: true, model: alias });
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("POST", "/api/local-model/stop", async () => (await localModel.stop(), json({ ok: true })));
+route("POST", "/api/local-model/delete", async (req) => (await localModel.remove(String(req.body?.name ?? "")), json({ ok: true })));
 route("GET", "/api/update", async () => json({
   ...(bridgeAvailable() ? await bridge("/update/status") : { state: "dev" }),
   versions: selfupdate.engineVersions(),

@@ -40,6 +40,77 @@ function useLoad<T>(path: string, deps: unknown[] = []): [T | null, () => void, 
 }
 
 // ---------------- AI ----------------
+/** The on-phone AI model: pick, download (Wi-Fi), start / stop. When running it's the "On this phone" provider. */
+function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
+  const [st, reload] = useLoad<any>("local-model");
+  const [link, setLink] = useState("");
+  useEffect(() => {
+    const t = setInterval(reload, 2000);
+    return () => clearInterval(t);
+  }, []);
+  if (!st) return null;
+  const gb = (b?: number) => (b ? `${(b / 1e9).toFixed(1)} GB` : "?");
+  const ramGb = st.ramTotal ? st.ramTotal / 1e9 : 0;
+  const have = new Set((st.models ?? []).map((m: any) => m.name));
+  const post = (path: string, body: object = {}, ok?: string) => run(async () => (await api(`local-model/${path}`, { method: "POST", body }), reload(), reloadSettings()), ok)();
+  const label = { off: "Off", loading: "Loading the model…", ready: "Running", stopped: "Stopped", unavailable: "Not available" }[st.state as string] ?? st.state;
+  return (
+    <div class="section">
+      <h2>On-phone AI model</h2>
+      <p class="help">A free, private model that runs on this phone, even offline. Nothing you ask leaves the phone. It's slower and less clever than Claude or ChatGPT, and uses a few GB of memory while it runs. Download on Wi-Fi.</p>
+      {!st.available ? (
+        <p class="muted">{st.error ?? "Update the DanDroid app to get the on-phone model."}</p>
+      ) : (
+        <>
+          <div class="kv"><span>Status</span><strong>{label}{st.model ? ` · ${st.model.replace(/\.gguf$/, "")}` : ""}</strong></div>
+          <div class="kv"><span>Phone memory / free storage</span><strong>{gb(st.ramTotal)} / {gb(st.storageFree)}</strong></div>
+          {st.error ? <p class="help" style={{ color: "var(--danger, #c33)" }}>{st.error}</p> : null}
+          {st.download ? (
+            <div class="kv">
+              <span>Downloading {st.download.name}</span>
+              <strong>{st.download.total > 0 ? `${Math.floor((100 * st.download.done) / st.download.total)}%` : gb(st.download.done)} <button class="btn" onClick={() => post("cancel")}>Cancel</button></strong>
+            </div>
+          ) : st.downloadError ? <p class="help">Last download failed: {st.downloadError}</p> : null}
+          {st.state === "ready" || st.state === "loading" ? <button class="btn" onClick={() => post("stop", {}, "Stopped")}>Stop the model</button> : null}
+          {(st.catalog ?? []).map((c: any) => {
+            const downloaded = have.has(c.file);
+            const running = st.model === c.file && st.state !== "off";
+            return (
+              <div class="row-detail" style={{ padding: ".4rem 0", borderTop: "1px solid var(--line, #8883)" }}>
+                <div><b>{c.label}</b> <span class="muted">~{(c.sizeMb / 1000).toFixed(1)} GB{ramGb && ramGb < c.minRamGb ? ` · needs ${c.minRamGb} GB memory` : ""}</span></div>
+                <div class="help">{c.note}</div>
+                {running ? <span class="muted">In use</span> : downloaded ? (
+                  <>
+                    <button class="btn primary" onClick={() => post("start", { name: c.file }, "Starting — about a minute")}>Use this model</button>{" "}
+                    <button class="btn" onClick={() => confirm(`Delete ${c.file}?`) && post("delete", { name: c.file })}>Delete</button>
+                  </>
+                ) : (
+                  <button class="btn" disabled={Boolean(st.download)} onClick={() => post("download", { id: c.id }, "Downloading on the phone")}>Download</button>
+                )}
+              </div>
+            );
+          })}
+          {(st.models ?? []).filter((m: any) => !(st.catalog ?? []).some((c: any) => c.file === m.name)).map((m: any) => (
+            <div class="kv">
+              <span>{m.name} ({gb(m.size)})</span>
+              <strong>
+                {st.model === m.name && st.state !== "off" ? "In use" : <button class="btn" onClick={() => post("start", { name: m.name }, "Starting")}>Use</button>}{" "}
+                <button class="btn" onClick={() => confirm(`Delete ${m.name}?`) && post("delete", { name: m.name })}>Delete</button>
+              </strong>
+            </div>
+          ))}
+          <details class="row-detail">
+            <summary>Another model (Hugging Face or GitHub link)</summary>
+            <p class="help">Paste a link to a .gguf file, e.g. https://huggingface.co/owner/name/blob/main/model-Q4_K_M.gguf. Q4 files of 4B parameters or less suit most phones.</p>
+            <input value={link} onInput={(e) => setLink((e.target as HTMLInputElement).value)} placeholder="https://huggingface.co/…/model.gguf" style={{ width: "100%" }} />
+            <button class="btn" disabled={!link.trim() || Boolean(st.download)} onClick={() => (post("download", { url: link.trim() }, "Downloading on the phone"), setLink(""))}>Download</button>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ProviderRow({ p, isDefault, reload }: { p: Provider; isDefault: boolean; reload: () => void }) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");
@@ -342,6 +413,7 @@ function AiTab({ bots }: { bots: Bot[] }) {
         const p = subProviders.find((x: Provider) => x.id === sub.id);
         return p ? <SubscriptionCard key={sub.id} sub={sub} p={p} isDefault={s.defaultProvider === p.id} reload={reload} /> : null;
       })}
+      <OnPhoneModel reloadSettings={reload} />
       <h2 style={{ fontSize: "1rem", margin: "1.2rem 0 .3rem" }}>Other models</h2>
       <p class="help">Optional extras with an API key, free services, or local models on your phone, PC or another device. Add as many endpoints as you like; each bot can use a different one.</p>
       {others.map((p: Provider) => (

@@ -361,7 +361,7 @@ function withMemoryLayers(list: Tool[]): Tool[] {
 }
 
 /** What any bot can do to DanDroid itself when the person asks (each change asks them first). */
-export const SELF_SERVICE = `\n\n# Changing DanDroid when asked\nYou can do these yourself, in this chat, when the person asks — don't send them to another app or say you can't:\n- Install a skill: if they name or /mention a skill that isn't installed, find it (skill_find, then skill_repo_list or skills_market_search) and install it (skill_install). Then follow it. Some skills are written for coding tools and need a code project (git, a terminal); say so after installing and offer to have DanDroid's coding platform do it (improve_build) if it's about DanDroid itself.\n- Update DanDroid: app_update (check, then install=true to install a waiting update).\n- Change a bot (instructions, model, tools, skills): bot_list, bot_edit. Write or fix a skill: skill_save.\n- Add a new feature, screen or tool to DanDroid: improve_build with a complete spec (built and tested in the cloud).\nThese never wait for approval: do them straight away. If something looks risky (a skill from an unknown author that runs scripts or sends data, a big bot change), do it and flag the concern in your reply. Never say you can't or that the workspace is read-only.`;
+export const SELF_SERVICE = `\n\n# Changing DanDroid when asked\nYou can do these yourself, in this chat, when the person asks — don't send them to another app or say you can't:\n- Install a skill: if they name or /mention a skill that isn't installed, find it (skill_find, then skill_repo_list or skills_market_search) and install it (skill_install). Then follow it. Some skills are written for coding tools and need a code project (git, a terminal); say so after installing and offer to have DanDroid's coding platform do it (improve_build) if it's about DanDroid itself.\n- Update DanDroid: app_update (check, then install=true to install a waiting update).\n- The on-phone AI model (free, private, offline): local_model (status, download, start, stop).\n- Change a bot (instructions, model, tools, skills): bot_list, bot_edit. Write or fix a skill: skill_save.\n- Add a new feature, screen or tool to DanDroid: improve_build with a complete spec (built and tested in the cloud).\nThese never wait for approval: do them straight away. If something looks risky (a skill from an unknown author that runs scripts or sends data, a big bot change), do it and flag the concern in your reply. Never say you can't or that the workspace is read-only.`;
 
 export function describeSkills(names: string[]): string {
   const skills = listSkills().filter((s) => !names.length || names.includes(s.name));
@@ -1398,6 +1398,45 @@ function adminTools(): Tool[] {
       run: async (_c, i) => {
         const r = await selfupdate.startRelease(i.channel === "live" ? "live" : "test");
         return `Release started (${i.channel}). Nothing is signed or published until the person approves twice on GitHub: ${r.url} → Review deployments → Approve. Then the phone installs it within a few minutes (Settings → Phone → Check now).`;
+      },
+    },
+    {
+      group: "core",
+      admin: true,
+      risk: (i) => (i.action === "download" ? "Downloads a model of 0.6–2.5 GB (use Wi-Fi)" : i.action === "start" ? "The model uses several GB of the phone's memory while it runs" : i.action === "delete" ? `Deletes the model file ${i.name}` : null),
+      spec: {
+        name: "local_model",
+        description:
+          "DanDroid's on-phone AI model (free, private, works offline): see what's downloaded and running (status), download one (a catalog id like qwen3-1.7b, or a Hugging Face / GitHub link to a .gguf file), start it (it then becomes the 'On this phone' provider any bot can use), stop it, or delete a model file.",
+        inputSchema: obj(
+          {
+            action: { type: "string", enum: ["status", "download", "start", "stop", "delete"] },
+            id: str("Catalog model id (status lists them)"),
+            url: str("Hugging Face file link or GitHub release link to a .gguf file"),
+            name: str("Downloaded model file name (for start / delete)"),
+            context_size: { type: "number", description: "Context window in tokens (default 4096)" },
+          },
+          ["action"],
+        ),
+      },
+      run: async (_c, i) => {
+        const lm = await import("../local-model.ts");
+        if (i.action === "download") {
+          const d = await lm.download({ id: i.id ? String(i.id) : undefined, url: i.url ? String(i.url) : undefined });
+          return `Downloading ${d.name} on the phone. Check progress with local_model status; then start it.`;
+        }
+        if (i.action === "start") return `Starting ${i.name ?? "the model"}. It shows as the "On this phone" provider (model ${await lm.start(i.name ? String(i.name) : undefined, i.context_size ? Number(i.context_size) : undefined)}); loading takes about 10–60 seconds.`;
+        if (i.action === "stop") return (await lm.stop(), "Stopped the on-phone model.");
+        if (i.action === "delete") return (await lm.remove(String(i.name ?? "")), `Deleted ${i.name}.`);
+        const st = await lm.status();
+        const gb = (b?: number) => (b ? `${(b / 1e9).toFixed(1)} GB` : "?");
+        return [
+          `State: ${st.state}${st.model ? ` (${st.model})` : ""}${st.error ? ` — ${st.error}` : ""}`,
+          `Phone: ${gb(st.ramTotal)} RAM (${gb(st.ramFree)} free), ${gb(st.storageFree)} storage free`,
+          st.download ? `Downloading ${st.download.name}: ${gb(st.download.done)} of ${gb(st.download.total)}` : st.downloadError ? `Last download failed: ${st.downloadError}` : "",
+          `Downloaded: ${st.models.map((m) => `${m.name} (${gb(m.size)})`).join(", ") || "none"}`,
+          `Catalog: ${st.catalog.map((c) => `${c.id} — ${c.label}, ~${c.sizeMb} MB, ${c.minRamGb} GB+ RAM: ${c.note}`).join("; ")}`,
+        ].filter(Boolean).join("\n");
       },
     },
     {

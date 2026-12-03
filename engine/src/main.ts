@@ -114,6 +114,7 @@ async function main() {
   await step("auto-update", () => startAutoUpdate());
   const ts = settings().tailscale;
   if (bridgeAvailable() && ts.enabled) await step("tailscale", () => bridge("/tailscale/start", { hostname: ts.hostname, authKey: getSecret("tailscale:authkey") ?? "" }));
+  if (bridgeAvailable()) await step("local-model", async () => (await import("./local-model.ts")).resume());
   if (bridgeAvailable()) await step("ready", () => bridge("/engine/ready", { version: config.version, port: config.port }));
   console.log(`DanDroid engine ${config.version} on http://127.0.0.1:${config.port}/?t=${config.platform === "desktop-dev" ? config.localToken : "…"}`);
 }

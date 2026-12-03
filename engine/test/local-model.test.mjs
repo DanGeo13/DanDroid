@@ -1,0 +1,106 @@
+// The on-phone AI model (Phase 6): picking a source, download / start / stop through the phone bridge, and the
+// "Local" provider pointing at the phone's model so a bot's chat really goes there.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { fakeModel, startEngine } from "./_engine.mjs";
+
+/** A stand-in phone: the local-model bridge endpoints, recording what it was asked. */
+async function fakePhone() {
+  const st = { calls: [], models: [], running: null, download: null };
+  const server = http.createServer((req, res) => {
+    let b = "";
+    req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      const body = b ? JSON.parse(b) : {};
+      const send = (o, code = 200) => (res.writeHead(code, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
+      if (req.url === "/secret/encrypt") return send({ cipher: Buffer.from(body.plain).toString("base64") });
+      if (req.url === "/secret/decrypt") return send({ plain: Buffer.from(body.cipher, "base64").toString() });
+      if (req.url.startsWith("/local-model/")) st.calls.push([req.url, body]);
+      if (req.url === "/local-model/status")
+        return send({ available: true, state: st.running ? "ready" : "off", model: st.running, error: null, models: st.models.map((name) => ({ name, size: 1_800_000_000 })), ramTotal: 12e9, ramFree: 6e9, storageFree: 50e9, download: st.download, downloadError: null });
+      if (req.url === "/local-model/download") return st.models.push(body.name), send({ ok: true });
+      if (req.url === "/local-model/start") return (st.running = body.name), send({ ok: true });
+      if (req.url === "/local-model/stop") return (st.running = null), send({ ok: true });
+      if (req.url === "/local-model/delete") return (st.models = st.models.filter((m) => m !== body.name)), send({ ok: true });
+      return send({});
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${server.address().port}`, st, close: () => server.close() };
+}
+
+test("local model: catalog download, custom Hugging Face link, start makes it the Local provider, stop, delete", { timeout: 60000 }, async () => {
+  const ph = await fakePhone();
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  try {
+    const st0 = (await e.call("/api/local-model")).data;
+    assert.equal(st0.available, true);
+    assert.ok(st0.catalog.some((c) => c.id === "qwen3-1.7b"));
+
+    // Catalog pick → the official Hugging Face file.
+    const d = await e.call("/api/local-model/download", "POST", { id: "qwen3-1.7b" });
+    assert.equal(d.status, 200);
+    assert.deepEqual(ph.st.calls.find(([u]) => u === "/local-model/download")[1], { url: "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf", name: "Qwen3-1.7B-Q8_0.gguf" });
+
+    // A pasted Hugging Face "blob" link becomes a direct download; other hosts and non-GGUF files are refused.
+    await e.call("/api/local-model/download", "POST", { url: "https://huggingface.co/someone/tiny-GGUF/blob/main/tiny-Q4_K_M.gguf" });
+    assert.deepEqual(ph.st.calls.filter(([u]) => u === "/local-model/download")[1][1], { url: "https://huggingface.co/someone/tiny-GGUF/resolve/main/tiny-Q4_K_M.gguf", name: "tiny-Q4_K_M.gguf" });
+    assert.equal((await e.call("/api/local-model/download", "POST", { url: "https://example.com/model.gguf" })).status, 400);
+    assert.equal((await e.call("/api/local-model/download", "POST", { url: "https://huggingface.co/a/b/blob/main/README.md" })).status, 400);
+
+    // Start → the Local provider points at the phone's model.
+    const s = await e.call("/api/local-model/start", "POST", { name: "Qwen3-1.7B-Q8_0.gguf" });
+    assert.equal(s.status, 200);
+    assert.equal(s.data.model, "Qwen3-1.7B-Q8_0");
+    const local = (await e.call("/api/settings")).data.providers.find((p) => p.id === "local");
+    assert.equal(local.baseUrl, "http://127.0.0.1:8740/v1");
+    assert.equal(local.defaultModel, "Qwen3-1.7B-Q8_0");
+    assert.equal(local.enabled, true);
+    assert.equal((await e.call("/api/local-model")).data.autoStart, true, "comes back after a restart");
+
+    await e.call("/api/local-model/stop", "POST", {});
+    assert.equal(ph.st.running, null);
+    assert.equal((await e.call("/api/local-model")).data.autoStart, false);
+    await e.call("/api/local-model/delete", "POST", { name: "tiny-Q4_K_M.gguf" });
+    assert.deepEqual(ph.st.models, ["Qwen3-1.7B-Q8_0.gguf"]);
+  } finally {
+    await e.stop();
+    ph.close();
+  }
+});
+
+test("local model: any bot can manage it from chat, and a chat on the Local provider goes to the phone's model", { timeout: 60000 }, async () => {
+  const ph = await fakePhone();
+  ph.st.models.push("Qwen3-1.7B-Q8_0.gguf");
+  const queue = [];
+  const cloud = await fakeModel((body) => (["tool", "user"].includes(body.messages.at(-1).role) ? queue.shift() ?? { text: "Done." } : { text: "Done." }));
+  // Stands in for llama-server on the phone (OpenAI chat API).
+  const onPhone = await fakeModel(() => ({ text: "Hello from the phone." }));
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  try {
+    // The bots' usual AI is a separate endpoint, so pointing "Local" at the phone doesn't touch it.
+    await e.call("/api/settings/providers/cloud", "PUT", { kind: "openai", label: "Cloud", baseUrl: cloud.url, defaultModel: "fake", enabled: true });
+    await e.call("/api/settings/general", "PUT", { defaultProvider: "cloud" });
+    const st = (await e.call("/api/state")).data;
+    const researcher = st.bots.find((b) => b.name === "Researcher");
+    await e.call(`/api/bots/${researcher.id}`, "PATCH", { approvalMode: "auto" });
+    queue.push({ tool: "local_model", args: { action: "start", name: "Qwen3-1.7B-Q8_0.gguf" } }, { text: "Started." });
+    await e.call(`/api/bots/${researcher.id}/messages`, "POST", { text: "run the local model" });
+    await e.until(async () => ph.st.running === "Qwen3-1.7B-Q8_0.gguf", "started from chat");
+
+    // Point the Local provider at the stand-in (the real one is 127.0.0.1:8740) and chat with a bot on it.
+    const local = (await e.call("/api/settings")).data.providers.find((p) => p.id === "local");
+    assert.equal(local.defaultModel, "Qwen3-1.7B-Q8_0");
+    await e.call("/api/settings/providers/local", "PUT", { baseUrl: `${onPhone.url}/v1` });
+    await e.call(`/api/bots/${researcher.id}`, "PATCH", { providerId: "local", model: null });
+    await e.call(`/api/bots/${researcher.id}/messages`, "POST", { text: "hi" });
+    await e.until(async () => (await e.call(`/api/bots/${researcher.id}/messages`)).data.some((m) => m.role === "assistant" && /Hello from the phone/.test(m.text)), "answer from the phone model");
+    assert.equal(onPhone.seen.at(-1).model, "Qwen3-1.7B-Q8_0");
+  } finally {
+    await e.stop();
+    cloud.close();
+    onPhone.close();
+    ph.close();
+  }
+});

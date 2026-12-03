@@ -11,6 +11,7 @@ skills format follow OpenMausBot. OpenMausBot's `enterprise/` folder
 Bundled third-party components:
 - nodejs-mobile 18.20.4 (MIT and Node.js licenses) — JavaScript runtime
 - Tailscale tsnet (BSD-3-Clause) — built-in Tailscale (tsbridge)
+- llama.cpp / ggml (MIT, © The ggml authors) — on-phone AI model runner (libllamaserver.so, built by scripts/build-llama.sh)
 - Preact (MIT), qrcode-generator (MIT), NanoHTTPD (BSD-3-Clause), AndroidX (Apache-2.0)
 - Sonic (Bill Cox, Apache-2.0, https://github.com/waywardgeek/sonic, commit b93885d) — per-phrase speed and pitch
 - Spoken and written style adapted from Humanizer (Siqi Chen, MIT, https://github.com/blader/humanizer) the behuman skill (Alireza Rezvani / voidborne-d, MIT, https://github.com/alirezarezvani/claude-skills), talk-normal (hexie, MIT, https://github.com/hexiecs/talk-normal) and sustained-presence (claylo, Apache-2.0, https://github.com/claylo/sustained-presence)

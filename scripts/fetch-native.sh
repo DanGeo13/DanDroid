@@ -2,6 +2,7 @@
 # Gets the two native pieces that are too big for git:
 #  - libnode.so (nodejs-mobile 18.20.4, the JavaScript runtime)
 #  - libtsbridge.so (built-in Tailscale, compiled from ./tsbridge)
+#  - libllamaserver.so (the on-phone AI model runner, llama.cpp, built by scripts/build-llama.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 LIBS=android/app/src/main/jniLibs/arm64-v8a
@@ -17,5 +18,8 @@ if [ ! -f "$LIBS/libnode.so" ]; then
 fi
 if [ ! -f "$LIBS/libtsbridge.so" ]; then
   ./tsbridge/build.sh
+fi
+if [ ! -f "$LIBS/libllamaserver.so" ]; then
+  ./scripts/build-llama.sh
 fi
 echo "native libraries ready"
