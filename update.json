@@ -1,4 +1,4 @@
 {
- "payload": "{\"createdAt\":\"2026-12-03T06:23:27.507Z\",\"engine\":{\"version\":\"0.17.30\",\"url\":\"https://raw.githubusercontent.com/DanGeo13/DanDroid/updates/engine-0.17.30.zip\",\"sha256\":\"a75d5bf70a21780634eb0e80a83a34abb39bd843435d890800555e1cc75abca0\",\"size\":448234,\"minApk\":600},\"apk\":{\"versionName\":\"0.17.4\",\"versionCode\":1704,\"url\":\"https://raw.githubusercontent.com/DanGeo13/DanDroid/updates/DanDroid-0.17.4.apk\",\"sha256\":\"4259de3bae8ff4db71585f80c7ac50d3bbcd95cee0cbe750fd968fd5b38af0f7\"}}",
- "signature": "MEUCIQDKXuny6ryAMCyO6HkjvO7Rh9/0KtY2u+uu1w8AlmIShQIgMTYauNiDYNu525tEMwZ+EzectVPxLqQPuYuQEubLAtk="
+ "payload": "{\"createdAt\":\"2026-12-03T09:25:12.571Z\",\"engine\":{\"version\":\"0.17.31\",\"url\":\"https://raw.githubusercontent.com/DanGeo13/DanDroid/updates/engine-0.17.31.zip\",\"sha256\":\"8d78c308a0b6c4f6b9b13283333aee2f04c4ade0a395644fdf336e11c48ed2e4\",\"size\":493629,\"minApk\":600},\"apk\":{\"versionName\":\"0.17.4\",\"versionCode\":1704,\"url\":\"https://raw.githubusercontent.com/DanGeo13/DanDroid/updates/DanDroid-0.17.4.apk\",\"sha256\":\"4259de3bae8ff4db71585f80c7ac50d3bbcd95cee0cbe750fd968fd5b38af0f7\"}}",
+ "signature": "MEYCIQCqT+gteiKXbF8HkZte+U4o4y8J1M0F37yKqI8ZLl6D6wIhALxyHF/0prNDLWQEeVd7/Gh0118Jb57Lxc8Q93zUoMaS"
 }
