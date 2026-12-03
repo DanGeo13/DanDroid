@@ -27,6 +27,7 @@ class BridgeServer(
 
     private val browser: BackgroundBrowser get() = browserProvider()
     private val voice by lazy { Voice(ctx) }
+    private val localModel by lazy { LocalModel(ctx) }
     private val watch by lazy { VoiceWatch(ctx, voice) }
     private val recorder by lazy { VoiceRecorder(ctx) }
     private val phraseSynth by lazy { TtsPhraseSynth(ctx, VoiceRecorder(ctx)) }
@@ -95,6 +96,12 @@ class BridgeServer(
                 "/update/status" -> ok(updater.status())
                 "/update/check" -> ok(updater.check())
                 "/update/apply" -> ok(JSONObject().put("restarting", hooks.applyUpdate()))
+                "/local-model/status" -> ok(localModel.status())
+                "/local-model/download" -> ok(localModel.download(body.getString("url"), body.getString("name")))
+                "/local-model/cancel" -> { localModel.cancelDownload(); ok() }
+                "/local-model/start" -> ok(localModel.start(body.getString("name"), body.optInt("contextSize", 4096), body.optInt("threads", 0)))
+                "/local-model/stop" -> ok(localModel.stop())
+                "/local-model/delete" -> ok(localModel.delete(body.getString("name")))
                 "/engine/ready" -> { hooks.engineReady(body.optString("version")); ok() }
                 "/busy" -> { hooks.setBusy(body.optBoolean("busy")); ok() }
                 "/voice/listen" -> {

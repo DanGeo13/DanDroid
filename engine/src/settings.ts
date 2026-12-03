@@ -52,6 +52,8 @@ export interface Settings {
   composio: { userId?: string; sessionId?: string; mcpUrl?: string; /** Your own sign-in setups (auth configs) for apps Composio doesn't manage, e.g. eBay. */ authConfigs?: Record<string, string> };
   website: { relayUrl?: string; deviceId?: string; enabled: boolean };
   tailscale: { enabled: boolean; hostname: string };
+  /** The on-phone AI model (local-model.ts): which file, its context size, and whether to start it with DanDroid. */
+  localModel?: { model?: string; contextSize?: number; autoStart?: boolean };
   onboardingDone: boolean;
   timeZone: string;
   quietHours: { start: string; end: string } | null;

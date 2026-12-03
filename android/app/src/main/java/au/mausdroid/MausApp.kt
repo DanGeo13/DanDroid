@@ -39,6 +39,8 @@ class MausApp : Application() {
         const val ENGINE_PORT = 8737
         const val BRIDGE_PORT = 8738
         const val TAILNET_PROXY_PORT = 8739
+        /** The on-phone AI model (llama-server), 127.0.0.1 only. */
+        const val LOCAL_MODEL_PORT = 8740
 
         /** Secret shared by the app's own processes; other apps on the phone can't read it. */
         fun secret(app: android.content.Context, name: String): String {
