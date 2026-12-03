@@ -56,6 +56,7 @@ import * as paydayPayments from "./payday-payments.ts";
 import * as places from "./places.ts";
 import * as weather from "./weather.ts";
 import * as journeys from "./journeys.ts";
+import * as placeReminders from "./place-reminders.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
@@ -485,6 +486,8 @@ route("GET", "/api/places", () => json({ places: places.listPlaces(), settings: 
 route("POST", "/api/places", (req) => { try { return json(places.savePlace(req.body), 201); } catch (e) { return placeErr(e); } });
 route("PUT", "/api/places/settings", (req) => json(places.setPlaceSettings(req.body)));
 route("PUT", "/api/places/:id", (req, [id]) => { try { return json(places.savePlace({ ...req.body, id })); } catch (e) { return placeErr(e); } });
+route("GET", "/api/place-reminders", () => json({ reminders: placeReminders.listPlaceReminders().map((r) => ({ id: r.id, place: r.placeName, when: r.when, text: r.text, repeat: r.repeat })) }));
+route("DELETE", "/api/place-reminders/:id", (_r, [id]) => (placeReminders.cancelPlaceReminder(id), json({ ok: true })));
 route("DELETE", "/api/places/:id", (_r, [id]) => (places.deletePlace(id), json({ ok: true })));
 route("GET", "/api/places/expected", async (req) => {
   const day = req.query.get("day") === "tomorrow" ? "tomorrow" : "today";

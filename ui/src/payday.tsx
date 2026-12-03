@@ -125,6 +125,23 @@ function PlanRows({ plans, journeyKeys, openJourney, openPlaces }: { plans: Stop
   })}</>;
 }
 
+type PlaceReminderRow = { id: string; place: string; when: "arrive" | "leave"; text: string };
+
+/** Reminders that fire when you get to, or leave, a place. Shown only when there are some. */
+function PlaceReminders() {
+  const [rows, setRows] = useState<PlaceReminderRow[]>([]);
+  const load = () => void api<{ reminders: PlaceReminderRow[] }>("place-reminders").then((r) => setRows(r.reminders)).catch(() => {});
+  useEffect(load, []);
+  if (!rows.length) return null;
+  return <section class="section">
+    <h2>Reminders at places</h2>
+    {rows.map((r) => <div class="payday-line" key={r.id}>
+      <div><strong>{r.text}</strong><small>{r.place} · {r.when === "arrive" ? "When I arrive" : "When I leave"}</small></div>
+      <button class="btn secondary small" onClick={() => void api(`place-reminders/${r.id}`, { method: "DELETE" }).then(load).catch(() => {})} aria-label={`Cancel reminder: ${r.text}`}>Cancel</button>
+    </div>)}
+  </section>;
+}
+
 export function Today({ onBack, openTracker, openArrange, openPlaces, openWeather, openJourneys, openBriefing, openJourney }: { onBack: () => void; openTracker: () => void; openArrange: () => void; openPlaces: () => void; openWeather: () => void; openJourneys: () => void; openBriefing: () => void; openJourney: (key: string) => void }) {
   const { data, error, load } = useOverview();
   const [warning, setWarning] = useState<{ title: string; places: string[]; plans: number } | null>(null);
@@ -162,6 +179,7 @@ export function Today({ onBack, openTracker, openArrange, openPlaces, openWeathe
         <h2>Today</h2>
         {todayPlans.error ? <p role="alert">{todayPlans.error}</p> : !todayPlans.data ? <p class="muted" role="status">Loading…</p> : todayPlans.data.problem ? <p role="alert">{todayPlans.data.problem}</p> : !todayStops.length ? <p class="muted">Nothing in your calendar today.</p> : <PlanRows plans={todayStops} journeyKeys={journeyKeys} openJourney={openJourney} openPlaces={openPlaces} />}
       </section>
+      <PlaceReminders />
       <section class="section">
         <h2>Tomorrow</h2>
         {tomorrowPlans.error ? <p role="alert">{tomorrowPlans.error}</p> : !tomorrowPlans.data ? <p class="muted" role="status">Loading…</p> : tomorrowPlans.data.problem ? <p role="alert">{tomorrowPlans.data.problem}</p> : !tomorrowStops.length ? <p class="muted">Nothing in your calendar tomorrow.</p> : <PlanRows plans={tomorrowStops} journeyKeys={new Set()} openJourney={openJourney} openPlaces={openPlaces} />}
