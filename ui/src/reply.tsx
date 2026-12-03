@@ -266,15 +266,31 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
           ) : null}
           <textarea class="reply-draft" rows={Math.min(12, Math.max(3, text.split("\n").length + 1))} placeholder="Your reply…" value={text} onInput={(e) => edit((e.target as HTMLTextAreaElement).value)} onBlur={() => text !== (it.draft?.text ?? "") && void save()} aria-label="Reply draft" />
           {text ? <ResponseActions id={`draft-${id}`} text={text} title={`Reply to ${it.sender}`} openBot={openBot} /> : null}
+          {it.source?.kind === "email" && text.trim() ? (
+            <button
+              class="btn reply-send"
+              disabled={Boolean(busy)}
+              onClick={() => {
+                if (!to.trim()) return toast("Add who the email should go to first.");
+                void act("review", async () => setReview({ body: (await api<{ body: string }>(`replies/${id}/preview`, { body: { text } })).body, to, text }));
+              }}
+            >
+              Send
+            </button>
+          ) : null}
           {review ? (
-            <div class="reply-review">
+            <div class="reply-review" role="group" aria-label="Send this reply?">
+              <strong>Send this reply?</strong>
               <div>
-                <strong>Send to:</strong> {review.to}
+                <strong>To:</strong> {review.to}
+              </div>
+              <div>
+                <strong>Subject:</strong> {it.subject ? `Re: ${it.subject.replace(/^re:\s*/i, "")}` : "(same conversation)"}
               </div>
               <pre>{review.body}</pre>
               <div class="inline" style={{ gap: ".4rem" }}>
                 <button
-                  class="btn small"
+                  class="btn reply-send"
                   disabled={Boolean(busy)}
                   onClick={() =>
                     act(
@@ -290,10 +306,10 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
                     )
                   }
                 >
-                  Approve &amp; send
+                  Yes, send
                 </button>
-                <button class="btn secondary small" onClick={() => setReview(null)}>
-                  Back to editing
+                <button class="btn secondary reply-send" disabled={Boolean(busy)} onClick={() => setReview(null)}>
+                  Don’t send
                 </button>
               </div>
               {approved ? <p class="help">Approved this exact text.</p> : null}
@@ -303,15 +319,6 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
             {!compact ? <button class="btn secondary small" disabled={Boolean(busy)} onClick={draft}>
               {busy === "draft" ? "Drafting…" : "Draft replies"}
             </button> : null}
-            {svc.reply === "send" && it.source?.kind === "email" ? (
-              <button
-                class="btn small"
-                disabled={!text.trim() || !to.trim() || Boolean(busy)}
-                onClick={() => act("review", async () => setReview({ body: (await api<{ body: string }>(`replies/${id}/preview`, { body: { text } })).body, to, text }))}
-              >
-                Review &amp; send
-              </button>
-            ) : null}
             {it.service === "whatsapp" ? (
               <button class="btn small" disabled={!text.trim() || Boolean(busy)} onClick={() => act("wa", () => api(`replies/${id}/whatsapp`, { body: { text } }), "WhatsApp opened with your reply — pick the chat and send.")}>
                 Open in WhatsApp
