@@ -10,6 +10,9 @@ import { audit } from "./auditLog.ts";
 import { enqueue, onSettled, type QueueItem } from "./approvalQueue.ts";
 import { addSummary } from "./facts.ts";
 import { validateWorkflow } from "./validator.ts";
+import { check, guardsOn, type ActionKind } from "../proactive/policy.ts";
+import { linkDecision, recordResponse, type Source } from "../proactive/decisions.ts";
+import { getDraft, editDraft } from "./tools.ts";
 
 /**
  * Execution (every run, forever): trigger -> generated module -> tools -> Approval Queue.
@@ -32,8 +35,43 @@ export interface Run {
   startedAt: string;
   endedAt?: string;
   waitingFor?: string;
+  /** Held by quiet hours until this time (then it carries on by itself). */
+  resumeAt?: string;
+  /** Your edits to a step, made when you approved it. */
+  edits?: Record<string, Record<string, string>>;
   summary?: string;
   error?: string;
+}
+
+// ---------------- Guard rails (features.proactive.codo) ----------------
+
+/** What kind of action each acting tool is. Read-only tools aren't checked. */
+const KIND_OF: Partial<Record<string, ActionKind>> = { notifyUser: "notify", saveList: "save", draftEmail: "draft", sendEmail: "send", addCalendarEvent: "calendar", openLoggedInSite: "sign-in", purchase: "purchase" };
+/** Fields you can change before approving. */
+const EDITABLE: Partial<Record<string, string[]>> = { sendEmail: ["to", "subject", "body"], addCalendarEvent: ["title", "start", "location"], notifyUser: ["title", "body"], saveList: ["title"], draftEmail: ["to", "subject"] };
+
+const isManual = (t: Record<string, unknown>) => t.manual === true || typeof t.request === "string";
+function sourceOf(t: Record<string, unknown>): Source {
+  if (t.webhook !== undefined) return "webhook";
+  if (t.fileName !== undefined) return "file";
+  return "workflow";
+}
+function whyOf(t: Record<string, unknown>): string {
+  if (typeof t.scheduledFor === "string") return `Scheduled for ${t.scheduledFor.replace("T", " ").slice(0, 16)}`;
+  if (typeof t.subject === "string") return `Email from ${clip(String(t.from ?? "?"), 60)}: ${clip(t.subject, 80)}`;
+  if (typeof t.start === "string" && typeof t.title === "string") return `Calendar: ${clip(t.title, 60)} at ${t.start.replace("T", " ").slice(0, 16)}`;
+  if (t.webhook !== undefined) return "A webhook call";
+  if (typeof t.fileName === "string") return `New file: ${clip(t.fileName, 80)}`;
+  return "Started automatically";
+}
+function editableFor(tool: string, input: Record<string, unknown>): Record<string, string> | undefined {
+  const fields = EDITABLE[tool];
+  if (!fields) return undefined;
+  if (tool === "sendEmail") {
+    const d = getDraft(String(input.draftId ?? ""));
+    return d ? { to: d.to, subject: d.subject, body: d.body } : undefined;
+  }
+  return Object.fromEntries(fields.map((f) => [f, typeof input[f] === "string" ? (input[f] as string) : ""]));
 }
 
 const runs = collection<Run[]>("wf-runs", []);
@@ -148,8 +186,14 @@ async function runSteps(run: Run, steps: StepDef[], name: string) {
       save(run);
       continue;
     }
-    const input = resolve(step.inputs, scope) as Record<string, unknown>;
+    let input = resolve(step.inputs, scope) as Record<string, unknown>;
     const asked = run.approved.includes(step.id);
+    // You approved this step with changes: use them (the email draft itself is updated for sendEmail).
+    const edits = asked ? run.edits?.[step.id] : undefined;
+    if (edits) {
+      if (step.tool === "sendEmail") editDraft(String(input.draftId ?? ""), edits);
+      else input = { ...input, ...Object.fromEntries(Object.entries(edits).filter(([k]) => EDITABLE[step.tool]?.includes(k))) };
+    }
     let out: unknown;
     if (run.answers[step.id] !== undefined) {
       // The step paused for the person; carry on with their answer.
@@ -161,8 +205,29 @@ async function runSteps(run: Run, steps: StepDef[], name: string) {
         audit({ ...base, input, output: { blocked: d.reason }, approvedBy: "blocked" });
         return finish(run, "failed", name, d.reason);
       }
-      if (d.action === "ask" && !asked) {
-        const q = enqueue({ runId: run.id, workflowId: run.workflowId, step: step.id, tool: step.tool, kind: "approve", title: approvalTitle(step.tool, input, name), detail: approvalDetail(step.tool, input) });
+      // Guard rails: consent, daily limit, quiet hours (only for automatic runs, only when switched on).
+      const kind = KIND_OF[step.tool];
+      let mustAsk = d.action === "ask";
+      let decisionId = "";
+      if (kind && !asked && guardsOn() && !isManual(run.trigger)) {
+        const v = check({ source: sourceOf(run.trigger), name, why: whyOf(run.trigger), proposed: approvalTitle(step.tool, input, name), kind, mustAsk });
+        if (v.action === "block") {
+          audit({ ...base, input, output: { blocked: v.reason }, approvedBy: "blocked" });
+          return finish(run, "failed", name, v.reason);
+        }
+        if (v.action === "defer") {
+          run.status = "waiting";
+          run.waitingFor = `quiet:${v.until.toISOString()}`;
+          run.resumeAt = v.until.toISOString();
+          save(run);
+          return;
+        }
+        if (v.action === "ask") mustAsk = true;
+        decisionId = v.decision.id;
+      }
+      if (mustAsk && !asked) {
+        const q = enqueue({ runId: run.id, workflowId: run.workflowId, step: step.id, tool: step.tool, kind: "approve", title: approvalTitle(step.tool, input, name), detail: approvalDetail(step.tool, input), editable: editableFor(step.tool, input) });
+        if (decisionId) linkDecision(decisionId, q.id);
         run.status = "waiting";
         run.waitingFor = q.id;
         save(run);
@@ -230,12 +295,14 @@ function onQueue(item: QueueItem) {
     const run = getRun(item.runId);
     if (!run || run.status !== "waiting" || run.waitingFor !== item.id) return;
     run.waitingFor = undefined;
+    if (item.kind === "approve") recordResponse(item.id, item.status === "denied" ? "rejected" : item.edits ? "edited" : "approved");
     if (item.kind === "approve") {
       if (item.status === "denied") {
         audit({ goalId: run.workflowId, runId: run.id, step: item.step, tool: item.tool, output: { denied: true }, approvedBy: "denied" });
         return finish(run, "denied", getWorkflow(run.workflowId)?.name, `You denied ${item.tool}.`);
       }
       run.approved.push(item.step);
+      if (item.edits) run.edits = { ...(run.edits ?? {}), [item.step]: item.edits };
     } else run.answers[item.step] = item.answer ?? "";
     run.status = "running";
     save(run);
@@ -246,3 +313,20 @@ onSettled(onQueue);
 
 /** Runs still waiting (shown on the Goals screen). */
 export const waitingRuns = () => runs.get().filter((r) => r.status === "waiting");
+
+/** Runs held by quiet hours carry on once they end (checked every minute by the trigger manager). */
+export async function resumeDeferred(at = new Date()) {
+  const due = runs.get().filter((r) => r.status === "waiting" && r.waitingFor?.startsWith("quiet:") && r.resumeAt && Date.parse(r.resumeAt) <= at.getTime());
+  for (const r of due) {
+    await serial(async () => {
+      const run = getRun(r.id);
+      if (!run || run.status !== "waiting" || !run.waitingFor?.startsWith("quiet:")) return;
+      run.status = "running";
+      run.waitingFor = undefined;
+      run.resumeAt = undefined;
+      save(run);
+      await execute(run.id);
+    });
+  }
+  return due.length;
+}

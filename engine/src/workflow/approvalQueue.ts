@@ -19,6 +19,10 @@ export interface QueueItem {
   title: string;
   detail: string;
   options?: string[];
+  /** Fields you may change before approving (current values), e.g. an email's subject and body. */
+  editable?: Record<string, string>;
+  /** Your changes, when you approved with edits. */
+  edits?: Record<string, string>;
   status: "pending" | "approved" | "denied" | "answered";
   answer?: string;
   createdAt: string;
@@ -61,15 +65,22 @@ export function enqueue(i: Omit<QueueItem, "id" | "status" | "createdAt">): Queu
 }
 
 /** Settle an item (from its card, or the Approvals API). Returns false if it wasn't pending. */
-export function resolveItem(itemId: string, status: "approved" | "denied" | "answered", answer?: string): boolean {
+export function resolveItem(itemId: string, status: "approved" | "denied" | "answered", answer?: string, edits?: Record<string, unknown>): boolean {
   const item = queue.get().find((q) => q.id === itemId);
   if (!item || item.status !== "pending") return false;
+  // Only the fields offered for editing, as short text.
+  const clean = status === "approved" && edits && item.editable
+    ? Object.fromEntries(Object.entries(edits).filter(([k, v]) => k in item.editable! && typeof v === "string" && v !== item.editable![k]).map(([k, v]) => [k, String(v).slice(0, 5000)]))
+    : undefined;
+  const changed = clean && Object.keys(clean).length ? clean : undefined;
   queue.update((all) => {
     const x = all.find((q) => q.id === itemId)!;
     x.status = status;
     x.answer = answer;
+    x.edits = changed;
     x.settledAt = now();
   });
+  item.edits = changed;
   const cardId = cards.get(itemId);
   cards.delete(itemId);
   if (cardId) settle(cardId, { allow: status !== "denied", answer });

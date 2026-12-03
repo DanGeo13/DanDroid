@@ -2,6 +2,7 @@ import { PERMISSIONS } from "./permissions.ts";
 import { TOOLS } from "./tools.ts";
 import type { Prompt } from "./llm.ts";
 import type { WorkflowJson } from "./types.ts";
+import { feature } from "../features.ts";
 
 /**
  * Builds the ONE prompt that turns a goal into workflow JSON. It carries only: the rules, the tool
@@ -50,8 +51,15 @@ STEPS:
 - Purchases are blocked. Sending email always uses draftEmail first, then sendEmail with needsApproval.
 - Keep it short: the fewest steps that do the job.`;
 
+/** Extra triggers, only offered while Automations' guard rails are on (features.proactive.codo). */
+const extraTriggers = () =>
+  feature("proactive.codo")
+    ? ["MORE TRIGGERS (switched on):", '- webhook: {} — another app calls DanDroid\'s webhook. Trigger fields: trigger.webhook (the posted JSON object)', '- file: { "nameHas": [...], "typeHas": [...] } at least one list — a file the person adds or shares to DanDroid. Trigger fields: trigger.fileName, trigger.fileType, trigger.fileId, trigger.size', ""]
+    : [];
+
 export function buildAuthoringPrompt(goal: string, facts: string[]): Prompt {
   const user = [
+    ...extraTriggers(),
     "TOOLS (the complete allow-list):",
     toolCatalogue(),
     "",
@@ -66,6 +74,7 @@ export function buildAuthoringPrompt(goal: string, facts: string[]): Prompt {
 export function buildEditPrompt(current: WorkflowJson, change: string, facts: string[]): Prompt {
   const { version: _v, ...wf } = current;
   const user = [
+    ...extraTriggers(),
     "TOOLS (the complete allow-list):",
     toolCatalogue(),
     "",

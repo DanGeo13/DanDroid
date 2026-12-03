@@ -146,6 +146,8 @@ interface TurnMeta {
   tier?: string;
   /** Tokens already saved earlier in the pipeline (compress.contextGuru). */
   saved?: { contextGuru?: number };
+  /** A routine or other automatic run (counts against the daily AI budget). */
+  source?: "you" | "automation";
 }
 const onFlags = () => (Object.keys(FEATURES) as FeatureName[]).filter(feature);
 export const newTurnId = () => `t_${randomBytes(6).toString("hex")}`;
@@ -161,7 +163,7 @@ async function modelTurn(p: ProviderConfig, model: string, system: string, msgs:
   const flags = onFlags();
   const reuse = feature("mastra.responseCache");
   const rkey = reuse ? cacheKey({ provider: p.id, model, system, messages: msgs, tools: specs }) : "";
-  const base = { turnId: meta.turnId, bot: meta.bot, provider: p.id, model, tier: meta.tier, flags };
+  const base = { turnId: meta.turnId, bot: meta.bot, provider: p.id, model, tier: meta.tier, flags, ...(meta.source ? { source: meta.source } : {}) };
   if (reuse) {
     const hit = cachedTurn(rkey, cacheTTLSeconds());
     if (hit) {
@@ -446,7 +448,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
       text += d;
       st.visible = true;
       emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
-    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens } });
+    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId ? "automation" : "you" });
     try {
       let trimmed = false;
       for (;;) {
