@@ -52,7 +52,12 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (signing("KEYSTORE_FILE") != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            // MAUSDROID_UNSIGNED=1: the release gate builds an unsigned APK (no secrets in that job) and signs it only after approval.
+            signingConfig = when {
+                System.getenv("MAUSDROID_UNSIGNED") == "1" -> null
+                signing("KEYSTORE_FILE") != null -> signingConfigs.getByName("release")
+                else -> signingConfigs.getByName("debug")
+            }
         }
     }
     buildFeatures { buildConfig = true }
