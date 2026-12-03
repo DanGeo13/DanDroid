@@ -49,7 +49,7 @@ export async function getLocation(requester: string, maxAgeMs = 120_000): Promis
   let r: LocationResult;
   try {
     if (!bridgeAvailable()) r = { permission: "unavailable", error: "unavailable", note: "Location needs the Android app." };
-    else r = await bridge<LocationResult>("/location/get", { maxAgeMs: Math.min(Math.max(maxAgeMs, 10_000), 30 * 60_000), timeoutMs: 20_000 }, 30_000);
+    else r = await bridge<LocationResult>("/location/get", { maxAgeMs: Math.min(Math.max(maxAgeMs, 1_000), 30 * 60_000), timeoutMs: 20_000 }, 30_000);
   } catch (e) {
     r = { permission: "unavailable", error: "unavailable", note: (e as Error).message };
   } finally {
