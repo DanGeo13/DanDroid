@@ -9,6 +9,8 @@ import { listBots } from "../bots.ts";
 import { settings } from "../settings.ts";
 import { feature } from "../features.ts";
 import { readMemory } from "../memory.ts";
+import { coreSections, SECTIONS } from "../memory-layers/core.ts";
+import { graph } from "../memory-layers/layers.ts";
 import { listFacts, listSummaries } from "../workflow/facts.ts";
 import { ACTION_KINDS, consentFor, dayStart, automationTokensToday, policy, type ActionKind } from "./policy.ts";
 import { actionsToday, listDecisions } from "./decisions.ts";
@@ -111,6 +113,16 @@ export function addTemplate(templateId: string, botId?: string) {
 const SECRETISH = /\b(password|passcode|passwd|pin code|one[- ]time code|otp|2fa code|verification code|api[- ]?key|secret|cookie|session token|bearer|token)\b|\bsk-[A-Za-z0-9_-]{8,}|\bghp_[A-Za-z0-9]{8,}/i;
 const safe = (text: string) => text.split("\n").filter((l) => !SECRETISH.test(l)).join("\n");
 
+/** Phase 3 sections, only when they have something in them (so the file is unchanged for people who don't use them). */
+function layeredSections(): string[] {
+  const out: string[] = [];
+  const core = Object.entries(coreSections()).filter(([, v]) => v.trim());
+  if (core.length) out.push(`## Core memory\n\n${core.map(([k, v]) => `### ${SECTIONS[k as keyof typeof SECTIONS]}\n\n${safe(v)}`).join("\n\n")}\n`);
+  const links = graph(null).filter((e) => !SECRETISH.test(`${e.from} ${e.rel} ${e.to}`));
+  if (links.length) out.push(`## Connections\n\n${links.slice(0, 300).map((e) => `- ${e.from} — ${e.rel} — ${e.to}`).join("\n")}\n`);
+  return out;
+}
+
 export function memoryMarkdown(): string {
   const facts = listFacts().filter((f) => !SECRETISH.test(f.text));
   const cats = [...new Set(facts.map((f) => f.category))].sort();
@@ -125,5 +137,6 @@ export function memoryMarkdown(): string {
     section("Facts", cats.map((c) => `### ${c}\n\n${facts.filter((f) => f.category === c).map((f) => `- ${f.text} <!-- ${f.id} ${f.createdAt.slice(0, 10)} -->`).join("\n")}`).join("\n\n")),
     ...bots.map((b) => section(`Bot notes: ${b.name}`, safe(readMemory(b.id)))),
     section("Recent workflow results", safe(listSummaries().slice(0, 30).map((s) => `- ${s.text}`).join("\n"))),
+    ...layeredSections(),
   ].join("\n");
 }

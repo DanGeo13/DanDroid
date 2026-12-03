@@ -21,7 +21,7 @@ test("usage ledger records calls (flags off and on) and survives a restart; flag
     assert.deepEqual(led.recent[0].flags, []);
     assert.equal(led.recent[0].provider, "local");
 
-    assert.equal((await e.call("/api/features", "PUT", { name: "memory.eidetic", on: true })).status, 400);
+    assert.equal((await e.call("/api/features", "PUT", { name: "memory.cognee", on: true })).status, 400);
     assert.equal((await e.call("/api/features", "PUT", { name: "compress.contextGuru", on: true })).status, 200);
     assert.equal((await e.call("/api/features", "PUT", { cacheTTLSeconds: 60 })).data.cacheTTLSeconds, 60);
     await ask("hello again", 2);

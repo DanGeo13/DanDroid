@@ -31,6 +31,11 @@ import * as compassSync from "./compass-sync.ts";
 import * as playbook from "./playbook.ts";
 import * as pairing from "./pairing.ts";
 import { readMemory, writeMemory } from "./memory.ts";
+import * as memCore from "./memory-layers/core.ts";
+import * as memLayers from "./memory-layers/layers.ts";
+import * as memRecall from "./memory-layers/recall.ts";
+import * as memMirror from "./memory-layers/mirror.ts";
+import { handleMemoryMcp } from "./memory-layers/mcp.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import { handleMcp } from "./mcp-server.ts";
 import { toolCatalog } from "./tools/index.ts";
@@ -1124,6 +1129,51 @@ route("POST", "/api/alerts/incoming", async (req) => {
   if (!b.title && !b.body) throw new HttpError(400, "Send at least a title or body.");
   const a = await notifyUser({ title: String(b.title ?? ""), body: String(b.body ?? ""), type: String(b.type ?? "external"), source: b.source ? String(b.source) : undefined, priority: ["low", "normal", "high"].includes(b.priority) ? b.priority : "normal", eventId: b.id ? String(b.id) : undefined, silentRecord: b.notify === false });
   return json(a);
+});
+
+// Layered memory (Phase 3). Registered before /api/memory/:scope so these names never become notes files.
+const memOn = () => ({ layered: features.feature("memory.eidetic"), pinned: features.feature("memory.lettaCoreBlock"), history: features.feature("memory.gbrain"), mcp: features.feature("memory.mcpService") });
+const memErr = <T>(fn: () => T) => {
+  try {
+    return fn();
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+};
+route("GET", "/api/memory/layers", (req) => {
+  const botId = req.query.get("bot") || bots.listBots()[0]?.id || "";
+  const block = memCore.coreBlock(botId);
+  return json({
+    on: memOn(),
+    capTokens: memCore.CORE_MAX_TOKENS,
+    bot: botId,
+    block,
+    core: memCore.coreSections(),
+    sections: memCore.SECTIONS,
+    counts: { saved: memLayers.structured(botId).length, scenes: memLayers.scenes(botId).length, links: memLayers.graph(botId).length },
+    links: memLayers.graph(botId).slice(0, 100),
+    kinds: memLayers.KINDS,
+  });
+});
+route("PUT", "/api/memory/core", (req) => json(memErr(() => memCore.updateCore(req.body?.section, String(req.body?.text ?? ""), req.body?.mode ?? "replace"))));
+route("GET", "/api/memory/search", (req) => {
+  const q = req.query.get("q") ?? "";
+  const botId = req.query.get("bot") || null;
+  return json(req.query.get("deep") === "1" ? memRecall.deep(botId, q) : { hits: memRecall.recall(botId, q, 12) });
+});
+route("POST", "/api/memory/links", (req) => json(memErr(() => memLayers.addLink(String(req.body?.from ?? ""), String(req.body?.relation ?? ""), String(req.body?.to ?? ""))), 201));
+route("DELETE", "/api/memory/links", (req) => json({ ok: memLayers.removeLink(String(req.body?.from ?? ""), String(req.body?.rel ?? ""), String(req.body?.to ?? "")) }));
+route("GET", "/api/memory/history", () => json({ on: memOn().history, versions: memMirror.listVersions() }));
+route("GET", "/api/memory/history/:name", (_r, [name]) => json(memErr(() => memMirror.readVersion(name))));
+route("POST", "/api/memory/mirror", async () => {
+  if (!memOn().history) throw new HttpError(400, "Markdown memory with history is switched off.");
+  return json(await memMirror.mirrorNow());
+});
+// Shared memory over MCP (memory.mcpService): signed-in clients only; 404 while switched off.
+route("POST", "/api/mcp/memory", async (req) => {
+  if (!memOn().mcp) throw new HttpError(404, "Not found");
+  const r = await handleMemoryMcp(req.body);
+  return json(r.body, r.status);
 });
 
 // Memory

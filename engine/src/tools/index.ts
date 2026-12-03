@@ -12,6 +12,10 @@ import { webFetch, webSearch, tailnetFetch } from "./web.ts";
 import { notifyUser } from "../notify.ts";
 import { askQuestion } from "../approvals.ts";
 import { appendMemory, readMemory } from "../memory.ts";
+import { feature } from "../features.ts";
+import { coreBlock, updateCore, SECTIONS, type Section } from "../memory-layers/core.ts";
+import { addLink, setKind, KINDS, type Kind } from "../memory-layers/layers.ts";
+import { deep, recall } from "../memory-layers/recall.ts";
 import { createRoutine, deleteRoutine, getRoutine, listRoutines, listRuns, pauseRoutine, resumeRoutine, routineDetails, updateRoutine, type Schedule } from "../routines.ts";
 import { runRoutineNow } from "../scheduler.ts";
 import { describeSchedule } from "../schedule.ts";
@@ -193,6 +197,7 @@ const builtins: Tool[] = [
     spec: { name: "memory_save", description: "Remember a lasting fact or preference. scope 'me' = about the person (shared by all bots), 'bot' = only you.", inputSchema: obj({ note: str("What to remember"), scope: { type: "string", enum: ["me", "bot"] } }, ["note"]) },
     run: async (c, i) => {
       appendMemory(i.scope === "bot" ? c.bot.id : "about-me", i.note);
+      if (i.kind && feature("memory.eidetic")) setKind(i.scope === "bot" ? c.bot.id : "me", String(i.note).replace(/\n+/g, " "), i.kind as Kind);
       return "Saved.";
     },
   },
@@ -299,7 +304,56 @@ export async function toolsFor(bot: Bot): Promise<Tool[]> {
       /* Composio unreachable: the bot works without apps this turn */
     }
   }
-  return filterTools(list, runAllowlist(bot));
+  return filterTools(withMemoryLayers(list), runAllowlist(bot));
+}
+
+// ---------------- Layered memory (features.memory.eidetic / memory.lettaCoreBlock) ----------------
+
+/** With the flags off the tool list is exactly as before. */
+function withMemoryLayers(list: Tool[]): Tool[] {
+  const layered = feature("memory.eidetic");
+  const pinned = feature("memory.lettaCoreBlock");
+  if (!layered && !pinned) return list;
+  const out = list.map((t) =>
+    layered && t.spec.name === "memory_save"
+      ? { ...t, spec: { ...t.spec, inputSchema: { ...t.spec.inputSchema, properties: { ...(t.spec.inputSchema as any).properties, kind: { type: "string", enum: KINDS, description: "What it is: open-loop (something to follow up), decision, project, preference, instruction, fact, solution (how something was solved), note" } } } } }
+      : t,
+  );
+  if (layered)
+    out.push(
+      {
+        group: "core",
+        spec: { name: "memory_recall", description: "Quick search of everything saved about the person and your own notes (only a little is shown to you each turn). Use before saying you don't know something about them.", inputSchema: obj({ query: str("Words to look for") }, ["query"]) },
+        run: async (c, i) => JSON.stringify(recall(c.bot.id, String(i.query ?? "")), null, 1),
+      },
+      {
+        group: "core",
+        spec: { name: "memory_deep", description: "Deep search when memory_recall isn't enough: saved notes, day-by-day summaries and your past chats with the person, plus how people/places/things connect. Slower; use only when needed.", inputSchema: obj({ query: str("What to look for") }, ["query"]) },
+        run: async (c, i) => JSON.stringify(deep(c.bot.id, String(i.query ?? "")), null, 1),
+      },
+      {
+        group: "core",
+        spec: { name: "memory_link", description: "Record how two people, places or things are connected, e.g. Sam — partner of — me; Leo — goes to — St Mary's.", inputSchema: obj({ from: str("Who or what"), relation: str("How they're connected"), to: str("To whom or what") }, ["from", "relation", "to"]) },
+        run: async (c, i) => {
+          const e = addLink(String(i.from ?? ""), String(i.relation ?? ""), String(i.to ?? ""), c.bot.id);
+          return `Linked: ${e.from} — ${e.rel} — ${e.to}`;
+        },
+      },
+    );
+  if (pinned)
+    out.push({
+      group: "core",
+      spec: {
+        name: "core_memory_update",
+        description: `Edit the small pinned memory shown with every message. Sections: ${Object.entries(SECTIONS).map(([k, v]) => `${k} (${v})`).join(", ")}. Keep it short: move detail to memory_save. Update open loops and decisions as they change.`,
+        inputSchema: obj({ section: { type: "string", enum: Object.keys(SECTIONS) }, text: str("The text (one item per line)"), mode: { type: "string", enum: ["replace", "append", "remove"], description: "replace the section, append a line, or remove lines containing the text" } }, ["section", "text"]),
+      },
+      run: async (_c, i) => {
+        const s = updateCore(i.section as Section, String(i.text ?? ""), (i.mode ?? "replace") as "replace" | "append" | "remove");
+        return `Saved. ${i.section}: ${s[i.section as Section] || "(empty)"}`;
+      },
+    });
+  return out;
 }
 
 export function describeSkills(names: string[]): string {
@@ -309,9 +363,13 @@ export function describeSkills(names: string[]): string {
 }
 
 export function memoryContext(botId: string): string {
+  // Layered memory: only the capped core block (max 500 tokens, pinned sections included) goes with each message.
+  if (feature("memory.eidetic")) return coreBlock(botId).text;
+  // Pinned core memory alone: the pinned block (also capped) is added; your notes are sent as before.
+  const pinned = feature("memory.lettaCoreBlock") ? coreBlock(botId).text : "";
   const me = readMemory("about-me").slice(-6000);
   const mine = readMemory(botId).slice(-4000);
-  return `${me ? `\n\n# What you know about the person\n${me}` : ""}${mine ? `\n\n# Your own notes\n${mine}` : ""}`;
+  return `${pinned}${me ? `\n\n# What you know about the person\n${me}` : ""}${mine ? `\n\n# Your own notes\n${mine}` : ""}`;
 }
 
 export type { Tool };

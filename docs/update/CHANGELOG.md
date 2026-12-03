@@ -56,3 +56,28 @@ Built on DanDroid's existing routines, workflows, approvals and quiet hours. The
 **Results:** [phase-2-results.md](phase-2-results.md).
 
 **Rollback:** turn both switches off ("Turn all off" or `scripts/disable-all-features.ts`). Routines, workflows and the authoring prompt then behave exactly as before (tested). To remove the code, revert this phase's PR. These files can stay or be deleted: `proactive-policy.json`, `proactive-decisions.json`, `heartbeat.json`, `wf-hooks.json`.
+
+## Phase 3 — Memory
+
+Built natively on DanDroid's own files: SQLite, Postgres and Python services can't run in the phone's runtime. Architecture: [docs/memory/architecture.md](../memory/architecture.md).
+
+**Added (all flags off by default):**
+- `memory.eidetic`, layered memory ([docs](../integrations/layered-memory.md)):
+  - five layers: raw, structured (with kinds), day scenes, core, graph
+  - three recall tiers: a core block on every message capped at **500 tokens**; `memory_recall` on demand; `memory_deep` on demand, fusing notes, scenes, the bot's own chats and the graph
+  - `memory_link` for connections
+  - the clock moves to the end of the instructions so the rest is prompt-cached
+- `memory.lettaCoreBlock`: pinned core memory with four parts, editable in Settings and by bots (`core_memory_update`), inside the same cap ([docs](../integrations/core-memory.md)).
+- `memory.gbrain`: Markdown memory with dated history and a diff view ([docs](../integrations/memory-history.md)).
+- `memory.mcpService`: shared memory over MCP for paired devices; shared memory only ([docs](../integrations/memory-mcp.md)).
+- Settings → Memory → Layered memory: switches, what's sent each message and its size, pinned memory, search, connections, history.
+- The MEMORY.md export gains "Core memory" and "Connections" sections, only when they have content.
+- Bots keep their own notes and chats private from each other. Shared memory is shared.
+
+**Not built:**
+- Cognee: a Python service that needs an AI for its graph. `memory.cognee` stays unavailable; the native graph covers relational questions.
+- SQLite / pgvector / embeddings: not on the phone runtime. Search is local BM25.
+
+**Results:** [phase-3-results.md](phase-3-results.md).
+
+**Rollback:** turn the four switches off ("Turn all off" or `scripts/disable-all-features.ts`). Your notes then go with every message as before, and the instructions are byte-identical (golden test). Revert the PR to remove the code. These can be deleted: `mem-kinds.json`, `mem-scenes.json`, `mem-core.json`, `mem-graph.json`, `memory-mirror/`. Your notes files are never changed by Phase 3, except that `memory_save` / MCP save append to them as before.
