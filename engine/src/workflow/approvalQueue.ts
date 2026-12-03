@@ -31,6 +31,8 @@ export interface QueueItem {
 
 const queue = collection<QueueItem[]>("wf-approvals", []);
 const cards = new Map<string, string>(); // queue id -> card id
+/** The card shown for a queue item (so a screen can show the item once, with Edit, instead of also showing its card). */
+export const cardOf = (itemId: string) => cards.get(itemId);
 type Listener = (item: QueueItem) => void;
 let listener: Listener = () => {};
 export const onSettled = (fn: Listener) => void (listener = fn);

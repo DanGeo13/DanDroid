@@ -359,6 +359,7 @@ route("PUT", "/api/features", (req) => {
 route("POST", "/api/features/disable-all", () => json(features.disableAllFeatures()));
 // Phase 2: Automations (guard rails, check-ins, decision log, approvals with edits, suggested routines, MEMORY.md).
 route("GET", "/api/automations", () => json(proactive.automationsOverview()));
+route("GET", "/api/automations/schedule", (req) => json(proactive.upcoming(Number(req.query.get("days") ?? 7) || 7)));
 route("PUT", "/api/automations/policy", (req) => {
   try {
     return json(savePolicy(req.body ?? {}));
@@ -595,6 +596,8 @@ route("PUT", "/api/goals/:id", (req, [id]) => goalErr(() => json(wfRegistry.setE
 route("DELETE", "/api/goals/:id", (_r, [id]) => json({ ok: wfRegistry.removeWorkflow(id) }));
 route("GET", "/api/activity", () => json({ audit: listAudit(200), runs: wfRunner.listRuns(50), facts: wfFacts.listFacts(), summaries: wfFacts.listSummaries() }));
 route("POST", "/api/memory/facts", (req) => goalErr(() => json(wfFacts.addFact(String(req.body?.category ?? ""), String(req.body?.text ?? "")), 201)));
+// Must come before /api/memory/:id (that one forgets a fact by id).
+route("DELETE", "/api/memory/links", (req) => json({ ok: memLayers.removeLink(String(req.body?.from ?? ""), String(req.body?.rel ?? ""), String(req.body?.to ?? "")) }));
 route("DELETE", "/api/memory/:id", (_r, [id]) => json({ ok: wfFacts.forget(id) }));
 route("DELETE", "/api/place-reminders/:id", (_r, [id]) => (placeReminders.cancelPlaceReminder(id), json({ ok: true })));
 route("DELETE", "/api/places/:id", (_r, [id]) => (places.deletePlace(id), json({ ok: true })));
@@ -1162,7 +1165,6 @@ route("GET", "/api/memory/search", (req) => {
   return json(req.query.get("deep") === "1" ? memRecall.deep(botId, q) : { hits: memRecall.recall(botId, q, 12) });
 });
 route("POST", "/api/memory/links", (req) => json(memErr(() => memLayers.addLink(String(req.body?.from ?? ""), String(req.body?.relation ?? ""), String(req.body?.to ?? ""))), 201));
-route("DELETE", "/api/memory/links", (req) => json({ ok: memLayers.removeLink(String(req.body?.from ?? ""), String(req.body?.rel ?? ""), String(req.body?.to ?? "")) }));
 route("GET", "/api/memory/history", () => json({ on: memOn().history, versions: memMirror.listVersions() }));
 route("GET", "/api/memory/history/:name", (_r, [name]) => json(memErr(() => memMirror.readVersion(name))));
 route("POST", "/api/memory/mirror", async () => {

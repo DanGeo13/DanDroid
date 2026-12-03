@@ -25,6 +25,8 @@ test("layered memory: survives restart and hard kill; per-message memory ≤ 500
     assert.equal((await e.call("/api/memory/core", "PUT", { section: "nope", text: "x" })).status, 400);
     assert.equal((await e.call("/api/memory/core", "GET")).status, 200, "GET /api/memory/core is still the old notes route");
     assert.equal((await e.call("/api/memory/links", "POST", { from: "Margaret", relation: "lives next door to", to: "me" })).status, 201);
+    assert.equal((await e.call("/api/memory/links", "POST", { from: "Temp", relation: "is", to: "removable" })).status, 201);
+    assert.equal((await e.call("/api/memory/links", "DELETE", { from: "Temp", rel: "is", to: "removable" })).data.ok, true, "removing a connection works over HTTP");
     const lay = (await e.call(`/api/memory/layers?bot=${bot.id}`)).data;
     assert.ok(lay.block.tokens <= 500);
     assert.ok(lay.counts.saved > 300);

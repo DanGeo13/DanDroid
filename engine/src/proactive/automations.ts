@@ -1,8 +1,8 @@
 import { listRoutines, createRoutine, listRuns as routineRuns } from "../routines.ts";
-import { describeSchedule } from "../schedule.ts";
+import { describeSchedule, nextOccurrence } from "../schedule.ts";
 import { listWorkflows, loadVersion } from "../workflow/registry.ts";
 import { listRuns as workflowRuns } from "../workflow/runner.ts";
-import { pendingItems } from "../workflow/approvalQueue.ts";
+import { cardOf, pendingItems } from "../workflow/approvalQueue.ts";
 import { describeTrigger } from "../workflow/workflowEditor.ts";
 import { scheduledNext } from "../workflow/triggerManager.ts";
 import { listBots } from "../bots.ts";
@@ -70,7 +70,7 @@ export function automationsOverview() {
     },
     heartbeat: heartbeatState(),
     automations: [...routines, ...workflows],
-    waiting: pendingItems().map((q) => ({ id: q.id, title: q.title, detail: q.detail, kind: q.kind, options: q.options, editable: q.editable, createdAt: q.createdAt })),
+    waiting: pendingItems().map((q) => ({ id: q.id, title: q.title, detail: q.detail, kind: q.kind, options: q.options, editable: q.editable, createdAt: q.createdAt, cardId: cardOf(q.id) ?? null })),
     decisions: listDecisions(60),
     templates: TEMPLATES.map(({ id, title, when, description }) => ({ id, title, when, description, added: listRoutines().some((r) => r.title === title) })),
   };
@@ -139,4 +139,28 @@ export function memoryMarkdown(): string {
     section("Recent workflow results", safe(listSummaries().slice(0, 30).map((s) => `- ${s.text}`).join("\n"))),
     ...layeredSections(),
   ].join("\n");
+}
+
+// ---------------- Schedule view (Phase 4) ----------------
+
+/** Every automatic run due in the next `days` days (enabled routines with a clock schedule, scheduled workflows), soonest first. */
+export function upcoming(days = 7, from = new Date()) {
+  const until = from.getTime() + Math.min(31, Math.max(1, days)) * 86_400_000;
+  const out: { at: string; kind: "routine" | "workflow"; id: string; name: string }[] = [];
+  for (const r of listRoutines()) {
+    if (!r.enabled || r.schedule.kind === "alert") continue;
+    let t = new Date(from);
+    for (let i = 0; i < 60; i++) {
+      const o = nextOccurrence(r.schedule, t);
+      if (!o || o.at.getTime() > until) break;
+      out.push({ at: o.at.toISOString(), kind: "routine", id: r.id, name: r.title });
+      t = new Date(o.at.getTime() + 1000);
+    }
+  }
+  const next = scheduledNext();
+  for (const w of listWorkflows()) {
+    const at = next[w.id];
+    if (w.enabled && at && Date.parse(at) <= until) out.push({ at, kind: "workflow", id: w.id, name: w.name ?? w.id });
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at)).slice(0, 300);
 }

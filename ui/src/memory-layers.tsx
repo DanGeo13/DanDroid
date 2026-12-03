@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { toast } from "./actions.tsx";
+import { refreshFlags } from "./flags.ts";
 
 /**
  * Settings → Memory → Layered memory (Phase 3): the switches, what's sent with every message (and its size),
@@ -50,7 +51,7 @@ export function LayeredMemory() {
       {SWITCHES.map(([k, name, label]) => (
         <label class="toggle" key={name} style={{ alignItems: "flex-start" }}>
           <span>{label}</span>
-          <input type="checkbox" checked={d.on[k]} onChange={() => act(api("features", { method: "PUT", body: { name, on: !d.on[k] } }), d.on[k] ? "Switched off" : "Switched on")} />
+          <input type="checkbox" checked={d.on[k]} onChange={() => act(api("features", { method: "PUT", body: { name, on: !d.on[k] } }).then(() => refreshFlags()), d.on[k] ? "Switched off" : "Switched on")} />
         </label>
       ))}
 

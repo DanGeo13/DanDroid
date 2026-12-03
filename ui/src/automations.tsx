@@ -2,6 +2,10 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { toast } from "./actions.tsx";
 import { IconBack } from "./icons.tsx";
+import { refreshFlags, useFlag } from "./flags.ts";
+import { PullToRefresh, Sheet } from "./mobile.tsx";
+import { Editor } from "./routines.tsx";
+import type { Bot } from "./types.ts";
 
 /**
  * Automations: everything DanDroid does by itself, in one place.
@@ -81,9 +85,26 @@ export function Automations({ onBack }: { onBack: () => void }) {
         setLimits((l) => l ?? { limit: String(x.guardRails.dailyActionLimit), budget: String(x.guardRails.dailyTokenBudget), every: String(x.heartbeat.everyMinutes) });
       })
       .catch(() => {});
-  useEffect(load, []);
-  const act = (p: Promise<unknown>, ok?: string) => void p.then(() => (ok && toast(ok), load())).catch(fail);
-  const flag = (name: string, on: boolean) => act(api("features", { method: "PUT", body: { name, on } }), on ? "Switched on" : "Switched off");
+  const gestures = useFlag("ui.pant");
+  const crud = useFlag("ui.nebula");
+  const [bots, setBots] = useState<Bot[]>([]);
+  const [routines, setRoutines] = useState<any[]>([]);
+  const [sched, setSched] = useState<{ at: string; kind: string; id: string; name: string }[]>([]);
+  const [sheet, setSheet] = useState<{ routine?: any } | null>(null);
+  const loadMore = () => {
+    void api<{ bots: Bot[] }>("state").then((x) => setBots(x.bots)).catch(() => {});
+    void api<any[]>("routines").then(setRoutines).catch(() => {});
+    void api<typeof sched>("automations/schedule?days=7").then(setSched).catch(() => {});
+  };
+  const reload = () => {
+    load();
+    if (crud) loadMore();
+  };
+  useEffect(reload, [crud]);
+  const act = (p: Promise<unknown>, ok?: string) => void p.then(() => (ok && toast(ok), reload())).catch(fail);
+  const remove = (i: Item) => confirm(`Delete “${i.name}”? This can't be undone.`) && act(api(i.kind === "routine" ? `routines/${i.id}` : `goals/${i.id}`, { method: "DELETE" }), "Deleted");
+  const days = [...new Set(sched.map((x) => new Date(x.at).toDateString()))];
+  const flag = (name: string, on: boolean) => act(api("features", { method: "PUT", body: { name, on } }).then(() => refreshFlags()), on ? "Switched on" : "Switched off");
   const setConsent = (kind: string, value: string) => act(api("automations/policy", { method: "PUT", body: { consent: { [kind]: value } } }), "Saved");
   const pause = (i: Item) =>
     act(i.kind === "routine" ? api(`routines/${i.id}/${i.enabled ? "pause" : "resume"}`, { method: "POST" }) : api(`goals/${i.id}`, { method: "PUT", body: { enabled: !i.enabled } }), i.enabled ? "Paused" : "Resumed");
@@ -93,8 +114,10 @@ export function Automations({ onBack }: { onBack: () => void }) {
       <div class="topbar">
         <button class="icon-btn" onClick={onBack} aria-label="Back"><IconBack /></button>
         <h1><span>Automations<span class="sub">What DanDroid does by itself</span></span></h1>
+        {crud ? <button class="btn secondary small" onClick={reload}>Refresh</button> : null}
       </div>
       <div class="page plan-page">
+        <PullToRefresh enabled={gestures} onRefresh={reload}>
         {!d || !limits ? <p class="muted" role="status">Loading…</p> : (
           <>
             {d.waiting.length ? (
@@ -157,19 +180,38 @@ export function Automations({ onBack }: { onBack: () => void }) {
 
             <section class="section">
               <h2>Your automations ({d.automations.length})</h2>
+              {crud ? <button class="btn small" style={{ marginBottom: "8px" }} onClick={() => setSheet({})}>+ New routine</button> : null}
               {d.automations.length ? d.automations.map((i) => (
-                <div class="payday-line" key={`${i.kind}:${i.id}`}>
+                <div class={crud ? "payday-line auto-line" : "payday-line"} key={`${i.kind}:${i.id}`}>
                   <div>
                     <strong>{i.name}</strong>
                     <small>{i.kind === "routine" ? "Routine" : "Workflow"} · {i.when}{i.usesAi ? " · uses AI" : " · no AI"}</small>
                     <small>Next: {i.enabled ? when(i.nextRunAt) : "paused"} · Last: {i.last ? `${i.last.status} ${when(i.last.at)}` : "never ran"}</small>
                     {i.last?.note ? <small class="muted">{i.last.note}</small> : null}
                   </div>
-                  <button class="btn secondary small" onClick={() => pause(i)}>{i.enabled ? "Pause" : "Resume"}</button>
+                  <div class="auto-actions">
+                    <button class="btn secondary small" onClick={() => pause(i)}>{i.enabled ? "Pause" : "Resume"}</button>
+                    {crud && i.kind === "routine" ? <button class="btn secondary small" onClick={() => setSheet({ routine: routines.find((r) => r.id === i.id) })} disabled={!routines.some((r) => r.id === i.id)}>Edit</button> : null}
+                    {crud ? <button class="btn secondary small" onClick={() => remove(i)}>Delete</button> : null}
+                  </div>
                 </div>
               )) : <p class="muted">None yet. Make one on the Goals screen, ask a bot for a routine, or add a suggestion below.</p>}
-              <p class="help">To change one: routines in Settings → Routines & alerts; workflows on the Goals screen (Change).</p>
+              <p class="help">{crud ? "Workflows are changed on the Goals screen (Change)." : "To change one: routines in Settings → Routines & alerts; workflows on the Goals screen (Change)."}</p>
             </section>
+
+            {crud ? (
+              <section class="section">
+                <h2>Schedule: next 7 days</h2>
+                {sched.length ? days.map((day) => (
+                  <div key={day} style={{ marginBottom: "8px" }}>
+                    <h3 style={{ margin: ".4rem 0 .2rem" }}>{new Date(day).toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" })}</h3>
+                    {sched.filter((x) => new Date(x.at).toDateString() === day).map((x) => (
+                      <div class="kv" key={`${x.id}:${x.at}`}><span>{new Date(x.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span><strong>{x.name}</strong></div>
+                    ))}
+                  </div>
+                )) : <p class="muted">Nothing scheduled in the next 7 days. Routines that run "upon alert" aren't shown here.</p>}
+              </section>
+            ) : null}
 
             <section class="section">
               <h2>Suggested</h2>
@@ -195,7 +237,13 @@ export function Automations({ onBack }: { onBack: () => void }) {
             </section>
           </>
         )}
+        </PullToRefresh>
       </div>
+      {sheet ? (
+        <Sheet title={sheet.routine ? `Change “${sheet.routine.title}”` : "New routine"} gestures={gestures} onClose={() => setSheet(null)}>
+          {bots.length ? <Editor bots={bots} routine={sheet.routine} onDone={() => (setSheet(null), reload())} /> : <p class="muted">Loading…</p>}
+        </Sheet>
+      ) : null}
     </>
   );
 }
