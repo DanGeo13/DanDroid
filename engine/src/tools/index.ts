@@ -35,6 +35,7 @@ import { saveSkill } from "../skills.ts";
 import { listSkills, readSkill, readSkillFile } from "../skills.ts";
 import { callComposio, composioTools } from "../composio.ts";
 import * as journeys from "../journeys.ts";
+import * as placeReminders from "../place-reminders.ts";
 import fs from "node:fs";
 import { describe as describeFile, filePath, getFile, readText } from "../files.ts";
 
@@ -250,7 +251,7 @@ export function toolCatalog() {
     name: t.spec.name,
     description: t.spec.description,
     group: t.group,
-    risky: Boolean(t.alwaysAsk || t.risk || WRITE_WORDS.test(t.spec.name.replace(/^(web|skill|memory|routine)_(read|list|search|fetch)$/, ""))),
+    risky: Boolean(t.alwaysAsk || t.risk || (!t.spec.name.startsWith("place_reminder_") && WRITE_WORDS.test(t.spec.name.replace(/^(web|skill|memory|routine)_(read|list|search|fetch)$/, "")))),
     onlyFor: onlyFor(t.spec.name),
   }));
 }
@@ -258,7 +259,7 @@ export function toolCatalog() {
 /** Every tool a bot may use right now (its switches + connected apps). */
 let extraTools: Tool[] | null = null;
 /** Built-in tools plus the routine tools (built on first use). */
-const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...journeyTools()])];
+const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...journeyTools(), ...placeReminderTools()])];
 
 /** While a routine run is in progress: the tools that routine needs (a smaller list, never more tools than the bot has). */
 function runAllowlist(bot: Bot): string[] | null {
@@ -438,6 +439,50 @@ function routineTools(): Tool[] {
         const u = resumeRoutine(ownRoutine(c.bot, i.id).id);
         return `Resumed "${u.title}". Next run: ${u.nextRunAt ?? "when triggered"}.`;
       },
+    },
+  ];
+}
+
+// ---------------- Place reminders ----------------
+
+/** DanDroid's own reminders ("when I get to Work…"): nothing leaves the phone, so no approval is needed. */
+function placeReminderTools(): Tool[] {
+  const show = (r: placeReminders.PlaceReminder) => ({ id: r.id, place: r.placeName, when: r.when, text: r.text, repeat: r.repeat, sound: r.sound });
+  return [
+    {
+      group: "core",
+      spec: {
+        name: "place_reminder_add",
+        description: 'Remind the person when they arrive at, or leave, a saved place (Work, Home…). DanDroid only checks the phone\'s location around the times in their plans, never continuously. "place" is a saved place name; if it isn\'t exactly one saved place, this answers with a question listing the saved places — ask the person. Set sound only if they asked for a sound on reminders.',
+        inputSchema: obj({
+          place: str("Saved place name, e.g. Work"),
+          when: { type: "string", enum: ["arrive", "leave"], description: "Remind when they arrive at the place or when they leave it" },
+          text: str("What to remind them of"),
+          repeat: { type: "string", enum: ["once", "every weekday", "every day"], description: "Default once" },
+          sound: { type: "boolean", description: "Only if the person asked for a sound on reminders" },
+        }, ["place", "when", "text"]),
+      },
+      run: async (_c, i) => {
+        const found = placeReminders.findPlaceByName(String(i.place ?? ""));
+        if ("question" in found) return found.question;
+        try {
+          const r = placeReminders.addPlaceReminder({ place: found.place, when: String(i.when), text: String(i.text ?? ""), repeat: i.repeat, sound: i.sound === true });
+          return JSON.stringify({ ok: true, reminder: show(r) });
+        } catch (e) {
+          if (e instanceof placeReminders.PlaceReminderError) return { text: e.message, isError: true };
+          throw e;
+        }
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "place_reminder_list", description: "The active reminders for arriving at or leaving places.", inputSchema: obj({}) },
+      run: async () => JSON.stringify(placeReminders.listPlaceReminders().map(show), null, 1),
+    },
+    {
+      group: "core",
+      spec: { name: "place_reminder_cancel", description: "Cancel a place reminder by its id (from place_reminder_list).", inputSchema: obj({ id: str("Reminder id") }, ["id"]) },
+      run: async (_c, i) => (placeReminders.cancelPlaceReminder(String(i.id ?? "")) ? "Cancelled." : { text: "There is no active reminder with that id.", isError: true }),
     },
   ];
 }
