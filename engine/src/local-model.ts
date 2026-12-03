@@ -86,6 +86,12 @@ export async function download(input: { id?: string; url?: string; repo?: string
   return { name, url };
 }
 
+/** Copies a model file picked on the phone (content:// link from the phone's file picker) into the model folder. */
+export async function importFile(uri: string) {
+  if (!/^content:\/\//.test(uri)) throw new Error("Pick the file with the phone's file picker.");
+  return bridge<{ ok: boolean; name: string; already?: boolean }>("/local-model/import", { uri });
+}
+
 /** Points the "Local" provider at the phone's model (keeps any other local endpoint you set up as a custom provider). */
 export function useAsProvider(model: string) {
   const alias = model.replace(/\.gguf$/, "");

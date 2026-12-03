@@ -69,6 +69,65 @@ class LocalModel(private val ctx: Context) {
 
     fun cancelDownload() { dlCancel = true }
 
+    /**
+     * Copies a model file the person picked on the phone (e.g. one copied over from a laptop into Downloads) into the
+     * app's model folder, where the runner can load it. Same progress and cancel as a download.
+     */
+    fun importFrom(uriText: String): JSONObject {
+        val uri = android.net.Uri.parse(uriText)
+        require(uri.scheme == "content") { "Pick the file with the phone's file picker." }
+        val cr = ctx.contentResolver
+        var display: String? = null
+        var size = -1L
+        cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                display = c.getString(0)
+                if (!c.isNull(1)) size = c.getLong(1)
+            }
+        }
+        var name = (display ?: "model.gguf").replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(120)
+        if (!name.endsWith(".gguf", ignoreCase = true)) name = name.substringBeforeLast('.') + ".gguf"
+        else name = name.dropLast(5) + ".gguf"
+        val target = file(name)
+        // Only real GGUF files.
+        val magic = ByteArray(4)
+        (cr.openInputStream(uri) ?: throw IllegalStateException("Couldn't open that file.")).use { it.read(magic) }
+        require(String(magic, Charsets.US_ASCII) == "GGUF") { "That file isn't a GGUF model (.gguf)." }
+        if (size > 0 && size > dir.usableSpace - 500L * 1024 * 1024) throw IllegalStateException("Not enough free space to copy it (needs ${size / 1_000_000} MB, ${dir.usableSpace / 1_000_000} MB free).")
+        synchronized(this) {
+            if (dlName != null) throw IllegalStateException("Already downloading ${dlName}.")
+            if (target.exists() && size > 0 && target.length() == size) return JSONObject().put("ok", true).put("name", name).put("already", true)
+            dlName = name; dlDone = 0; dlTotal = size; dlError = null; dlCancel = false
+        }
+        Thread {
+            val part = File(target.path + ".part")
+            try {
+                (cr.openInputStream(uri) ?: throw IllegalStateException("Couldn't open that file.")).use { inp ->
+                    part.outputStream().use { out ->
+                        val buf = ByteArray(1 shl 20)
+                        while (true) {
+                            if (dlCancel) throw IllegalStateException("Cancelled")
+                            val n = inp.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            dlDone += n
+                        }
+                    }
+                }
+                if (size > 0 && part.length() != size) throw IllegalStateException("The copy was incomplete.")
+                target.delete()
+                if (!part.renameTo(target)) throw IllegalStateException("Couldn't save the model.")
+            } catch (e: Exception) {
+                Log.w(TAG, "import failed", e)
+                part.delete()
+                dlError = e.message ?: e.toString()
+            } finally {
+                dlName = null
+            }
+        }.apply { isDaemon = true }.start()
+        return JSONObject().put("ok", true).put("name", name)
+    }
+
     private fun fetch(url: String, target: File) {
         val part = File(target.path + ".part")
         var current = url

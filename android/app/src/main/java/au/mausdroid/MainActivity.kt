@@ -38,6 +38,7 @@ class MainActivity : Activity() {
         private const val DICTATE = 4712
         private const val INSTRUCTION_MIC = 4713
         const val PICK_FILES = 41
+        private const val PICK_MODEL = 4714
     }
 
     private lateinit var web: WebView
@@ -336,6 +337,9 @@ class MainActivity : Activity() {
     private fun jsScan(text: String?, error: String?) = web.evaluateJavascript(
         "window.mausdroidScan && window.mausdroidScan(${if (text == null) "null" else org.json.JSONObject.quote(text)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
 
+    private fun jsModelPicked(uri: String?, error: String?) = web.evaluateJavascript(
+        "window.mausdroidModelPicked && window.mausdroidModelPicked(${if (uri == null) "null" else org.json.JSONObject.quote(uri)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
+
     /** Things the app's screens can ask the phone for. */
     inner class Shell {
         /** Scans a QR code (linking a PC); the text comes back through window.mausdroidScan(text, error). */
@@ -380,6 +384,20 @@ class MainActivity : Activity() {
             instructionDictation.cancel(id)
         }
 
+        /** The phone's file picker for an AI model file (.gguf); the choice comes back through window.mausdroidModelPicked(uri, error). */
+        @JavascriptInterface
+        fun pickModelFile(): Boolean {
+            runOnUiThread {
+                try {
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    @Suppress("DEPRECATION") startActivityForResult(i, PICK_MODEL)
+                } catch (e: Exception) {
+                    jsModelPicked(null, "The file picker couldn't open: ${e.message}")
+                }
+            }
+            return true
+        }
+
         /** Google's speech pop-up; the words come back through window.mausdroidDictation(text, error). */
         @JavascriptInterface
         fun dictate(): Boolean {
@@ -405,6 +423,13 @@ class MainActivity : Activity() {
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             val error = if (resultCode == RESULT_OK || resultCode == RESULT_CANCELED) null else "Speech input failed (code $resultCode)."
             web.evaluateJavascript("window.mausdroidDictation && window.mausdroidDictation(${if (text == null) "null" else org.json.JSONObject.quote(text)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
+            return
+        }
+        if (requestCode == PICK_MODEL) {
+            val uri = if (resultCode == RESULT_OK) data?.data else null
+            // Keep read access so the engine side of the app can copy it (it runs in its own process).
+            uri?.let { runCatching { contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            jsModelPicked(uri?.toString(), null)
             return
         }
         if (requestCode != PICK_FILES) return

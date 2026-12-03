@@ -15,6 +15,11 @@ Settings → AI → **On-phone AI model**, or ask any bot ("download the fast lo
    | Qwen3 0.6B (tiny) | 0.6 GB | 4 GB+ | Very fast, basic only |
 
    Any other `.gguf` file can be added by pasting a Hugging Face or GitHub link.
+
+   **Already have the file?** Download it on a computer, copy the `.gguf` to the phone (e.g. into Downloads over USB),
+   then tap **Load a model file from this phone** and pick it. DanDroid copies it into its own storage (so it needs that
+   much free space; delete the original afterwards). Only real GGUF files are accepted. Keep the file's original name and
+   it shows up as that model in the list above.
 2. **Use this model.** It loads in about 10–60 seconds. Then it's the **"On this phone"** provider: pick it for a bot, or put it in the fallback order.
 3. **Stop** it when you don't need it, to free the memory. If it was running, it starts again after DanDroid restarts or updates.
 
