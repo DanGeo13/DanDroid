@@ -7,6 +7,7 @@ How the features in [EXPANSION-PLAN.md](EXPANSION-PLAN.md) and the concept scree
 - **Driving uses TomTom, not Google.** TomTom's free tier needs no credit card. DanDroid uses the TomTom Routing API (live-traffic travel times, `departAt`/`arriveAt`, and a second call with `avoid=tollRoads` for the no-toll comparison) and TomTom Search for turning venues into coordinates. A button still opens the route in Google Maps for turn-by-turn directions. This replaces the Google Routes API in EXPANSION-PLAN.md.
 - **Sydney public transport uses Transport for NSW Open Data** (free key): Trip Planner, departures and service alerts.
 - **Weather uses the Bureau of Meteorology NSW warnings feed** (no key; personal, non-commercial use with attribution).
+- **Bottom bar: Home · Today · Journeys · Talk · Saved** (Talk stays; Tracker via Today; Alerts via the bell).
 - **Delivery is stage by stage.** Each stage is its own pull request to `main` with tests and phone-size screenshots (light and dark). Dan merges it, it's released, Dan tries it on the phone, then the next stage starts.
 
 ## Rules for every stage
@@ -23,7 +24,7 @@ How the features in [EXPANSION-PLAN.md](EXPANSION-PLAN.md) and the concept scree
 
 Payday tracker, bills and maintenance, savings, bill reminders, My AMP payment handoff (approval, then open My AMP; never marks paid by itself), Today (first version), Arrange a time with calendar checks, verified Google Calendar sync for approved appointments, Reply Desk drafts and reminders, Morning Brief commitments.
 
-## Stage 2: Places and weather
+## Stage 2: Places and weather (delivered in engine 0.17.7)
 
 - **Places:** saved places with aliases (Home, School, …) and buffers; expected locations for today and tomorrow from accepted calendar events and their venues, with a confidence level; "Venue to confirm" when an event's location is ambiguous; one-time "Check location once" through the existing permission flow (no background tracking).
 - **Weather:** BoM NSW warnings matched to the places *and* times in your plans; a Weather screen (warning, related plans, checked time, expiry, link to the official warning); stale or failed checks shown as unknown; one alert per warning per plan.
@@ -45,7 +46,7 @@ Payday tracker, bills and maintenance, savings, bill reminders, My AMP payment h
 - **Voice recap:** "Capture what I need to do" → speak → review suggestions (task, calendar change), with clarification when a meeting or date is ambiguous. On-device transcription by default.
 - **Escalation:** one bump per item at a clear action window, capped, quiet hours respected.
 - **Today, full version:** next action band (leave-by, bill needing OK), Today and This week lists, Plan & capture, Coming up.
-- **Navigation (decision for Dan at this stage):** the concept bar is Home · Today · Tracker · Journeys · Alerts, which drops **Talk** (the one-tap hands-free call). Proposed instead: **Home · Today · Journeys · Talk · Saved**, with Tracker reached from Today and Alerts from the bell. Decided with Dan through Impeccable before building.
+- **Navigation (decided by Dan):** the bottom bar becomes **Home · Today · Journeys · Talk · Saved**. Talk (the one-tap hands-free call) stays; Tracker is reached from Today and Alerts from the bell in the header. Built with Impeccable and recorded in DESIGN.md.
 
 ## Stage 5: Live meeting notes
 
