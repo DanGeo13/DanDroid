@@ -1,0 +1,51 @@
+# On-phone voice (Phase 8, steps C and D)
+
+DanDroid can now listen and speak with its own speech models, running inside the app. Nothing is sent anywhere,
+it works offline and it's free. It's **off by default**: the phone's own recognizer and voices are used until you
+switch these on in **Settings → Voice → On-phone voice** (or ask any bot, e.g. "use the offline voice").
+
+## What's in it
+
+| Part | Model | Download | Notes |
+|---|---|---|---|
+| Listening | Moonshine Tiny (English, int8) | 108 MB | Hears the whole sentence after you stop talking |
+| Voice detection | Silero VAD | 0.6 MB | Comes with Listening; decides when you've stopped |
+| Voice | Kokoro (int8, 11 voices) | 103 MB | Most natural |
+| Voice | Kitten Nano (8 voices) | 27 MB | Smallest |
+| Voice | Piper Amy | 67 MB | Quickest |
+
+All run with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) v1.12.30 (Apache-2.0). Its two native libraries
+(`libsherpa-onnx-jni.so`, `libonnxruntime.so`, 24 MB together) are fetched by `scripts/fetch-sherpa.sh` with a pinned
+SHA-256. Its Kotlin API files are copied unchanged into `android/app/src/main/java/com/k2fsa/sherpa/onnx/`.
+
+Models come from sherpa-onnx's GitHub releases only. The app checks every download against a fixed SHA-256
+(in `LocalVoice.kt`) and throws away anything that doesn't match. Unpacking refuses any file path outside the
+model's folder.
+
+## How it fits
+
+- **Listening:** `voice.listenEngine` = `"phone"` (default) or `"local"`. The engine passes it to the app's
+  `/voice/listen`. On calls, DanDroid's recognizer is tried first when chosen. If it has a problem (other than
+  "heard nothing"), the app uses the phone's speech service straight away, and the reply says `fallback`.
+- **Speaking:** the on-phone voices show up as voice engines `dandroid-kokoro`, `dandroid-kitten`,
+  `dandroid-piper`, so the usual Voice engine and Voice pickers choose them. They're used for replies read aloud,
+  calls, reactions ("mm-hmm") and podcasts. If one fails, the phone's default voice says it instead.
+- **Any bot or the Improver:** the `local_voice` tool (status, download, use_listen, use_voice, use_phone_listen,
+  use_phone_voice, delete). Downloads and deletes are flagged in the reply, not blocked.
+- **Routes:** app `/local-voice/{status,download,cancel,delete}`; engine `/api/local-voice/*`.
+
+## Differences from the plan
+
+- Settings instead of feature flags (`voice.streamingStt`, `voice.ttsTier`): the choice already lives in Voice
+  settings, and it's still off by default.
+- Failure goes straight to the phone's own voice, not Piper first.
+- No live partial words yet (step B). Moonshine in sherpa-onnx is sentence-based, so steps G (early work on
+  partials) and F (learned turn detection) still wait for a streaming recognizer.
+
+## Tested
+
+- The exact model files and settings used by the app were run with sherpa-onnx 1.12.30 on Linux. Each voice said
+  "Remind me to call the dentist tomorrow at nine." Silero heard speech, and Moonshine wrote it back word for word
+  for all three voices (Piper 0.2 s, Kitten 0.9 s, Kokoro 2.3 s to speak it on the test computer).
+- The APK builds with the libraries. `engine/test/local-voice.test.mjs` covers the engine side with a pretend phone.
+- **Not yet tried on a real phone.** The first time, check: download Listening, switch it on, say something to a bot.

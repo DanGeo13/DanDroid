@@ -28,9 +28,10 @@ class BridgeServer(
     private val browser: BackgroundBrowser get() = browserProvider()
     private val voice by lazy { Voice(ctx) }
     private val localModel by lazy { LocalModel(ctx) }
+    private val localVoice by lazy { LocalVoice(ctx) }
     private val watch by lazy { VoiceWatch(ctx, voice) }
     private val recorder by lazy { VoiceRecorder(ctx) }
-    private val phraseSynth by lazy { TtsPhraseSynth(ctx, VoiceRecorder(ctx)) }
+    private val phraseSynth by lazy { TtsPhraseSynth(ctx, VoiceRecorder(ctx), localVoice) }
     @Volatile private var lastStopped: SpeechPlayer.Tag? = null
     /** Live replies and podcasts: phrases, pauses and reactions in one cancellable queue. */
     private val player by lazy {
@@ -102,28 +103,43 @@ class BridgeServer(
                 "/local-model/start" -> ok(localModel.start(body.getString("name"), body.optInt("contextSize", 4096), body.optInt("threads", 0)))
                 "/local-model/stop" -> ok(localModel.stop())
                 "/local-model/delete" -> ok(localModel.delete(body.getString("name")))
+                "/local-voice/status" -> ok(localVoice.status())
+                "/local-voice/download" -> ok(localVoice.download(body.getString("id")))
+                "/local-voice/cancel" -> { localVoice.cancelDownload(); ok() }
+                "/local-voice/delete" -> ok(localVoice.delete(body.getString("id")))
                 "/engine/ready" -> { hooks.engineReady(body.optString("version")); ok() }
                 "/busy" -> { hooks.setBusy(body.optBoolean("busy")); ok() }
                 "/voice/listen" -> {
                     // The microphone can only be used by one listener: stop the interruption watcher first.
                     watch.stop()
                     if (body.has("service")) voice.chosen = body.optString("service").takeIf { it.isNotBlank() }?.let { android.content.ComponentName.unflattenFromString(it) }
-                    val (text, error, code) = voice.listenBlocking(body.optLong("timeoutSec", 45), body.optLong("silenceMs", 0))
+                    // DanDroid's own on-phone recognizer when chosen; any problem (not "didn't hear anything") falls back to the phone's.
+                    var fellBack: String? = null
+                    var heard: Triple<String?, String?, Int>? = null
+                    if (body.optString("listenEngine") == "local") {
+                        voice.beginQuiet()
+                        val r = try { localVoice.listen(body.optLong("timeoutSec", 45), body.optLong("silenceMs", 0)) } finally { voice.endQuiet() }
+                        if (r.first != null || r.third == android.speech.SpeechRecognizer.ERROR_NO_MATCH || r.third == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) heard = r
+                        else fellBack = r.second
+                    }
+                    val (text, error, code) = heard ?: voice.listenBlocking(body.optLong("timeoutSec", 45), body.optLong("silenceMs", 0))
                     val missed = code == android.speech.SpeechRecognizer.ERROR_NO_MATCH || code == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                     when {
-                        text != null -> ok(JSONObject().put("text", text))
-                        missed -> ok(JSONObject().put("text", "").put("missed", true))
+                        text != null -> ok(JSONObject().put("text", text).put("by", if (heard != null) "local" else "phone").apply { fellBack?.let { put("fallback", it) } })
+                        missed -> ok(JSONObject().put("text", "").put("missed", true).apply { fellBack?.let { put("fallback", it) } })
                         body.optBoolean("soft") -> ok(JSONObject().put("text", "").put("error", error ?: "No speech").put("code", code))
                         else -> err(Response.Status.BAD_REQUEST, error ?: "No speech")
                     }
                 }
                 "/voice/speak" -> {
+                    if (localSpeak(body, flush = true, wait = body.optBoolean("wait"))) return ok()
                     configureVoice(body)
                     if (body.optBoolean("wait")) voice.speakBlocking(body.optString("text"), body.optDouble("rate", 1.0).toFloat())
                     else voice.speak(body.optString("text"), body.optDouble("rate", 1.0).toFloat())
                     ok()
                 }
                 "/voice/say" -> {
+                    if (localSpeak(body, flush = body.optBoolean("flush"), wait = false)) return ok()
                     configureVoice(body)
                     if (body.optBoolean("flush")) voice.stopSpeaking()
                     voice.say(body.optString("text"), body.optDouble("rate", 1.0).toFloat())
@@ -140,7 +156,11 @@ class BridgeServer(
                     val out = java.io.File(body.getString("out"))
                     // Only into DanDroid's own storage.
                     if (!out.canonicalPath.startsWith(ctx.filesDir.parentFile!!.canonicalPath)) return err(Response.Status.FORBIDDEN, "Not allowed there")
-                    var size = recorder.record(body.getString("text"), body.optString("engine"), body.optString("voice"), body.optDouble("pitch", 1.0).toFloat(), body.optDouble("rate", 1.0).toFloat(), out)
+                    val localWav = if (LocalVoice.isLocalEngine(body.optString("engine"))) runCatching { localVoice.synth(body.getString("text"), speechVoice(body)) }.getOrNull() else null
+                    var size = if (localWav != null) { out.parentFile?.mkdirs(); out.writeBytes(SpeechPlayer.writeWav(localWav)); out.length() }
+                        // Not an on-phone voice, or it failed: the phone's own engine (its default voice if the on-phone one failed).
+                        else if (LocalVoice.isLocalEngine(body.optString("engine"))) recorder.record(body.getString("text"), "", "", body.optDouble("pitch", 1.0).toFloat(), body.optDouble("rate", 1.0).toFloat(), out)
+                        else recorder.record(body.getString("text"), body.optString("engine"), body.optString("voice"), body.optDouble("pitch", 1.0).toFloat(), body.optDouble("rate", 1.0).toFloat(), out)
                     // A delivery cue for this phrase: speed and pitch changed independently (Sonic).
                     val sr = body.optDouble("sonicRate", 1.0).toFloat()
                     val sp = body.optDouble("sonicPitch", 1.0).toFloat()
@@ -253,11 +273,11 @@ class BridgeServer(
                     }
                     ok(JSONObject().put("heard", heard.toString()).put("speechMs", speech.samples.size * 1000L / speech.rate).put("audioMs", audio.samples.size * 1000L / audio.rate).apply { if (problem != null) put("error", problem) })
                 }
-                "/voice/engines" -> ok(JSONObject().put("engines", voice.engines()))
-                "/voice/voices" -> ok(voice.voices(body.optString("engine").takeIf { it.isNotBlank() }))
+                "/voice/engines" -> ok(JSONObject().put("engines", voice.engines().also { a -> val l = localVoice.engines(); for (i in 0 until l.length()) a.put(l.get(i)) }))
+                "/voice/voices" -> if (LocalVoice.isLocalEngine(body.optString("engine"))) ok(localVoice.voices(body.optString("engine"))) else ok(voice.voices(body.optString("engine").takeIf { it.isNotBlank() }))
                 "/call/ring" -> { CallRinger.ring(ctx, body.getString("callId"), body.optString("name", "Maus"), body.optString("emoji", "🐭"), body.optString("reason")); ok() }
                 "/call/stop-ring" -> { CallRinger.stop(ctx); ok() }
-                "/voice/stop" -> { voice.stopSpeaking(); player.stop()?.let { lastStopped = it }; voice.stopListening(); watch.stop(); ok() }
+                "/voice/stop" -> { voice.stopSpeaking(); player.stop()?.let { lastStopped = it }; voice.stopListening(); localVoice.stopListening(); watch.stop(); ok() }
                 "/location/get" -> ok(DeviceLocation.get(ctx, body.optLong("maxAgeMs", 120_000), body.optLong("timeoutMs", 20_000)))
                 "/location/permission" -> ok(JSONObject().put("permission", DeviceLocation.permissionState(ctx)))
                 "/device/info" -> ok(DeviceSettings.info(ctx))
@@ -287,6 +307,19 @@ class BridgeServer(
     }
 
     /** Voice engine, voice and pitch chosen in Settings (sent with each request). */
+    /** /voice/speak and /voice/say with an on-phone voice: through the speech player. False = not an on-phone voice. */
+    private fun localSpeak(body: JSONObject, flush: Boolean, wait: Boolean): Boolean {
+        if (!LocalVoice.isLocalEngine(body.optString("engine"))) return false
+        val text = body.optString("text").takeIf { it.isNotBlank() } ?: return true
+        player.enqueue(listOf(SpeechPlayer.Item.Speech(text, body.optDouble("rate", 1.0).toFloat())), speechVoice(body).copy(rate = 1f), flush)
+        if (wait) {
+            val until = System.currentTimeMillis() + 120_000
+            Thread.sleep(150)
+            while (player.isSpeaking() && System.currentTimeMillis() < until) Thread.sleep(100)
+        }
+        return true
+    }
+
     private fun configureVoice(body: JSONObject) {
         if (body.has("engine") || body.has("voice") || body.has("pitch"))
             voice.configure(body.optString("engine"), body.optString("voice").takeIf { it.isNotBlank() }, body.optDouble("pitch", 1.0).toFloat())

@@ -1,0 +1,371 @@
+package au.mausdroid
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.speech.SpeechRecognizer
+import android.util.Log
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKittenModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.Vad
+import com.k2fsa.sherpa.onnx.VadModelConfig
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * DanDroid's on-phone voice (sherpa-onnx, built into the app): speech recognition with Moonshine + Silero voice
+ * detection, and voices with Piper, Kokoro or Kitten. Everything runs on the phone; nothing is sent anywhere.
+ * Models are downloaded only when asked, from the pinned sherpa-onnx GitHub releases, and checked against a
+ * fixed SHA-256 before use. If anything here fails, the caller falls back to the phone's own speech.
+ */
+class LocalVoice(private val ctx: Context) {
+    data class Model(val id: String, val kind: String, val label: String, val url: String, val sha256: String, val bytes: Long, val folder: String?)
+
+    companion object {
+        const val TAG = "MausLocalVoice"
+        private const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+        // Same hosts as the on-phone AI model (GitHub release downloads redirect to these).
+        private val ALLOWED_HOSTS = Regex("""^(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)$""")
+        val CATALOG = listOf(
+            Model("silero-vad", "vad", "Voice detection (Silero)", "$BASE/asr-models/silero_vad.onnx",
+                "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6", 643_854, null),
+            Model("moonshine-tiny-en", "stt", "Speech recognition: Moonshine Tiny (English)", "$BASE/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2",
+                "d5fe6ec4334fef36255b2a4010412cad4c007e33103fec62fb5d17cad88086f2", 107_600_538, "sherpa-onnx-moonshine-tiny-en-int8"),
+            Model("piper-amy", "tts", "Voice: Piper Amy (US English, small)", "$BASE/tts-models/vits-piper-en_US-amy-low.tar.bz2",
+                "c70f5284a09a7fd4ed203b39b2ff51cac1432b422b852eb647b481dade3cf639", 67_095_344, "vits-piper-en_US-amy-low"),
+            Model("kitten-nano-en", "tts", "Voices: Kitten Nano (English, 8 voices, smallest)", "$BASE/tts-models/kitten-nano-en-v0_1-fp16.tar.bz2",
+                "f35dac93754fe2ac97c66e1f468311d0d2130f7f0f5a89bfa1197e09a0cbdec5", 26_855_312, "kitten-nano-en-v0_1-fp16"),
+            Model("kokoro-en", "tts", "Voices: Kokoro (English, 11 voices, most natural)", "$BASE/tts-models/kokoro-int8-en-v0_19.tar.bz2",
+                "c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd", 103_248_205, "kokoro-int8-en-v0_19"),
+        )
+        /** The voice "engine" names the rest of DanDroid uses for these voices. */
+        val ENGINES = mapOf("dandroid-piper" to "piper-amy", "dandroid-kitten" to "kitten-nano-en", "dandroid-kokoro" to "kokoro-en")
+        private val VOICES = mapOf(
+            "kokoro-en" to listOf("af", "af_bella", "af_nicole", "af_sarah", "af_sky", "am_adam", "am_michael", "bf_emma", "bf_isabella", "bm_george", "bm_lewis"),
+            "kitten-nano-en" to listOf("expr-voice-2-m", "expr-voice-2-f", "expr-voice-3-m", "expr-voice-3-f", "expr-voice-4-m", "expr-voice-4-f", "expr-voice-5-m", "expr-voice-5-f"),
+            "piper-amy" to listOf("amy"),
+        )
+        fun isLocalEngine(engine: String?) = engine != null && engine in ENGINES
+    }
+
+    private val dir = File(ctx.filesDir, "voice").apply { mkdirs() }
+
+    // One download at a time.
+    @Volatile private var dlId: String? = null
+    @Volatile private var dlDone = 0L
+    @Volatile private var dlTotal = -1L
+    @Volatile private var dlCancel = false
+    private val errors = mutableMapOf<String, String>()
+    @Volatile private var lastListenError: String? = null
+    @Volatile private var lastSpeakError: String? = null
+
+    private val libraryOk: Boolean by lazy {
+        try { System.loadLibrary("sherpa-onnx-jni"); true } catch (t: Throwable) { Log.w(TAG, "speech library missing", t); false }
+    }
+
+    private fun model(id: String) = CATALOG.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Unknown voice model $id.")
+    private fun target(m: Model) = if (m.folder != null) File(dir, m.id) else File(dir, "${m.id}.onnx")
+    fun installed(id: String) = target(model(id)).exists()
+
+    fun status(): JSONObject {
+        val models = JSONArray()
+        for (m in CATALOG) {
+            models.put(JSONObject().put("id", m.id).put("kind", m.kind).put("label", m.label).put("bytes", m.bytes)
+                .put("installed", target(m).exists()).put("downloading", dlId == m.id)
+                .apply { synchronized(errors) { errors[m.id] }?.let { put("error", it) } })
+        }
+        return JSONObject()
+            .put("library", libraryOk)
+            .put("models", models)
+            .put("listenReady", libraryOk && installed("silero-vad") && installed("moonshine-tiny-en"))
+            .put("engines", engines())
+            .put("download", dlId?.let { JSONObject().put("id", it).put("done", dlDone).put("total", dlTotal) } ?: JSONObject.NULL)
+            .put("freeBytes", dir.usableSpace)
+            .apply { lastListenError?.let { put("lastListenError", it) }; lastSpeakError?.let { put("lastSpeakError", it) } }
+    }
+
+    /** Downloads a model; speech recognition also brings the voice detector it needs. */
+    fun download(id: String): JSONObject {
+        val wanted = listOf(model(id)) + (if (model(id).kind == "stt") listOf(model("silero-vad")) else emptyList())
+        val todo = wanted.filter { !target(it).exists() }
+        if (todo.isEmpty()) return JSONObject().put("ok", true).put("already", true)
+        synchronized(this) {
+            if (dlId != null) throw IllegalStateException("Already downloading $dlId.")
+            dlId = todo.first().id; dlCancel = false
+        }
+        Thread {
+            try {
+                for (m in todo) {
+                    dlId = m.id
+                    synchronized(errors) { errors.remove(m.id) }
+                    try { install(m) } catch (e: Exception) {
+                        Log.w(TAG, "download ${m.id} failed", e)
+                        synchronized(errors) { errors[m.id] = e.message ?: e.toString() }
+                        break
+                    }
+                }
+            } finally { dlId = null }
+        }.apply { isDaemon = true }.start()
+        return JSONObject().put("ok", true)
+    }
+
+    fun cancelDownload() { dlCancel = true }
+
+    fun delete(id: String): JSONObject {
+        val m = model(id)
+        if (m.kind == "stt" || m.kind == "vad") synchronized(sttLock) { recognizer?.release(); recognizer = null }
+        synchronized(ttsLock) { ENGINES.filterValues { it == id }.keys.forEach { ttsCache.remove(it)?.release() } }
+        target(m).deleteRecursively()
+        File(dir, "${m.id}.part").delete()
+        return JSONObject().put("ok", true)
+    }
+
+    private fun install(m: Model) {
+        val part = File(dir, "${m.id}.part")
+        fetch(m.url, part, m.bytes)
+        val sum = MessageDigest.getInstance("SHA-256").let { md ->
+            part.inputStream().use { inp -> val buf = ByteArray(1 shl 16); while (true) { val n = inp.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
+        if (sum != m.sha256) { part.delete(); throw IllegalStateException("The download didn't match its fingerprint, so it was thrown away.") }
+        if (m.folder == null) { if (!part.renameTo(target(m))) throw IllegalStateException("Couldn't save ${m.id}."); return }
+        val tmp = File(dir, "${m.id}.unpack").apply { deleteRecursively(); mkdirs() }
+        val root = tmp.canonicalPath + File.separator
+        TarArchiveInputStream(BZip2CompressorInputStream(part.inputStream().buffered())).use { tar ->
+            while (true) {
+                if (dlCancel) throw IllegalStateException("Cancelled")
+                val e = tar.nextEntry ?: break
+                if (e.name.contains("/test_wavs/") || e.isSymbolicLink || e.isLink) continue
+                val out = File(tmp, e.name)
+                // Never outside the folder.
+                if (!out.canonicalPath.startsWith(root)) throw IllegalStateException("Bad file name in the download.")
+                if (e.isDirectory) { out.mkdirs(); continue }
+                out.parentFile?.mkdirs()
+                out.outputStream().use { tar.copyTo(it) }
+            }
+        }
+        val inner = File(tmp, m.folder)
+        if (!inner.isDirectory) throw IllegalStateException("The download wasn't laid out as expected.")
+        target(m).deleteRecursively()
+        if (!inner.renameTo(target(m))) throw IllegalStateException("Couldn't save ${m.id}.")
+        tmp.deleteRecursively()
+        part.delete()
+    }
+
+    private fun fetch(url: String, part: File, expected: Long) {
+        var current = url
+        var hops = 0
+        while (true) {
+            val have = if (part.exists()) part.length() else 0L
+            if (have == expected) return
+            val c = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                setRequestProperty("User-Agent", "DanDroid")
+                if (have > 0) setRequestProperty("Range", "bytes=$have-")
+            }
+            val code = c.responseCode
+            if (code in 300..399) {
+                val next = URL(URL(current), c.getHeaderField("Location") ?: throw IllegalStateException("Redirect without a location"))
+                c.disconnect()
+                require(next.protocol == "https" && ALLOWED_HOSTS.matches(next.host)) { "The download redirected to ${next.host}, which isn't allowed." }
+                current = next.toString()
+                if (++hops > 8) throw IllegalStateException("Too many redirects")
+                continue
+            }
+            if (code != 200 && code != 206) throw IllegalStateException("HTTP $code")
+            val append = code == 206
+            dlTotal = expected
+            dlDone = if (append) have else 0
+            if (expected - dlDone > dir.usableSpace - 300L * 1024 * 1024) throw IllegalStateException("Not enough free space.")
+            RandomAccessFile(part, "rw").use { out ->
+                if (append) out.seek(have) else out.setLength(0)
+                c.inputStream.use { inp ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        if (dlCancel) throw IllegalStateException("Cancelled")
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        dlDone += n
+                    }
+                }
+            }
+            return
+        }
+    }
+
+    // ---- Listening ----
+
+    private val sttLock = Any()
+    private val ttsLock = Any()
+    private var recognizer: OfflineRecognizer? = null
+    @Volatile private var stopRequested = false
+
+    private fun threads() = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+
+    private fun recognizerFor(): OfflineRecognizer {
+        recognizer?.let { return it }
+        val d = target(model("moonshine-tiny-en"))
+        val cfg = OfflineRecognizerConfig(
+            modelConfig = OfflineModelConfig(
+                moonshine = OfflineMoonshineModelConfig(
+                    preprocessor = File(d, "preprocess.onnx").path,
+                    encoder = File(d, "encode.int8.onnx").path,
+                    uncachedDecoder = File(d, "uncached_decode.int8.onnx").path,
+                    cachedDecoder = File(d, "cached_decode.int8.onnx").path,
+                ),
+                tokens = File(d, "tokens.txt").path,
+                numThreads = threads(),
+            ),
+        )
+        return OfflineRecognizer(null, cfg).also { recognizer = it }
+    }
+
+    private fun newVad() = Vad(null, VadModelConfig(
+        sileroVadModelConfig = SileroVadModelConfig(model = target(model("silero-vad")).path, minSilenceDuration = 0.3f, minSpeechDuration = 0.2f, maxSpeechDuration = 30f),
+        sampleRate = 16000, numThreads = 1,
+    ))
+
+    fun stopListening() { stopRequested = true }
+
+    /**
+     * Listens on the microphone until you stop talking (silenceMs of quiet after speech, at least 700 ms) or
+     * timeoutSec passes with no speech. Same result shape as the phone's recognizer: text, error, error code.
+     */
+    @SuppressLint("MissingPermission")
+    fun listen(timeoutSec: Long, silenceMs: Long): Triple<String?, String?, Int> {
+        if (!libraryOk) return Triple(null, "This app version has no on-phone speech library.", -100)
+        if (!installed("silero-vad") || !installed("moonshine-tiny-en")) return Triple(null, "Download the on-phone speech recognition first.", -101)
+        if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            return Triple(null, "DanDroid needs microphone permission.", SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+        stopRequested = false
+        val rate = 16000
+        val chunk = 512
+        val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, chunk * 8))
+        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return fail("The microphone is busy.", SpeechRecognizer.ERROR_AUDIO) }
+        val vad = try { newVad() } catch (t: Throwable) { rec.release(); return fail("Voice detection didn't start: ${t.message}", -102) }
+        val quietNeeded = maxOf(700L, silenceMs) * rate / 1000
+        val preRoll = rate / 2 // keep half a second before speech starts, so the first word isn't cut
+        val history = ArrayDeque<FloatArray>()
+        val heard = ArrayList<FloatArray>()
+        var started = false
+        var quiet = 0L
+        var total = 0L
+        val deadline = System.currentTimeMillis() + timeoutSec * 1000
+        val maxSamples = 30L * rate
+        try {
+            rec.startRecording()
+            val shorts = ShortArray(chunk)
+            while (!stopRequested) {
+                val n = rec.read(shorts, 0, chunk)
+                if (n <= 0) return fail("The microphone stopped.", SpeechRecognizer.ERROR_AUDIO)
+                val f = FloatArray(n) { shorts[it] / 32768f }
+                vad.acceptWaveform(f)
+                val speaking = vad.isSpeechDetected()
+                if (!started) {
+                    history.addLast(f)
+                    while (history.sumOf { it.size } > preRoll) history.removeFirst()
+                    if (speaking) { started = true; heard.addAll(history); history.clear() }
+                    else if (System.currentTimeMillis() > deadline) break
+                } else {
+                    heard.add(f)
+                    total += n
+                    quiet = if (speaking) 0 else quiet + n
+                    if (quiet >= quietNeeded || total >= maxSamples) break
+                }
+            }
+        } catch (t: Throwable) {
+            return fail("Listening failed: ${t.message}", -103)
+        } finally {
+            runCatching { rec.stop() }
+            rec.release()
+            vad.release()
+        }
+        if (!started) return Triple(null, "No speech", SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        val audio = FloatArray(heard.sumOf { it.size }).also { out -> var i = 0; for (a in heard) { a.copyInto(out, i); i += a.size } }
+        return try {
+            val text = synchronized(sttLock) {
+                val r = recognizerFor()
+                val s = r.createStream()
+                try { s.acceptWaveform(audio, rate); r.decode(s); r.getResult(s).text.trim() } finally { s.release() }
+            }
+            lastListenError = null
+            if (text.isBlank()) Triple(null, "Didn't catch that", SpeechRecognizer.ERROR_NO_MATCH) else Triple(text, null, 0)
+        } catch (t: Throwable) {
+            fail("Recognition failed: ${t.message}", -104)
+        }
+    }
+
+    private fun fail(msg: String, code: Int): Triple<String?, String?, Int> { lastListenError = msg; return Triple(null, msg, code) }
+
+    // ---- Speaking ----
+
+    private val ttsCache = mutableMapOf<String, OfflineTts>()
+
+    fun engines(): JSONArray = JSONArray().apply {
+        for ((name, id) in ENGINES) if (target(model(id)).exists()) put(JSONObject().put("name", name).put("label", "On this phone: " + model(id).label.substringAfter(": ")).put("local", true))
+    }
+
+    fun voices(engine: String): JSONObject {
+        val id = ENGINES[engine] ?: throw IllegalArgumentException("Not an on-phone voice: $engine")
+        val list = JSONArray()
+        for (v in VOICES[id] ?: emptyList()) list.put(JSONObject().put("name", v).put("locale", if (v.startsWith("b")) "en-GB" else "en-US").put("network", false).put("quality", 400).put("notInstalled", !installed(id)))
+        return JSONObject().put("engine", engine).put("ready", libraryOk && installed(id)).put("voices", list)
+    }
+
+    private fun ttsFor(engine: String): OfflineTts {
+        ttsCache[engine]?.let { return it }
+        val id = ENGINES[engine] ?: throw IllegalArgumentException("Not an on-phone voice: $engine")
+        val d = target(model(id))
+        if (!d.isDirectory) throw IllegalStateException("Download ${model(id).label} first.")
+        val espeak = File(d, "espeak-ng-data").path
+        val tokens = File(d, "tokens.txt").path
+        val mc = when (id) {
+            "piper-amy" -> OfflineTtsModelConfig(vits = OfflineTtsVitsModelConfig(model = File(d, "en_US-amy-low.onnx").path, tokens = tokens, dataDir = espeak), numThreads = threads())
+            "kitten-nano-en" -> OfflineTtsModelConfig(kitten = OfflineTtsKittenModelConfig(model = File(d, "model.fp16.onnx").path, voices = File(d, "voices.bin").path, tokens = tokens, dataDir = espeak), numThreads = threads())
+            else -> OfflineTtsModelConfig(kokoro = OfflineTtsKokoroModelConfig(model = File(d, "model.int8.onnx").path, voices = File(d, "voices.bin").path, tokens = tokens, dataDir = espeak), numThreads = threads())
+        }
+        return OfflineTts(null, OfflineTtsConfig(model = mc)).also { ttsCache[engine] = it }
+    }
+
+    /** Speaks text with an on-phone voice into 16-bit samples (throws on any problem, so callers can fall back). */
+    fun synth(text: String, voice: SpeechPlayer.Voice): SpeechPlayer.Pcm {
+        val engine = voice.engine ?: throw IllegalArgumentException("No on-phone voice chosen")
+        if (!libraryOk) throw IllegalStateException("This app version has no on-phone speech library.")
+        try {
+            val audio = synchronized(ttsLock) {
+                val tts = ttsFor(engine)
+                val names = VOICES[ENGINES[engine]] ?: emptyList()
+                val sid = names.indexOf(voice.name).coerceAtLeast(0).coerceAtMost(maxOf(0, tts.numSpeakers() - 1))
+                tts.generate(text, sid, voice.rate.coerceIn(0.5f, 2f))
+            }
+            val pcm = SpeechPlayer.Pcm(audio.sampleRate, ShortArray(audio.samples.size) { (audio.samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() })
+            lastSpeakError = null
+            return if (voice.pitch != 1f) SpeechPlayer.applySonic(pcm, 1f, voice.pitch) else pcm
+        } catch (t: Throwable) {
+            lastSpeakError = t.message ?: t.toString()
+            throw IllegalStateException(lastSpeakError, t)
+        }
+    }
+}
