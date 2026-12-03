@@ -13,6 +13,15 @@ Settings → AI → **On-phone AI model**, or ask any bot ("download the fast lo
    | Qwen3 4B (smarter) | 2.5 GB | 8 GB+ | Better reasoning and tool use; slower |
    | Gemma 3 4B | 2.5 GB | 8 GB+ | Writing |
    | Qwen3 0.6B (tiny) | 0.6 GB | 4 GB+ | Very fast, basic only |
+   | Gemma 4 E4B abliterated (uncensored) | 5.3 GB | 12 GB+ | Answers what cloud models refuse; the Phase 9 coding fallback |
+   | Qwen3.5 4B abliterated (uncensored) | 2.7 GB | 8 GB+ | The same, smaller and quicker |
+   | Qwen3 0.6B heretic (uncensored, tiny) | 0.6 GB | 4 GB+ | The same, very fast, basic only |
+
+   **Abliterated models** are community builds (huihui-ai, DavidAU; quantised by mradermacher) of the official models with
+   their refusal behaviour removed. They answer things Claude or ChatGPT turn down, so they suit the Phase 9 plan's
+   "fall back to the phone when a cloud model refuses". Concerns: they're not from Google or Alibaba; they have no
+   built-in guardrails, so check what they say; they're a little less accurate than the originals; and what they write
+   is your responsibility. Like every model here they run only on the phone, and model files are data, not programs.
 
    Any other `.gguf` file can be added by pasting a Hugging Face or GitHub link.
 

@@ -38,6 +38,10 @@ test("local model: catalog download, custom Hugging Face link, start makes it th
     const st0 = (await e.call("/api/local-model")).data;
     assert.equal(st0.available, true);
     assert.ok(st0.catalog.some((c) => c.id === "qwen3-1.7b"));
+    // The abliterated (uncensored) builds the Phase 9 plan names are choices too.
+    const ab = st0.catalog.find((c) => c.id === "gemma4-e4b-abliterated");
+    assert.equal(ab.repo, "mradermacher/Huihui-gemma-4-E4B-it-abliterated-GGUF");
+    assert.ok(st0.catalog.some((c) => c.id === "qwen3-0.6b-heretic"));
 
     // Catalog pick → the official Hugging Face file.
     const d = await e.call("/api/local-model/download", "POST", { id: "qwen3-1.7b" });
