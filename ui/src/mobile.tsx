@@ -45,10 +45,13 @@ export function Sheet({ title, onClose, children, gestures = true }: { title: st
 export function SwipeRow({ children, onRight, onLeft, rightLabel, leftLabel, enabled }: { children: ComponentChildren; onRight?: () => void; onLeft?: () => void; rightLabel: string; leftLabel: string; enabled: boolean }) {
   const [dx, setDx] = useState(0);
   const start = useRef<{ x: number; y: number; w: number; locked?: "x" | "y" } | null>(null);
+  // The latest distance, read on release: the rendered dx can lag a frame behind on a busy phone.
+  const last = useRef(0);
   if (!enabled) return <div class="swipe-row">{children}</div>;
   const down = (e: PointerEvent) => {
     if ((e.target as HTMLElement).closest("button, input, textarea, select, a")) return;
     start.current = { x: e.clientX, y: e.clientY, w: (e.currentTarget as HTMLElement).offsetWidth };
+    last.current = 0;
   };
   const move = (e: PointerEvent) => {
     const s = start.current;
@@ -56,15 +59,17 @@ export function SwipeRow({ children, onRight, onLeft, rightLabel, leftLabel, ena
     const x = e.clientX - s.x;
     const y = e.clientY - s.y;
     if (!s.locked && Math.abs(x) + Math.abs(y) > 10) s.locked = Math.abs(x) > Math.abs(y) ? "x" : "y";
-    if (s.locked === "x") setDx(Math.max(onLeft ? -s.w : 0, Math.min(onRight ? s.w : 0, x)));
+    if (s.locked === "x") setDx((last.current = Math.max(onLeft ? -s.w : 0, Math.min(onRight ? s.w : 0, x))));
   };
   const up = () => {
     const s = start.current;
     start.current = null;
     if (!s) return;
-    const done = Math.abs(dx) > s.w * 0.35;
-    if (done && dx > 0) onRight?.();
-    if (done && dx < 0) onLeft?.();
+    const d = last.current;
+    last.current = 0;
+    const done = Math.abs(d) > s.w * 0.35;
+    if (done && d > 0) onRight?.();
+    if (done && d < 0) onLeft?.();
     setDx(0);
   };
   return (

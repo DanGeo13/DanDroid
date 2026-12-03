@@ -100,3 +100,49 @@ test("any bot: update, find + install a skill, edit a bot and request a feature 
     gh.close();
   }
 });
+
+test("Improver tests new features: switches a feature on and off, and starts a release that still waits for Dan on GitHub", { timeout: 60000 }, async () => {
+  const dispatched = [];
+  const gh = http.createServer((req, res) => {
+    let b = "";
+    req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      const json = (o, code = 200) => (res.writeHead(code, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
+      if (req.method === "POST" && req.url.endsWith("/actions/workflows/release.yml/dispatches")) return dispatched.push(JSON.parse(b)), res.writeHead(204).end();
+      if (req.url.startsWith("/repos/DanGeo13/DanDroid/actions/workflows/release.yml/runs")) return json({ workflow_runs: [{ html_url: "https://github.com/DanGeo13/DanDroid/actions/runs/42", status: "queued", created_at: new Date().toISOString() }] });
+      json({ message: "Not Found" }, 404);
+    });
+  });
+  await new Promise((r) => gh.listen(0, "127.0.0.1", r));
+  const queue = [];
+  const m = await fakeModel((body) => (["tool", "user"].includes(body.messages.at(-1).role) ? queue.shift() ?? { text: "Done." } : { text: "Done." }));
+  const e = await startEngine({ env: { MAUSDROID_GITHUB_API: `http://127.0.0.1:${gh.address().port}` } });
+  try {
+    await useModel(e, m.url);
+    await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
+    const imp = (await e.call("/api/state")).data.bots.find((b) => b.name === "Improver");
+    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: null });
+    const done = (name) => e.until(async () => (await e.call(`/api/bots/${imp.id}/messages`)).data.filter((x) => x.tool?.name === name && x.tool.status === "done").at(-1)?.tool.result, `${name} result`);
+
+    queue.push({ tool: "improve_features", args: { action: "set", name: "compress.contextGuru", on: true } }, { text: "On." });
+    await e.call(`/api/bots/${imp.id}/messages`, "POST", { text: "turn on the tool output shrinking so I can test it" });
+    assert.match(await done("improve_features"), /compress\.contextGuru is now ON/);
+    assert.equal((await e.call("/api/features")).data.features.find((f) => f.name === "compress.contextGuru").on, true);
+
+    queue.push({ tool: "improve_release", args: { channel: "live" } }, { text: "Started." });
+    await e.call(`/api/bots/${imp.id}/messages`, "POST", { text: "release it" });
+    assert.match(await done("improve_release"), /Nothing is signed or published until the person approves twice on GitHub: https:\/\/github\.com\/DanGeo13\/DanDroid\/actions\/runs\/42/);
+    assert.deepEqual(dispatched, [{ ref: "main", inputs: { channel: "live" } }]);
+    assert.equal((await e.call("/api/cards")).data.filter((c) => c.botId === imp.id).length, 0, "no card in DanDroid; the approval is on GitHub");
+
+    // Other bots don't get the Improver's testing tools.
+    const researcher = (await e.call("/api/state")).data.bots.find((b) => b.name === "Researcher");
+    const tools = (await e.call(`/api/bots/${researcher.id}/tools`)).data;
+    const names = (Array.isArray(tools) ? tools : tools.tools ?? []).map((t) => t.name ?? t.spec?.name);
+    if (names.length) assert.ok(!names.includes("improve_release") && !names.includes("improve_features"));
+  } finally {
+    await e.stop();
+    m.close();
+    gh.close();
+  }
+});

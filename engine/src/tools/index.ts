@@ -13,6 +13,7 @@ import { notifyUser } from "../notify.ts";
 import { askQuestion } from "../approvals.ts";
 import { appendMemory, readMemory } from "../memory.ts";
 import { feature } from "../features.ts";
+import * as features from "../features.ts";
 import { coreBlock, updateCore, SECTIONS, type Section } from "../memory-layers/core.ts";
 import { addLink, setKind, KINDS, type Kind } from "../memory-layers/layers.ts";
 import { deep, recall } from "../memory-layers/recall.ts";
@@ -1360,6 +1361,43 @@ function adminTools(): Tool[] {
         if (!i.install) return `Update ${s.available} is ready to install. ${running} Call app_update with install=true to install it (DanDroid restarts).`;
         void installWhenIdle();
         return `Installing ${s.available} as soon as this reply finishes and nothing else is running; DanDroid restarts in about 30 seconds. ${running}`;
+      },
+    },
+    {
+      group: "core",
+      admin: true,
+      risk: (i) => (i.on ? `Switch on the new feature ${i.name} to try it` : null),
+      spec: {
+        name: "improve_features",
+        description:
+          "Try new DanDroid features: list the feature switches (all off by default, so DanDroid works as before), switch one on to test it with the person, and switch it off again (or all off) if it misbehaves. Tell the person what changed and how to undo it (Settings → AI → Token savings / Turn all off).",
+        inputSchema: obj({ action: { type: "string", enum: ["list", "set", "all_off"] }, name: str("Feature name, e.g. compress.contextGuru"), on: { type: "boolean" } }, ["action"]),
+      },
+      run: async (_c, i) => {
+        if (i.action === "all_off") return (features.disableAllFeatures(), "All feature switches are off: DanDroid works as before the update plan.");
+        if (i.action === "set") {
+          features.setFeature(String(i.name), Boolean(i.on));
+          return `${i.name} is now ${i.on ? "ON" : "off"}. Undo: improve_features set on=false, or Settings → AI → Token savings.`;
+        }
+        return features
+          .listFeatures()
+          .features.map((f) => `${f.name}: ${f.on ? "ON" : "off"}${f.available ? "" : " (not available yet)"} — ${f.label}`)
+          .join("\n");
+      },
+    },
+    {
+      group: "core",
+      admin: true,
+      risk: (i) => `Start a ${i.channel === "live" ? "LIVE" : "test-channel"} release of what's on main (nothing is published until the person taps Approve twice on GitHub)`,
+      spec: {
+        name: "improve_release",
+        description:
+          "Start DanDroid's gated release from main after changes are merged, so new features reach the phone. channel 'test' builds, tests and previews without touching the phone (phones never read it); 'live' is the real update. Either way GitHub waits for the person to tap Approve twice (release-signing, then update-channel); give them the link. Bump version.json first (the release stops if the version isn't newer).",
+        inputSchema: obj({ channel: { type: "string", enum: ["test", "live"] } }, ["channel"]),
+      },
+      run: async (_c, i) => {
+        const r = await selfupdate.startRelease(i.channel === "live" ? "live" : "test");
+        return `Release started (${i.channel}). Nothing is signed or published until the person approves twice on GitHub: ${r.url} → Review deployments → Approve. Then the phone installs it within a few minutes (Settings → Phone → Check now).`;
       },
     },
     {
