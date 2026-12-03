@@ -34,6 +34,7 @@ import * as selfupdate from "../selfupdate.ts";
 import { saveSkill } from "../skills.ts";
 import { listSkills, readSkill, readSkillFile } from "../skills.ts";
 import { callComposio, composioTools } from "../composio.ts";
+import * as journeys from "../journeys.ts";
 import fs from "node:fs";
 import { describe as describeFile, filePath, getFile, readText } from "../files.ts";
 
@@ -257,7 +258,7 @@ export function toolCatalog() {
 /** Every tool a bot may use right now (its switches + connected apps). */
 let extraTools: Tool[] | null = null;
 /** Built-in tools plus the routine tools (built on first use). */
-const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools()])];
+const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...journeyTools()])];
 
 /** While a routine run is in progress: the tools that routine needs (a smaller list, never more tools than the bot has). */
 function runAllowlist(bot: Bot): string[] | null {
@@ -436,6 +437,121 @@ function routineTools(): Tool[] {
       run: async (c, i) => {
         const u = resumeRoutine(ownRoutine(c.bot, i.id).id);
         return `Resumed "${u.title}". Next run: ${u.nextRunAt ?? "when triggered"}.`;
+      },
+    },
+  ];
+}
+
+// ---------------- Journeys ----------------
+
+/** Journey tools only read, or mark a journey "on my way" (DanDroid's own state): none sends, posts, pays or changes anything outside DanDroid. Keys are never returned. */
+function journeyTools(): Tool[] {
+  const providerNames: Record<string, string> = { tomtom: "TomTom (driving)", tfnsw: "Transport for NSW (public transport)" };
+  const usedNow = () => journeys.providerStatus().reduce((n, p) => n + p.used, 0);
+  /** Runs a journey lookup: a plain message for the known problems (no key, switched off, limit reached, rejected). */
+  const guard = async (fn: () => Promise<unknown>): Promise<ToolResult> => {
+    try {
+      return { text: JSON.stringify(await fn(), null, 1) };
+    } catch (e) {
+      if (e instanceof journeys.JourneyError) return { text: e.message, isError: true };
+      throw e;
+    }
+  };
+  /** The journey to look at: the one named, or the next one today. */
+  const pick = async (key: unknown) => {
+    if (typeof key === "string" && key.trim()) return key.trim();
+    const next = (await journeys.journeyList()).journeys[0];
+    if (!next) throw new journeys.JourneyError("There are no more journeys in today's calendar.");
+    return next.key;
+  };
+  const checkNote = (before: number) => {
+    const n = usedNow() - before;
+    return n > 0 ? `This used ${n} check${n === 1 ? "" : "s"} from this month's allowance.` : "This used no checks (a recent result was reused). Ask for a refresh to check again.";
+  };
+  const keyArg = { key: str("Journey key from journeys_today (default: the next journey)") };
+  return [
+    {
+      group: "core",
+      spec: { name: "journeys_status", description: "Which journey services (TomTom driving, Transport for NSW public transport) have a key, whether each is switched on, checks used this month and the monthly cap. Never includes the key itself. Uses no checks.", inputSchema: obj({}) },
+      run: async () => JSON.stringify(journeys.providerStatus().map((p) => ({ service: p.label, provider: p.provider, hasKey: p.configured, switchedOn: p.enabled, checksUsedThisMonth: p.used, monthlyCap: p.cap })), null, 1),
+    },
+    {
+      group: "core",
+      spec: { name: "journeys_test_keys", description: "Test the journey keys: each service that has a key (or just the one named) is asked one small question. Says OK, or the plain reason it failed (key rejected, limit reached, unreachable). Each test uses ONE check from that service's monthly allowance.", inputSchema: obj({ provider: { type: "string", enum: ["tomtom", "tfnsw"], description: "Only test this service (default: every service that has a key)" } }) },
+      run: async (_c, input) => {
+        const want = input?.provider === "tomtom" || input?.provider === "tfnsw" ? [input.provider] : ["tomtom", "tfnsw"];
+        const status = journeys.providerStatus();
+        const out: unknown[] = [];
+        for (const p of want as journeys.Provider[]) {
+          const st = status.find((x) => x.provider === p)!;
+          if (!st.configured) {
+            out.push({ service: providerNames[p], result: "No key added yet. Nothing was tested and no check was used." });
+            continue;
+          }
+          const before = journeys.providerStatus().find((x) => x.provider === p)!.used;
+          const r = await journeys.testKey(p);
+          const used = journeys.providerStatus().find((x) => x.provider === p)!.used - before;
+          out.push({ service: providerNames[p], result: r.ok ? "OK" : `Failed: ${r.problem}`, checksUsed: used });
+        }
+        return JSON.stringify({ results: out, note: "Each test uses one check from that service's monthly allowance." }, null, 1);
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "journeys_today", description: "Today's upcoming journeys: key, title, start, place, whether the person is already on their way, and the latest leave-by if driving was already checked. Uses no checks.", inputSchema: obj({}) },
+      run: async () =>
+        guard(async () => {
+          const list = await journeys.journeyList();
+          return list.journeys.map((j) => {
+            const best = j.drive?.options?.length ? j.drive.options.reduce((a, b) => (Date.parse(b.leaveBy) > Date.parse(a.leaveBy) ? b : a)) : null;
+            return { key: j.key, title: j.title, start: j.start, place: j.place ?? null, onMyWay: j.onMyWay, leaveBy: best?.leaveBy ?? null, leaveByCheckedAt: best ? j.drive!.checkedAt : null };
+          });
+        }),
+    },
+    {
+      group: "core",
+      spec: { name: "journey_drive", description: "Driving for a journey (default: the next one): leave-by, minutes with traffic, delay, with and without tolls, minutes late if leaving now, the start point and the Google Maps link. Reuses a result from the last 5 minutes unless refresh is true. A fresh check uses TomTom checks from the monthly allowance (the result says how many).", inputSchema: obj({ ...keyArg, refresh: { type: "boolean", description: "Check again now instead of reusing a recent result" } }) },
+      run: async (_c, input) =>
+        guard(async () => {
+          const before = usedNow();
+          const r = await journeys.drive(await pick(input?.key), input?.refresh === true);
+          return {
+            title: r.title, start: r.start, destination: r.destination, startingFrom: r.origin, checkedAt: r.checkedAt,
+            alreadyThere: r.alreadyThere ?? false, parkingAndWalkingMinutes: r.bufferMinutes,
+            options: r.options.map((o) => ({ tolls: o.tolls ? "with tolls" : "avoiding tolls", leaveBy: o.leaveBy, minutesWithTraffic: o.minutes, trafficDelayMinutes: o.delayMinutes, km: o.km, arriveIfLeavingNow: o.arrive, lateMinutesIfLeavingNow: o.lateMinutes })),
+            googleMapsLink: r.mapsUrl || null,
+            note: checkNote(before),
+          };
+        }),
+    },
+    {
+      group: "core",
+      spec: { name: "journey_transit", description: "Public transport for a journey (default: the next one): the suggested trips with each leg, live or timetable times, delays and service alerts, plus the Google Maps link. Reuses a result from the last 3 minutes unless refresh is true. A fresh check uses a Transport for NSW check from the monthly allowance (the result says so).", inputSchema: obj({ ...keyArg, refresh: { type: "boolean", description: "Check again now instead of reusing a recent result" } }) },
+      run: async (_c, input) =>
+        guard(async () => {
+          const before = usedNow();
+          const r = await journeys.transit(await pick(input?.key), input?.refresh === true);
+          return { ...r, suggestedTrip: r.options[0] ?? null, note: checkNote(before) };
+        }),
+    },
+    {
+      group: "core",
+      spec: { name: "journey_late_message", description: "The ready-to-send text for telling someone the person is running late (or on time) for a journey. It only shows the text: it never sends it. Uses the driving result (a recent one is reused; otherwise a fresh check uses TomTom checks).", inputSchema: obj({ ...keyArg }) },
+      run: async (_c, input) =>
+        guard(async () => {
+          const before = usedNow();
+          const r = await journeys.drive(await pick(input?.key));
+          return { message: journeys.lateMessage(r), sent: false, note: `Not sent: show this to the person. ${checkNote(before)}` };
+        }),
+    },
+    {
+      group: "core",
+      spec: { name: "journey_on_my_way", description: "Mark a journey as 'on my way' so DanDroid stops its leave alerts for it. Only changes DanDroid's own state. Use only when the person says they are on their way.", inputSchema: obj({ key: str("Journey key from journeys_today") }, ["key"]) },
+      run: async (_c, input) => {
+        const key = String(input?.key ?? "").trim();
+        if (!key) return { text: "Which journey? Use a key from journeys_today.", isError: true };
+        journeys.onMyWay(key);
+        return "Marked as on the way. Leave alerts for this journey are stopped.";
       },
     },
   ];
