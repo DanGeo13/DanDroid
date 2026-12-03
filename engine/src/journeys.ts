@@ -32,6 +32,16 @@ export interface DriveOption {
   leaveBy: string;
   lateMinutes: number;
 }
+/** A traffic incident on (or right next to) a drive route. */
+export interface DriveIncident {
+  id: string;
+  kind: string;
+  road: string;
+  description: string;
+  delayMinutes?: number;
+  /** Which route it is on: the toll route, the no-toll route, or both. */
+  route: "toll" | "no-toll" | "both";
+}
 export interface DriveResult {
   key: string;
   title: string;
@@ -40,6 +50,8 @@ export interface DriveResult {
   origin: string;
   bufferMinutes: number;
   options: DriveOption[];
+  /** Incidents on the route(s) (older saved results don't have this). */
+  incidents?: DriveIncident[];
   live: boolean;
   checkedAt: string;
   mapsUrl: string;
@@ -61,12 +73,13 @@ interface Settings {
   /** Start from the phone's location when it's fresh (one quick fix before a trip, never tracking). */
   useLocation?: boolean;
 }
-const store = collection<{ settings: Settings; usage: Record<string, number>; geocodes: Record<string, Coords | null>; acknowledged: string[]; alerted: string[]; drive: Record<string, DriveResult>; transit: Record<string, TransitResult> }>("journeys", {
+const store = collection<{ settings: Settings; usage: Record<string, number>; geocodes: Record<string, Coords | null>; acknowledged: string[]; alerted: string[]; incidentsSeen: Record<string, string[]>; drive: Record<string, DriveResult>; transit: Record<string, TransitResult> }>("journeys", {
   settings: { enabled: { tomtom: true, tfnsw: true }, caps: { ...DEFAULT_CAP }, alerts: true, sound: false },
   usage: {},
   geocodes: {},
   acknowledged: [],
   alerted: [],
+  incidentsSeen: {},
   drive: {},
   transit: {},
 });
@@ -76,6 +89,7 @@ store.update((s) => {
   s.geocodes ??= {};
   s.acknowledged ??= [];
   s.alerted ??= [];
+  s.incidentsSeen ??= {};
   s.drive ??= {};
   s.transit ??= {};
 });
@@ -249,6 +263,69 @@ async function upcoming(key?: string): Promise<ExpectedStop[]> {
   return (await today()).filter((s) => !s.home && (key ? s.key === key : Date.parse(s.start) > Date.now() - 15 * 60_000));
 }
 
+// ---------------- Traffic incidents ----------------
+
+const INCIDENT_KINDS: Record<number, string> = { 1: "crash", 2: "fog", 3: "hazard", 4: "heavy rain", 5: "ice", 6: "traffic jam", 7: "lane closed", 8: "road closed", 9: "roadworks", 10: "strong wind", 11: "flooding", 14: "broken-down vehicle" };
+const NEAR_ROUTE_M = 150;
+const MIN_JAM_SECONDS = 5 * 60;
+/** Biggest box we'll ask TomTom about (about 100 km across). */
+const MAX_BOX_DEGREES = 1;
+
+type Pt = { lat: number; lon: number };
+const boxOf = (pts: Pt[]) => {
+  const lats = pts.map((p) => p.lat), lons = pts.map((p) => p.lon);
+  const m = 0.003; // about 300 m of margin
+  return { minLat: Math.min(...lats) - m, maxLat: Math.max(...lats) + m, minLon: Math.min(...lons) - m, maxLon: Math.max(...lons) + m };
+};
+const routePoints = (data: any): Pt[] =>
+  (Array.isArray(data?.routes?.[0]?.legs) ? data.routes[0].legs : [])
+    .flatMap((l: any) => (Array.isArray(l?.points) ? l.points : []))
+    .map((p: any) => ({ lat: Number(p?.latitude), lon: Number(p?.longitude) }))
+    .filter((p: Pt) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+const nearRoute = (pts: Pt[], route: Pt[]) => pts.some((p) => route.some((r) => Math.abs(r.lat - p.lat) < 0.003 && Math.abs(r.lon - p.lon) < 0.004 && metres(r, p) <= NEAR_ROUTE_M));
+
+/** Ask TomTom for incidents in the box around the route(s); keep the meaningful ones that touch a route. One counted call. */
+async function incidentsFor(routes: { tolls: boolean; points: Pt[] }[]): Promise<DriveIncident[]> {
+  const all = routes.flatMap((r) => r.points);
+  if (!all.length) return [];
+  const b = boxOf(all);
+  if (b.maxLat - b.minLat > MAX_BOX_DEGREES || b.maxLon - b.minLon > MAX_BOX_DEGREES) return [];
+  const fields = "{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,iconCategory},from,to,roadNumbers,delay}}}";
+  const url = `${TOMTOM}/traffic/services/5/incidentDetails?bbox=${b.minLon.toFixed(5)},${b.minLat.toFixed(5)},${b.maxLon.toFixed(5)},${b.maxLat.toFixed(5)}&fields=${encodeURIComponent(fields)}&language=en-GB&timeValidityFilter=present`;
+  const data = await call("tomtom", url);
+  const out: DriveIncident[] = [];
+  for (const inc of (Array.isArray(data?.incidents) ? data.incidents : []).slice(0, 500)) {
+    const p = inc?.properties ?? {};
+    const cat = Number(p.iconCategory ?? p.events?.[0]?.iconCategory);
+    const kind = INCIDENT_KINDS[cat];
+    if (!kind) continue;
+    const delaySec = Number.isFinite(Number(p.delay)) && p.delay !== null ? Number(p.delay) : undefined;
+    if (cat === 6 && !(delaySec !== undefined && delaySec >= MIN_JAM_SECONDS)) continue;
+    const g = inc?.geometry;
+    const raw: any[] = g?.type === "Point" ? [g.coordinates] : Array.isArray(g?.coordinates) ? g.coordinates.flat(g?.type === "MultiLineString" ? 1 : 0) : [];
+    const pts: Pt[] = raw.filter((c) => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1])).map((c) => ({ lon: c[0], lat: c[1] }));
+    if (!pts.length) continue;
+    const onToll = nearRoute(pts, routes.find((r) => r.tolls)?.points ?? []);
+    const onNoToll = nearRoute(pts, routes.find((r) => !r.tolls)?.points ?? []);
+    if (!onToll && !onNoToll) continue;
+    const road = clip(String(p.from ?? (Array.isArray(p.roadNumbers) ? p.roadNumbers[0] : "") ?? ""), 80);
+    const description = clip(String(p.events?.[0]?.description ?? kind), 120);
+    out.push({
+      id: String(p.id ?? `${kind}|${road}|${pts[0].lat.toFixed(3)},${pts[0].lon.toFixed(3)}`),
+      kind, road, description,
+      delayMinutes: delaySec !== undefined && delaySec >= 60 ? mins(delaySec) : undefined,
+      route: onToll && onNoToll ? "both" : onToll ? "toll" : "no-toll",
+    });
+  }
+  const seen = new Set<string>();
+  return out.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true))).slice(0, 8);
+}
+
+/** "crash on the M4 near Parramatta, about 10 min delay" */
+export function incidentText(i: DriveIncident): string {
+  return `${i.kind}${i.road ? ` on ${i.road}` : ""}${i.delayMinutes ? `, about ${i.delayMinutes} min delay` : ""}`;
+}
+
 // ---------------- Driving ----------------
 
 export async function drive(key: string, force = false): Promise<DriveResult> {
@@ -259,7 +336,7 @@ export async function drive(key: string, force = false): Promise<DriveResult> {
   const e = await ends(stop);
   if (e.here) return remember("drive", { key, title: stop.title, start: stop.start, destination: e.toLabel, origin: e.fromLabel, bufferMinutes: e.buffer, options: [], live: false, checkedAt: now(), mapsUrl: "", alreadyThere: true });
   const start = Date.parse(stop.start);
-  const route = async (tolls: boolean): Promise<DriveOption> => {
+  const route = async (tolls: boolean): Promise<{ option: DriveOption; points: Pt[] }> => {
     const q = `traffic=true&travelMode=car&departAt=now&routeType=fastest${tolls ? "" : "&avoid=tollRoads"}`;
     const data = await call("tomtom", `${TOMTOM}/routing/1/calculateRoute/${e.from.lat},${e.from.lon}:${e.to.lat},${e.to.lon}/json?${q}`);
     const sum = data?.routes?.[0]?.summary;
@@ -267,7 +344,7 @@ export async function drive(key: string, force = false): Promise<DriveResult> {
     const travel = sum.travelTimeInSeconds * 1000;
     const total = travel + e.buffer * 60_000;
     const arriveMs = Date.now() + total;
-    return {
+    const option: DriveOption = {
       tolls,
       minutes: mins(sum.travelTimeInSeconds),
       delayMinutes: mins(sum.trafficDelayInSeconds ?? 0),
@@ -276,12 +353,21 @@ export async function drive(key: string, force = false): Promise<DriveResult> {
       leaveBy: new Date(start - total).toISOString(),
       lateMinutes: Math.max(0, Math.round((arriveMs - start) / 60_000)),
     };
+    return { option, points: routePoints(data) };
   };
   const result: DriveResult = { key, title: stop.title, start: stop.start, destination: e.toLabel, origin: e.fromLabel, bufferMinutes: e.buffer, options: [], live: true, checkedAt: now(), mapsUrl: mapsLink(e.from, e.to, "driving") };
-  result.options.push(await route(true));
+  const withTolls = await route(true);
+  result.options.push(withTolls.option);
   const noToll = await route(false).catch(() => null);
+  const routes = [{ tolls: true, points: withTolls.points }];
   // Only show the no-toll route when it really is a different trip.
-  if (noToll && (noToll.minutes !== result.options[0].minutes || noToll.km !== result.options[0].km)) result.options.push(noToll);
+  if (noToll && (noToll.option.minutes !== withTolls.option.minutes || noToll.option.km !== withTolls.option.km)) {
+    result.options.push(noToll.option);
+    routes.push({ tolls: false, points: noToll.points });
+  }
+  // One incidents check per drive check; if it fails (or the monthly limit is reached) the drive still works.
+  result.incidents = await incidentsFor(routes).catch(() => []);
+  if (routes.length === 1) result.incidents = result.incidents.map((i) => ({ ...i, route: "both" }));
   store.update((s) => {
     s.drive[key] = result;
     for (const k of Object.keys(s.drive)) if (Date.parse(s.drive[k].start) < Date.now() - 6 * 3600_000) delete s.drive[k];
@@ -414,17 +500,45 @@ export async function checkDepartures(at = Date.now()) {
     const stage = best.lateMinutes > 0 || leaveBy <= at + 2 * 60_000 ? "now" : leaveBy - at <= 15 * 60_000 ? "soon" : null;
     if (!stage) continue;
     const id = `${stop.key}|${stage}`;
-    if (st.alerted.includes(id)) continue;
+    const onChosen = (r.incidents ?? []).filter((i) => i.route === "both" || i.route === (best.tolls ? "toll" : "no-toll"));
+    const fresh = onChosen.filter((i) => !(st.incidentsSeen[stop.key] ?? []).includes(i.id));
+    const markSeen = () => store.update((x) => {
+      x.incidentsSeen[stop.key] = [...new Set([...(x.incidentsSeen[stop.key] ?? []), ...onChosen.map((i) => i.id)])].slice(-30);
+      const keys = Object.keys(x.incidentsSeen);
+      if (keys.length > 50) for (const old of keys.slice(0, keys.length - 50)) delete x.incidentsSeen[old];
+    });
+    if (st.alerted.includes(id)) {
+      // A leave alert already went out: at most ONE extra alert, for a new incident that adds 10+ minutes.
+      const extra = `${stop.key}|traffic`;
+      if (!fresh.length || st.alerted.includes(extra)) continue;
+      markSeen();
+      const big = fresh.filter((i) => (i.delayMinutes ?? 0) >= 10).sort((a, b) => (b.delayMinutes ?? 0) - (a.delayMinutes ?? 0))[0];
+      if (!big) continue;
+      store.update((x) => void x.alerted.push(extra));
+      await notifyUser({
+        title: `New: ${incidentText(big)}, leave now`,
+        body: `${big.description}. ${r.title} at ${hm(r.start)}, ${r.destination}.`,
+        type: "journey",
+        source: "Journeys",
+        eventId: `journey:${extra}`,
+        link: `journey:${stop.key}`,
+        priority: s.sound ? "high" : "normal",
+      }).catch(() => {});
+      sent.push(extra);
+      continue;
+    }
     store.update((x) => {
       x.alerted.push(id);
       if (x.alerted.length > 300) x.alerted.splice(0, x.alerted.length - 300);
     });
-    const title = stage === "now"
+    markSeen();
+    const traffic = fresh.length ? `: ${incidentText(fresh[0])}` : "";
+    const title = (stage === "now"
       ? best.lateMinutes > 0 ? `Leave now: you'd arrive about ${best.lateMinutes} minutes late to ${r.title}` : `Leave now for ${r.title}`
-      : `Leave by ${hm(best.leaveBy)} for ${r.title}`;
+      : `Leave by ${hm(best.leaveBy)} for ${r.title}`) + traffic;
     await notifyUser({
       title,
-      body: `${best.minutes} min drive${best.tolls ? "" : " avoiding tolls"} with traffic, plus ${r.bufferMinutes} min to park and walk. ${r.destination}, ${hm(r.start)}.`,
+      body: `${best.minutes} min drive${best.tolls ? "" : " avoiding tolls"} with traffic, plus ${r.bufferMinutes} min to park and walk. ${r.destination}, ${hm(r.start)}.${fresh.length > 1 ? ` Also: ${fresh.slice(1, 3).map(incidentText).join("; ")}.` : ""}`,
       type: "journey",
       source: "Journeys",
       eventId: `journey:${id}`,

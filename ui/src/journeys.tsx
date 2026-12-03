@@ -5,7 +5,7 @@ import { IconBack, IconBell, IconCar, IconClock, IconShare, IconArrow } from "./
 import { SignRow } from "./places.tsx";
 
 type Option = { tolls: boolean; minutes: number; delayMinutes: number; km: number; arrive: string; leaveBy: string; lateMinutes: number };
-type Drive = { key: string; title: string; start: string; destination: string; origin: string; bufferMinutes: number; options: Option[]; live: boolean; checkedAt: string; mapsUrl: string; lateMessage: string };
+type Drive = { key: string; title: string; start: string; destination: string; origin: string; bufferMinutes: number; options: Option[]; incidents?: { id: string; kind: string; road: string; description: string; delayMinutes?: number; route: "toll" | "no-toll" | "both" }[]; live: boolean; checkedAt: string; mapsUrl: string; lateMessage: string };
 type Leg = { mode: string; line?: string; from: string; to: string; depart: string; arrive: string; delayMinutes?: number; realtime: boolean };
 type TOption = { depart: string; arrive: string; minutes: number; legs: Leg[]; realtime: boolean; delayMinutes: number; alerts: string[] };
 type Transit = { key: string; title: string; start: string; destination: string; origin: string; options: TOption[]; checkedAt: string; live: boolean; mapsUrl: string; problem?: string };
@@ -293,6 +293,21 @@ export function Journey({ journeyKey, onBack }: { journeyKey: string; onBack: ()
                   </p>
                 ))}
             </section>
+            {drive.incidents?.length ? (
+              <section class="section">
+                <h2>On your route</h2>
+                {drive.incidents.map((i) => (
+                  <div class="kv" key={i.id}>
+                    <span>
+                      {i.kind.charAt(0).toUpperCase() + i.kind.slice(1)}
+                      {i.road ? ` on ${i.road}` : ""}
+                      {drive.options.length > 1 && i.route !== "both" ? (i.route === "toll" ? " (with tolls route)" : " (avoid tolls route)") : ""}
+                    </span>
+                    <strong>{i.delayMinutes ? `${i.delayMinutes} min delay` : "No delay given"}</strong>
+                  </div>
+                ))}
+              </section>
+            ) : null}
             <p class="help">
               Includes {drive.bufferMinutes} min to park and walk. Start: {drive.origin}. Live traffic from TomTom, checked {hm(drive.checkedAt)}.{" "}
               <button class="linkish" disabled={busy} onClick={() => void load(true)}>
