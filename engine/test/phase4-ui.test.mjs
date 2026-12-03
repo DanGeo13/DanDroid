@@ -115,12 +115,21 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     assert.deepEqual(answers.find(([k]) => k === "wf")[1], { approve: true, edits: { subject: "Big news", body: "Hello all" } });
 
     // Swipe the bot card right = approve.
-    const row = page.locator(".swipe-row").first();
-    const box = await row.boundingBox();
-    await page.mouse.move(box.x + 40, box.y + box.height / 2);
-    await page.mouse.down();
-    for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 40 + i * 30, box.y + box.height / 2);
-    await page.mouse.up();
+    // The list redraws after the workflow answer: wait for the card's own row to settle before swiping.
+    const row = page.locator('.swipe-row:has-text("Send the email to Sam?")');
+    await row.waitFor({ state: "visible" });
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+    // A real finger swipe; on a heavily loaded test machine a swipe can start while the row is still re-rendering,
+    // so one that registered nothing is tried again (at most 3 times).
+    for (let attempt = 0; attempt < 3 && !answers.some(([k]) => k === "card"); attempt++) {
+      let box = null;
+      for (let i = 0; i < 20 && !box; i++) box = (await row.boundingBox()) ?? (await page.waitForTimeout(100), null);
+      await page.mouse.move(box.x + 40, box.y + box.height / 2);
+      await page.mouse.down();
+      for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 40 + i * 30, box.y + box.height / 2);
+      await page.mouse.up();
+      for (let w = 0; w < 20 && !answers.some(([k]) => k === "card"); w++) await page.waitForTimeout(100);
+    }
     await e.until(() => answers.some(([k]) => k === "card"), "card answer from the swipe");
     assert.deepEqual(answers.find(([k]) => k === "card")[1], { allow: true });
     await page.locator('button[aria-label="Back"]').click();

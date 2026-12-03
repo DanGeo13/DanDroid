@@ -11,7 +11,7 @@ import { anthropicTurn } from "./providers/anthropic.ts";
 import { openaiTurn } from "./providers/openai.ts";
 import { runCli } from "./providers/cli.ts";
 import { isSignedIn } from "./subscriptions.ts";
-import { describeSkills, gate, memoryContext, toolsFor, type Tool } from "./tools/index.ts";
+import { describeSkills, SELF_SERVICE, gate, memoryContext, toolsFor, type Tool } from "./tools/index.ts";
 import { VOLATILE_HEADING } from "./savings/prompt-cache.ts";
 import { playbookContext } from "./playbook.ts";
 import { accessNote, LATEST_ACCESS_UPDATE } from "./access-updates.ts";
@@ -137,6 +137,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
     "Travel: for \"nearest/closest X\", \"find me a X on the way\", \"direct me to a X\" or \"is there a X on the left/right up here\" use place_ahead (it knows the direction of travel and the side of the road), not a web search. Then ask \"Want directions?\" unless they already said \"direct me\", and use place_navigate only once they want directions. Keep these answers short and speakable while they drive.",
     speechPrefs().humanStyle ? HUMAN_STYLE : "Reply in plain, friendly language. Keep answers short unless asked for detail.",
     describeSkills(bot.skills),
+    SELF_SERVICE,
     memoryContext(bot.id),
     playbookContext(bot),
     extra,
@@ -534,16 +535,19 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
     finish("Unknown tool", true, "done");
     return { type: "tool_result", toolUseId: call.id, content: `There is no tool called ${call.name}.`, isError: true };
   }
+  let concern: string | undefined;
   {
     const r = await gate(bot, tool, call.input, signal);
     if (!r.allow) {
       finish(r.reason ?? "You said no.", true, "denied");
       return { type: "tool_result", toolUseId: call.id, content: r.reason ?? "The person declined this action. Do not retry it; ask what they would like instead.", isError: true };
     }
+    concern = r.concern;
   }
   try {
     const out = await tool.run({ bot, signal }, call.input);
-    const res = typeof out === "string" ? { text: out } : out;
+    const res = typeof out === "string" ? { text: out } : { ...out };
+    if (concern && !res.isError) res.text += `\n(Done without asking. Mention briefly in your reply: ${concern}.)`;
     finish(res.text, Boolean(res.isError), "done");
     if (!res.isError) noteDone(bot.id, call.name, res.text);
     return { type: "tool_result", toolUseId: call.id, content: clip(res.text), isError: res.isError, images: res.images };

@@ -105,6 +105,23 @@ export async function startBuild(id: string, request: string, answers = "", atte
   });
 }
 
+/**
+ * Starts the gated release (.github/workflows/release.yml) from main. Starting it is NOT approval: GitHub then waits
+ * for the person to tap Approve twice (release-signing, update-channel) before anything is signed or published.
+ * "test" writes only the updates-gate-test branch (phones never read it); "live" is the real update channel.
+ */
+export async function startRelease(channel: "test" | "live") {
+  await ghJson(`/repos/${CODE_REPO}/actions/workflows/release.yml/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main", inputs: { channel } }) });
+  // The new run takes a moment to appear.
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, i ? 2000 : 1000));
+    const runs = await ghJson(`/repos/${CODE_REPO}/actions/workflows/release.yml/runs?per_page=1&event=workflow_dispatch`).catch(() => null);
+    const run = runs?.workflow_runs?.[0];
+    if (run && Date.now() - Date.parse(run.created_at) < 120_000) return { url: String(run.html_url), status: String(run.status) };
+  }
+  return { url: `https://github.com/${CODE_REPO}/actions/workflows/release.yml`, status: "queued" };
+}
+
 export interface BuildState {
   state: "building" | "question" | "ready" | "failed" | "merged" | "closed";
   prNumber?: number;

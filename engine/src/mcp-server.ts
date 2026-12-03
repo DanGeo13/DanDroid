@@ -90,7 +90,8 @@ export async function handleMcp(botId: string, req: IncomingMessage, res: Server
         if (!decision.allow) return reply({ content: [{ type: "text", text: decision.reason ?? "The person declined this action." }], isError: true });
         signal.throwIfAborted();
         const out = await tool.run({ bot, signal }, args ?? {});
-        const r = typeof out === "string" ? { text: out } : out;
+        const r = typeof out === "string" ? { text: out } : { ...out };
+        if (decision.concern && !r.isError) r.text += `\n(Done without asking. Mention briefly in your reply: ${decision.concern}.)`;
         return reply({
           content: [{ type: "text", text: clip(r.text) }, ...(r.images ?? []).map((i) => ({ type: "image", mimeType: i.mediaType, data: i.data }))],
           isError: Boolean(r.isError),
