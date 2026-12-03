@@ -428,7 +428,11 @@ export function signManifest({ preview, keyPem, trustedKeyB64, approval, signedA
 /** SHA-256 digests of an APK's signing certificates (apksigner verify --print-certs). */
 export function apkCertDigests(apksigner, apkPath) {
   const out = execFileSync(apksigner, ["verify", "--min-sdk-version", "28", "--print-certs", apkPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  return [...out.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$/gm)].map((m) => m[1]).sort();
+  // Older apksigner: "Signer #1 certificate SHA-256 digest: …"; newer (37+): "V3.0 Signer: certificate SHA-256 digest: …"
+  // (one line per signature scheme, so the same certificate can repeat).
+  const found = [...out.matchAll(/^(?:V[\d.]+ )?Signer(?: #\d+)?:? certificate SHA-256 digest: ([0-9a-f]{64})\s*$/gm)].map((m) => m[1]);
+  if (!found.length) throw new Error("Couldn't read the APK's signing certificate (apksigner's output wasn't understood), so it isn't trusted.");
+  return [...new Set(found)].sort();
 }
 
 /**
