@@ -4,6 +4,7 @@ import { id, now } from "./util.ts";
 import type { Msg } from "./types.ts";
 import type { Attachment } from "./files.ts";
 import { LATEST_ACCESS_UPDATE } from "./access-updates.ts";
+import { clearThread } from "./thread-context.ts";
 
 export type ApprovalMode = "ask-risky" | "ask-all" | "auto";
 
@@ -102,7 +103,7 @@ export function deleteBot(botId: string) {
     const i = all.findIndex((b) => b.id === botId);
     if (i >= 0) all.splice(i, 1);
   });
-  for (const f of [`messages-${botId}`, `history-${botId}`]) fs.rmSync(dataPath("chats", `${f}.json`), { force: true });
+  for (const f of [`messages-${botId}`, `history-${botId}`, `thread-${botId}`]) fs.rmSync(dataPath("chats", `${f}.json`), { force: true });
 }
 
 export function ensureDefaultBots() {
@@ -159,6 +160,7 @@ export function setHistory(botId: string, h: Msg[]) {
 export function clearChat(botId: string) {
   msgs(botId).set([]);
   hist(botId).set([]);
+  clearThread(botId);
   updateBot(botId, { cliSession: undefined });
 }
 

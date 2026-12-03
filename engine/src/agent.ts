@@ -25,6 +25,7 @@ import { noteFailure, noteUsage } from "./usage-limits.ts";
 import { toBlocks, type Attachment } from "./files.ts";
 import { logRequest, prepareRequest } from "./request-size.ts";
 import { getRoutine, getRun } from "./routines.ts";
+import { contextBlock, lastAnswerer, markInHistory, recordAssistant, recordTool, recordUser } from "./thread-context.ts";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
@@ -171,6 +172,7 @@ export function sendToBot(botId: string, text: string, source = "you", attachmen
   const msg = addMessage(botId, { role: "user", text, source, status: "done", ...(attachments?.length ? { attachments } : {}) });
   updateBot(botId, { lastMessageAt: msg.at });
   emit("message", { botId, message: msg });
+  recordUser(botId, text);
   const q = queues.get(botId) ?? [];
   const full = instructions ? `${text}\n\n${instructions}` : text;
   q.push({ text: source === "you" ? full : `[${source}] ${full}`, source, attachments, tag });
@@ -269,6 +271,15 @@ interface Attempt {
 
 const modelFor = (bot: Bot, p: ProviderConfig, primary: boolean) => (primary ? (bot.model === AUTO ? "auto" : bot.model ?? p.defaultModel) : p.defaultModel);
 
+/** The saved working memory (and, for an AI that keeps no history of ours, the earlier turns) as text for one request. */
+function savedContext(bot: Bot, turns: "all" | "outside-history" | "none", omitLatestUsers: number): string {
+  const pending = pendingCards().filter((c) => c.botId === bot.id).map((c) => ({ title: c.title, detail: c.detail }));
+  const block = contextBlock(bot.id, { turns, pending, omitLatestUsers });
+  // Numbers only: what was sent is never written to the log.
+  if (block) console.log(`[context] bot="${bot.name}" turns=${turns} chars=${block.length}`);
+  return block;
+}
+
 function handoff(botId: string): string {
   const done = (completed.get(botId) ?? []).slice(-20);
   return done.length ? `[Already done for this request, don't do these again, use their results instead: ${done.join("; ")}]` : "";
@@ -309,7 +320,7 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: { text: 
       if (p.kind === "subscription") {
         const note = handoff(bot.id);
         try {
-          await runCliTurn(bot, p, note ? `${text}\n\n${note}` : text, signal, batch.flatMap((b) => b.attachments ?? []), { foreign: p.subId !== chain[0].subId, st });
+          await runCliTurn(bot, p, note ? `${text}\n\n${note}` : text, signal, batch.flatMap((b) => b.attachments ?? []), { foreign: p.subId !== chain[0].subId, st, messages: batch.length });
         } catch (e) {
           if (note || (completed.get(bot.id) ?? []).length) st.needsNote = true;
           throw e;
@@ -347,6 +358,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     }
     h.push({ role: "user", content });
     st.pushed = true;
+    markInHistory(bot.id, batch.length);
   }
   // An earlier try used the program-run AI: tell this one what it already finished.
   const note = st.needsNote ? handoff(bot.id) : "";
@@ -376,9 +388,10 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     }
     let text = "";
     let turn: ModelTurn;
-    const system = systemPrompt(bot);
+    // DanDroid's saved working memory and any turns another AI answered go with every request, whichever AI this is.
+    const system = systemPrompt(bot, savedContext(bot, "outside-history", 0));
     // Count before sending: older chat is summarised if it is too big; the latest message and this turn's tool work stay as they are.
-    let req = prepareRequest({ system, history: h, tools });
+    let req = prepareRequest({ system, history: h, tools, keepTurns: 3 });
     st.model = model;
     const entry = { bot: bot.name, provider: p.id, model, routineId };
     logRequest({ ...entry, tokens: req.tokens, outcome: req.outcome });
@@ -399,7 +412,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
           // Too big (413): shorten the older chat once and send again.
           if (f.kind === "too-large" && !trimmed) {
             trimmed = true;
-            req = prepareRequest({ system, history: h, tools, limitTokens: Math.max(2000, Math.floor(req.tokens.total / 2)) });
+            req = prepareRequest({ system, history: h, tools, keepTurns: 3, limitTokens: Math.max(2000, Math.floor(req.tokens.total / 2)) });
             logRequest({ ...entry, tokens: req.tokens, outcome: "trimmed" });
             continue;
           }
@@ -433,7 +446,10 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     const cutOff = turn.stopReason === "max_tokens";
     if (cutOff) finalText = `${finalText}${finalText ? "\n\n" : ""}⚠️ This reply was cut off because it hit the length limit. Ask me to continue or to do it in smaller parts.`;
     patchMessage(bot.id, reply.id, { text: finalText, status: "done" });
-    if (finalText.trim()) lastReply.set(bot.id, finalText);
+    if (finalText.trim()) {
+      lastReply.set(bot.id, finalText);
+      recordAssistant(bot.id, finalText, { provider: p.id, model, inHistory: true });
+    }
     emit("message.updated", { botId: bot.id, messageId: reply.id, text: finalText, status: finalText ? "done" : "empty" });
     h.push({ role: "assistant", content: turn.blocks });
     if (cutOff) {
@@ -444,7 +460,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     const calls = turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[];
     if (!calls.length) break;
     const results: Block[] = [];
-    for (const call of calls) results.push(await runTool(bot, tools, call, signal));
+    for (const call of calls) results.push(await runTool(bot, tools, call, signal, { provider: p.id, model }));
     h.push({ role: "user", content: results });
     setHistory(bot.id, h);
   }
@@ -453,11 +469,12 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
   if (b) updateBot(bot.id, { unread: b.unread + 1, lastMessageAt: new Date().toISOString() });
 }
 
-async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "tool_use" }>, signal: AbortSignal): Promise<Block> {
+async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "tool_use" }>, signal: AbortSignal, by: { provider: string; model: string }): Promise<Block> {
   const tool = tools.find((t) => t.spec.name === call.name);
   const card = addMessage(bot.id, { role: "tool", text: "", tool: { name: call.name, input: call.input, status: "running" } });
   emit("message", { botId: bot.id, message: card });
   const finish = (result: string, isError: boolean, status: "done" | "denied") => {
+    recordTool(bot.id, call.name, call.input, result, { isError, denied: status === "denied", ...by, inHistory: true });
     patchMessage(bot.id, card.id, { tool: { name: call.name, input: call.input, result: clip(result, 4000), isError, status } });
     emit("message.updated", { botId: bot.id, messageId: card.id });
   };
@@ -504,21 +521,26 @@ function cliModel(bot: Bot, p: ProviderConfig, text: string, attachments: number
   return c ? { model: c.model, effort: c.effort } : { model: p.defaultModel };
 }
 
-async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = [], o: { foreign?: boolean; st?: Attempt } = {}) {
+async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = [], o: { foreign?: boolean; st?: Attempt; messages?: number } = {}) {
   // On the phone the program reaches DanDroid locally; a computer reaches it over Tailscale.
   const onPhone = p.runOn !== "computer" && isSignedIn(p.subId!);
   const mcpBase = onPhone || !settings().tailscale.enabled ? `http://127.0.0.1:${config.port}` : `http://${settings().tailscale.hostname}`;
+  // A program AI keeps its own conversation. When this one wasn't the last to answer (or has none), it is given DanDroid's
+  // saved record of the chat first; otherwise it just gets the working memory.
+  const lacksHistory = Boolean(o.foreign) || !bot.cliSession || lastAnswerer(bot.id) !== p.id;
+  const saved = savedContext(bot, lacksHistory ? "all" : "none", o.messages ?? 1);
+  const withRecord = (t: string) => (lacksHistory && saved ? `${saved}\n\nThe person's new message:\n${t}` : t);
   const run = {
     attachments,
     prompt: p.subId === "chatgpt" && bot.cliSession
-      ? `[Current DanDroid tool access: ${cliToolContext} ${approvalContext(bot)} Use the current tools even if older turns reported an approval failure.]\n\n${text}`
-      : text,
+      ? `[Current DanDroid tool access: ${cliToolContext} ${approvalContext(bot)} Use the current tools even if older turns reported an approval failure.]\n\n${withRecord(text)}`
+      : withRecord(text),
     ...cliModel(bot, p, text, attachments.length),
     // A saved conversation belongs to its own program: a backup AI (Claude vs ChatGPT) starts fresh and leaves it alone.
     resume: o.foreign ? undefined : bot.cliSession,
     mcpUrl: `${mcpBase}/mcp/${bot.id}`,
     mcpToken: mcpTokenFor(bot.id),
-    systemPrompt: systemPrompt(bot, cliToolContext),
+    systemPrompt: systemPrompt(bot, lacksHistory ? cliToolContext : `${cliToolContext} ${saved}`),
   };
   let current: ReturnType<typeof addMessage> | null = null;
   let streaming: ReturnType<typeof addMessage> | null = null;
@@ -558,6 +580,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
         emit("message", { botId: bot.id, message: current });
       }
       lastReply.set(bot.id, ev.text);
+      recordAssistant(bot.id, ev.text, { provider: p.id, model: run.model });
     } else if (ev.kind === "tool") {
       const m = addMessage(bot.id, { role: "tool", text: "", tool: { name: ev.name ?? "tool", input: ev.input, status: "running" } });
       if (ev.toolId) toolMsgs.set(ev.toolId, m.id);
@@ -569,6 +592,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       const cur = messages(bot.id, undefined, 200).find((x) => x.id === mid);
       const refused = Boolean(ev.isError) && /permission|not allowed|denied|declined|haven't granted|blocked/i.test(ev.text ?? "");
       patchMessage(bot.id, mid, { tool: { ...(cur?.tool ?? { name: "tool" }), result: clip(ev.text ?? "", 2000), isError: Boolean(ev.isError), status: refused ? "denied" : "done" } as any });
+      recordTool(bot.id, cur?.tool?.name ?? "tool", cur?.tool?.input, ev.text ?? "", { isError: Boolean(ev.isError), denied: refused, provider: p.id, model: run.model });
       if (!ev.isError && !refused) noteDone(bot.id, cur?.tool?.name ?? "tool", ev.text ?? "");
       emit("message.updated", { botId: bot.id, messageId: mid });
     } else if (ev.kind === "error") throw new Error(ev.text);
@@ -590,7 +614,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       if (!run.resume || produced || signal.aborted || !STALE_SESSION.test(errorText(e))) throw e;
       updateBot(bot.id, { cliSession: undefined });
       run.resume = undefined;
-      run.prompt = text;
+      run.prompt = withRecord(text);
       const note = addMessage(bot.id, { role: "note", text: "Started a fresh conversation — the earlier one couldn't be continued.", status: "done" });
       emit("message", { botId: bot.id, message: note });
       await pass();
@@ -607,7 +631,10 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
     if (half) {
       patchMessage(bot.id, half.id, { text: streamed, status: signal.aborted ? "stopped" : "done" });
       emit("message.updated", { botId: bot.id, messageId: half.id, text: streamed });
-      if (streamed) lastReply.set(bot.id, streamed);
+      if (streamed) {
+        lastReply.set(bot.id, streamed);
+        recordAssistant(bot.id, streamed, { provider: p.id, model: run.model });
+      }
     }
   }
   const b = getBot(bot.id);

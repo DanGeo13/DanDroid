@@ -125,8 +125,9 @@ function summarise(turn: Msg[]): string {
  * Keeps the history under `maxTokens`, cutting only before a typed user message so a tool call is never separated
  * from its result. The latest typed message and everything after it (this turn's tool calls and results) are always kept.
  * Older turns that don't fit become a short summary at the start instead of disappearing.
+ * `keepTurns` (default 1) is how many of the newest turns are kept in full.
  */
-export function trimHistory(h: Msg[], maxTokens = HISTORY_TOKENS): { messages: Msg[]; summarised: number; protectedTokens: number } {
+export function trimHistory(h: Msg[], maxTokens = HISTORY_TOKENS, keepTurns = 1): { messages: Msg[]; summarised: number; protectedTokens: number } {
   const starts = h.flatMap((m, i) => (isTyped(m) ? [i] : []));
   const last = starts.length ? starts[starts.length - 1] : 0;
   const tokens = h.map(msgTokens);
@@ -134,8 +135,9 @@ export function trimHistory(h: Msg[], maxTokens = HISTORY_TOKENS): { messages: M
   let total = tokens.reduce((a, n) => a + n, 0);
   if (total <= maxTokens) return { messages: h, summarised: 0, protectedTokens };
   // Turns, oldest first; drop from the oldest until it fits (the latest turn is never dropped).
+  // The latest `keepTurns` turns (default: just the newest) are never dropped.
   const turns: [number, number][] = [];
-  for (let i = 0; i < starts.length - 1; i++) turns.push([starts[i], starts[i + 1]]);
+  for (let i = 0; i < starts.length - Math.max(1, keepTurns); i++) turns.push([starts[i], starts[i + 1]]);
   let drop = 0;
   const budget = maxTokens - 400; // room for the summary
   while (drop < turns.length && total > budget) {
@@ -168,12 +170,12 @@ const toolResultTokens = (h: Msg[]) => h.reduce((a, m) => a + m.content.reduce((
  * (`limitTokens`) an over-limit request is trimmed first; if what must be kept still
  * doesn't fit, the outcome says so ("too-large") and nothing is dropped silently.
  */
-export function prepareRequest(o: { system: string; history: Msg[]; tools: { spec: ToolSpec }[]; limitTokens?: number; slim?: boolean }): Prepared {
+export function prepareRequest(o: { system: string; history: Msg[]; tools: { spec: ToolSpec }[]; limitTokens?: number; slim?: boolean; keepTurns?: number }): Prepared {
   const specs = o.tools.map((t) => (o.slim === false ? t.spec : slimSpec(t.spec)));
   const instructions = estimateTokens(o.system);
   const toolTokens = jsonTokens(specs);
   const room = o.limitTokens ? Math.max(1000, Math.floor(o.limitTokens * 0.9) - instructions - toolTokens) : Infinity;
-  const t = trimHistory(o.history, Math.min(HISTORY_TOKENS, room));
+  const t = trimHistory(o.history, Math.min(HISTORY_TOKENS, room), o.keepTurns);
   const history = t.messages.reduce((a, m) => a + msgTokens(m), 0);
   const total = instructions + toolTokens + history;
   const tooLarge = Boolean(o.limitTokens) && total > o.limitTokens!;
