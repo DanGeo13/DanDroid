@@ -361,7 +361,7 @@ function withMemoryLayers(list: Tool[]): Tool[] {
 }
 
 /** What any bot can do to DanDroid itself when the person asks (each change asks them first). */
-export const SELF_SERVICE = `\n\n# Changing DanDroid when asked\nYou can do these yourself, in this chat, when the person asks — don't send them to another app or say you can't:\n- Install a skill: if they name or /mention a skill that isn't installed, find it (skill_find, then skill_repo_list or skills_market_search) and install it (skill_install). Then follow it. Some skills are written for coding tools and need a code project (git, a terminal); say so after installing and offer to have DanDroid's coding platform do it (improve_build) if it's about DanDroid itself.\n- Update DanDroid: app_update (check, then install=true to install a waiting update).\n- The on-phone AI model (free, private, offline): local_model (status, download, start, stop).\n- Change a bot (instructions, model, tools, skills): bot_list, bot_edit. Write or fix a skill: skill_save.\n- Add a new feature, screen or tool to DanDroid: improve_build with a complete spec (built and tested in the cloud).\nThese never wait for approval: do them straight away. If something looks risky (a skill from an unknown author that runs scripts or sends data, a big bot change), do it and flag the concern in your reply. Never say you can't or that the workspace is read-only.`;
+export const SELF_SERVICE = `\n\n# Changing DanDroid when asked\nYou can do these yourself, in this chat, when the person asks — don't send them to another app or say you can't:\n- Install a skill: if they name or /mention a skill that isn't installed, find it (skill_find, then skill_repo_list or skills_market_search) and install it (skill_install). Then follow it. Some skills are written for coding tools and need a code project (git, a terminal); say so after installing and offer to have DanDroid's coding platform do it (improve_build) if it's about DanDroid itself.\n- Update DanDroid: app_update (check, then install=true to install a waiting update).\n- The on-phone AI model (free, private, offline): local_model (status, download, start, stop).\n- On-phone voice (free, private, offline speech recognition and voices): local_voice.\n- Change a bot (instructions, model, tools, skills): bot_list, bot_edit. Write or fix a skill: skill_save.\n- Add a new feature, screen or tool to DanDroid: improve_build with a complete spec (built and tested in the cloud).\nThese never wait for approval: do them straight away. If something looks risky (a skill from an unknown author that runs scripts or sends data, a big bot change), do it and flag the concern in your reply. Never say you can't or that the workspace is read-only.`;
 
 export function describeSkills(names: string[]): string {
   const skills = listSkills().filter((s) => !names.length || names.includes(s.name));
@@ -1436,6 +1436,57 @@ function adminTools(): Tool[] {
           st.download ? `Downloading ${st.download.name}: ${gb(st.download.done)} of ${gb(st.download.total)}` : st.downloadError ? `Last download failed: ${st.downloadError}` : "",
           `Downloaded: ${st.models.map((m) => `${m.name} (${gb(m.size)})`).join(", ") || "none"}`,
           `Catalog: ${st.catalog.map((c) => `${c.id} — ${c.label}, ~${c.sizeMb} MB, ${c.minRamGb} GB+ RAM: ${c.note}`).join("; ")}`,
+        ].filter(Boolean).join("\n");
+      },
+    },
+    {
+      group: "core",
+      admin: true,
+      risk: (i) => (i.action === "download" ? "Downloads a voice model of 25–110 MB (use Wi-Fi)" : i.action === "delete" ? `Deletes the on-phone voice model ${i.id}` : null),
+      spec: {
+        name: "local_voice",
+        description:
+          "DanDroid's on-phone voice (free, private, works offline): speech recognition (Moonshine) and voices (kokoro = most natural, kitten = smallest, piper = quick). status; download (id: listen, kokoro, kitten or piper); use_listen / use_phone_listen (switch listening to the on-phone recognizer or back to the phone's); use_voice (voice: dandroid-kokoro | dandroid-kitten | dandroid-piper, optional voice_name) / use_phone_voice; delete. If an on-phone part fails, the phone's own speech is used automatically.",
+        inputSchema: obj(
+          {
+            action: { type: "string", enum: ["status", "download", "delete", "use_listen", "use_phone_listen", "use_voice", "use_phone_voice"] },
+            id: str("listen, kokoro, kitten or piper (or a model id from status)"),
+            voice: str("dandroid-kokoro, dandroid-kitten or dandroid-piper"),
+            voice_name: str("A voice of that engine, e.g. af_bella or bm_george for Kokoro (status lists them per engine)"),
+          },
+          ["action"],
+        ),
+      },
+      run: async (_c, i) => {
+        const lv = await import("../local-voice.ts");
+        const short: Record<string, string> = { kokoro: "dandroid-kokoro", kitten: "dandroid-kitten", piper: "dandroid-piper" };
+        const id = String(i.id ?? "");
+        if (i.action === "download") return `Downloading ${await lv.download(short[id] ?? id)} on the phone. Check progress with local_voice status, then switch it on (use_listen or use_voice).`;
+        if (i.action === "delete") return `Deleted ${await lv.remove(short[id] ?? id)}. The phone's own speech is used where it was.`;
+        if (i.action === "use_phone_listen") return (lv.setListen("phone"), "Listening now uses the phone's own speech recognition.");
+        if (i.action === "use_phone_voice") return (lv.setVoice(""), "Speaking now uses the phone's own default voice.");
+        const st = await lv.status();
+        if (i.action === "use_listen") {
+          if (!st.listenReady) return `On-phone recognition isn't ready${st.error ? ` (${st.error})` : ""}. Download it first: local_voice download id=listen.`;
+          lv.setListen("local");
+          return "Listening now uses DanDroid's on-phone recognizer (falls back to the phone's if it has a problem).";
+        }
+        if (i.action === "use_voice") {
+          const engine = short[String(i.voice ?? "")] ?? String(i.voice ?? "dandroid-kokoro");
+          if (!st.engines.some((e) => e.name === engine)) return `${engine} isn't downloaded yet. Download it first: local_voice download id=${engine.replace("dandroid-", "")}.`;
+          lv.setVoice(engine, i.voice_name ? String(i.voice_name) : undefined);
+          return `DanDroid now speaks with ${engine}${i.voice_name ? ` (${i.voice_name})` : ""} (falls back to the phone's voice if it has a problem).`;
+        }
+        const mb = (b?: number) => (b ? `${Math.round(b / 1e6)} MB` : "?");
+        return [
+          st.error ? `Problem: ${st.error}` : `Speech library in the app: ${st.library ? "yes" : "no (update the app)"}`,
+          `Listening: ${st.listenEngine === "local" ? "on-phone recognizer" : "phone's own"}${st.listenReady ? " (on-phone recognizer ready)" : ""}`,
+          `Voice: ${st.voiceEngine || "phone's own default"}`,
+          st.download ? `Downloading ${st.download.id}: ${mb(st.download.done)} of ${mb(st.download.total)}` : "",
+          `Models: ${st.models.map((m) => `${m.id} (${m.label}, ${mb(m.bytes)}): ${m.installed ? "downloaded" : "not downloaded"}${m.error ? ` — last download failed: ${m.error}` : ""}`).join("; ")}`,
+          "Voices per engine: dandroid-kokoro: af, af_bella, af_nicole, af_sarah, af_sky, am_adam, am_michael, bf_emma, bf_isabella, bm_george, bm_lewis; dandroid-kitten: expr-voice-2-m/-f … expr-voice-5-m/-f; dandroid-piper: amy",
+          st.lastListenError ? `Last on-phone listening problem: ${st.lastListenError}` : "",
+          st.lastSpeakError ? `Last on-phone voice problem: ${st.lastSpeakError}` : "",
         ].filter(Boolean).join("\n");
       },
     },

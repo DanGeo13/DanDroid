@@ -507,6 +507,14 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
   const timeoutSec = opts.timeoutSec ?? 30;
   const wait = (timeoutSec + 10) * 1000;
   const options: { name: string; run: () => Promise<Heard> }[] = [];
+  // DanDroid's own on-phone recognizer (Settings → Voice → On-phone voice) goes first when chosen; the app falls
+  // back to the phone's speech service by itself if it has a problem.
+  if (settings().voice.listenEngine === "local") {
+    options.push({
+      name: "DanDroid on-phone recognizer",
+      run: () => bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "", listenEngine: "local" }, wait).catch((e) => ({ text: "", missed: false, error: (e as Error).message })),
+    });
+  }
   // On-device recognition from DanDroid's own microphone whenever the phone has it: it doesn't depend on
   // the phone's default speech app (which can be an assistant like Grok that won't listen) and makes no beeps.
   if (l.local) {

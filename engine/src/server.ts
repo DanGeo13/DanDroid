@@ -85,6 +85,7 @@ import * as proactive from "./proactive/automations.ts";
 import { savePolicy } from "./proactive/policy.ts";
 import { heartbeat } from "./proactive/heartbeat.ts";
 import * as localModel from "./local-model.ts";
+import * as localVoice from "./local-voice.ts";
 
 export type Via = "local" | "tailnet" | "relay";
 export interface Req {
@@ -475,6 +476,7 @@ route("PUT", "/api/settings/voice", (req) => {
         .filter((p: { from: string; to: string }) => p.from && p.to);
     // Speech recognition service ("" = automatic: Google first, then the phone's default).
     if (typeof b.recognizer === "string") st.voice.recognizer = b.recognizer;
+    if (b.listenEngine === "phone" || b.listenEngine === "local") st.voice.listenEngine = b.listenEngine;
     if ("assistantBotId" in b) st.assistant.botId = b.assistantBotId || null;
     if ("assistantSpeak" in b) st.assistant.speak = Boolean(b.assistantSpeak);
     if (b.speech && typeof b.speech === "object") {
@@ -490,7 +492,7 @@ route("PUT", "/api/settings/voice", (req) => {
 });
 route("POST", "/api/voice/listen", async (req) => {
   // Busy / disconnected / timed-out listens are retried twice; if it still fails, one plain message.
-  const run = () => bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "" }, 60_000).catch((e) => ({ text: "", error: errorText(e) }));
+  const run = () => bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "", listenEngine: settings().voice.listenEngine ?? "phone" }, 60_000).catch((e) => ({ text: "", error: errorText(e) }));
   const res = await (await import("./listen-retry.ts")).listenWithRetry([{ name: "phone speech service", run }]);
   return json(res.message ? { ...res.reply, error: res.message } : res.reply);
 });
@@ -1242,6 +1244,24 @@ route("POST", "/api/local-model/start", async (req) => {
 });
 route("POST", "/api/local-model/stop", async () => (await localModel.stop(), json({ ok: true })));
 route("POST", "/api/local-model/delete", async (req) => (await localModel.remove(String(req.body?.name ?? "")), json({ ok: true })));
+route("GET", "/api/local-voice", async () => json(await localVoice.status()));
+route("POST", "/api/local-voice/download", async (req) => {
+  try {
+    return json({ ok: true, id: await localVoice.download(String(req.body?.id ?? "")) });
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("POST", "/api/local-voice/cancel", async () => json(await bridge("/local-voice/cancel", {})));
+route("POST", "/api/local-voice/delete", async (req) => {
+  try {
+    const id = await localVoice.remove(String(req.body?.id ?? ""));
+    emit("settings.changed");
+    return json({ ok: true, id });
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
 route("GET", "/api/update", async () => json({
   ...(bridgeAvailable() ? await bridge("/update/status") : { state: "dev" }),
   versions: selfupdate.engineVersions(),

@@ -14,14 +14,27 @@ import java.security.MessageDigest
  * track uses the phone-call audio path, so the echo canceller hears it and
  * DanDroid's own voice doesn't count as you interrupting.
  */
-class TtsPhraseSynth(private val ctx: Context, private val recorder: VoiceRecorder) : SpeechPlayer.PhraseSynth {
+class TtsPhraseSynth(private val ctx: Context, private val recorder: VoiceRecorder, private val local: LocalVoice? = null) : SpeechPlayer.PhraseSynth {
     private val work = File(ctx.cacheDir, "speech-work").apply { mkdirs() }
     private var n = 0
 
     override fun speech(text: String, voice: SpeechPlayer.Voice): SpeechPlayer.Pcm {
+        // An on-phone voice (DanDroid's own); if it fails, the phone's default voice says it instead.
+        val lv = local
+        if (lv != null && LocalVoice.isLocalEngine(voice.engine)) {
+            runCatching { return lv.synth(text, voice) }
+            return speech(text, voice.copy(engine = null, name = null))
+        }
         val f = File(work, "p${(n++) % 4}.wav")
         recorder.record(text, voice.engine, voice.name, voice.pitch, voice.rate, f, 60)
         return SpeechPlayer.readWav(f.readBytes())
+    }
+
+    /** Writes a phrase to a WAV file in the chosen voice (on-phone voices included). */
+    private fun render(text: String, voice: SpeechPlayer.Voice, f: File, timeoutSec: Long) {
+        val lv = local
+        if (lv != null && LocalVoice.isLocalEngine(voice.engine)) f.writeBytes(SpeechPlayer.writeWav(lv.synth(text, voice)))
+        else recorder.record(text, voice.engine, voice.name, voice.pitch, voice.rate, f, timeoutSec)
     }
 
     /** Spoken forms of the reactions (the engine says these naturally in most voices). */
@@ -35,7 +48,7 @@ class TtsPhraseSynth(private val ctx: Context, private val recorder: VoiceRecord
         val f = File(ctx.cacheDir, "speech-clips/$key/$name.wav")
         if (!f.exists()) {
             f.parentFile?.mkdirs()
-            runCatching { recorder.record(say, voice.engine, voice.name, voice.pitch, voice.rate, f, 30) }.onFailure { return null }
+            runCatching { render(say, voice, f, 30) }.onFailure { return null }
         }
         var p = runCatching { SpeechPlayer.trimSilence(SpeechPlayer.readWav(f.readBytes())) }.getOrNull() ?: return null
         // A laugh a little quicker and brighter than speech.

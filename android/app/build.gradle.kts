@@ -77,6 +77,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+    // Unpacks the on-phone voice models (.tar.bz2) for LocalVoice.kt.
+    implementation("org.apache.commons:commons-compress:1.27.1")
     // Scanning the QR code on your PC to link it (Google's scanner: no camera permission needed).
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

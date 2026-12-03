@@ -12,6 +12,10 @@ Bundled third-party components:
 - nodejs-mobile 18.20.4 (MIT and Node.js licenses) — JavaScript runtime
 - Tailscale tsnet (BSD-3-Clause) — built-in Tailscale (tsbridge)
 - llama.cpp / ggml (MIT, © The ggml authors) — on-phone AI model runner (libllamaserver.so, built by scripts/build-llama.sh)
+- sherpa-onnx v1.12.30 (Apache-2.0, © Xiaomi Corporation and contributors, https://github.com/k2-fsa/sherpa-onnx) — on-phone speech; native libraries by scripts/fetch-sherpa.sh, Kotlin API copied unchanged into android/app/src/main/java/com/k2fsa/sherpa/onnx/
+- ONNX Runtime (MIT, © Microsoft Corporation) — libonnxruntime.so, shipped inside the sherpa-onnx release
+- Apache Commons Compress (Apache-2.0) — unpacks the voice model downloads
+- Voice models (downloaded on request, not shipped): Moonshine (MIT, Useful Sensors), Silero VAD (MIT), Piper voices (MIT; Amy voice per its model card), Kokoro (Apache-2.0), KittenTTS (Apache-2.0); espeak-ng data inside the voice downloads (GPL-3.0, used as separate data files)
 - Preact (MIT), qrcode-generator (MIT), NanoHTTPD (BSD-3-Clause), AndroidX (Apache-2.0)
 - Sonic (Bill Cox, Apache-2.0, https://github.com/waywardgeek/sonic, commit b93885d) — per-phrase speed and pitch
 - Spoken and written style adapted from Humanizer (Siqi Chen, MIT, https://github.com/blader/humanizer) the behuman skill (Alireza Rezvani / voidborne-d, MIT, https://github.com/alirezarezvani/claude-skills), talk-normal (hexie, MIT, https://github.com/hexiecs/talk-normal) and sustained-presence (claylo, Apache-2.0, https://github.com/claylo/sustained-presence)

@@ -1,0 +1,79 @@
+/**
+ * DanDroid's on-phone voice (Phase 8): speech recognition (Moonshine + Silero voice detection) and voices
+ * (Piper, Kitten, Kokoro) that run inside the Android app with sherpa-onnx — free, private, offline.
+ * Off by default: the phone's own recognizer and voices are used until the person switches these on.
+ * If an on-phone part fails, the app falls back to the phone's own speech by itself.
+ */
+import { bridge, bridgeAvailable } from "./bridge.ts";
+import { settings, updateSettings } from "./settings.ts";
+
+export const VOICE_ENGINES: Record<string, string> = { "dandroid-kokoro": "kokoro-en", "dandroid-kitten": "kitten-nano-en", "dandroid-piper": "piper-amy" };
+export const VOICE_MODELS = ["moonshine-tiny-en", "silero-vad", ...Object.values(VOICE_ENGINES)];
+
+export type VoiceModelState = { id: string; kind: "stt" | "vad" | "tts"; label: string; bytes: number; installed: boolean; downloading: boolean; error?: string };
+export type LocalVoiceStatus = {
+  available: boolean;
+  library: boolean;
+  listenReady: boolean;
+  models: VoiceModelState[];
+  engines: { name: string; label: string }[];
+  download: { id: string; done: number; total: number } | null;
+  freeBytes?: number;
+  lastListenError?: string;
+  lastSpeakError?: string;
+  error?: string;
+  /** What DanDroid uses now. */
+  listenEngine: "phone" | "local";
+  voiceEngine: string;
+};
+
+export const isLocalEngine = (e?: string | null) => Boolean(e && e in VOICE_ENGINES);
+
+export async function status(): Promise<LocalVoiceStatus> {
+  const v = settings().voice;
+  const using = { listenEngine: v.listenEngine === "local" ? ("local" as const) : ("phone" as const), voiceEngine: v.ttsEngine ?? "" };
+  const none = { available: false, library: false, listenReady: false, models: [], engines: [], download: null, ...using };
+  if (!bridgeAvailable()) return { ...none, error: "Needs the Android app." };
+  try {
+    return { ...(await bridge<Omit<LocalVoiceStatus, "available" | "listenEngine" | "voiceEngine">>("/local-voice/status")), available: true, ...using };
+  } catch (e) {
+    return { ...none, error: /unknown \/local-voice/.test(String(e)) ? "Update the DanDroid app to get on-phone voice." : (e as Error).message };
+  }
+}
+
+function modelId(id: string) {
+  const m = VOICE_ENGINES[id] ?? (id === "listen" || id === "recognition" ? "moonshine-tiny-en" : id);
+  if (!VOICE_MODELS.includes(m)) throw new Error(`Unknown voice model "${id}". Choose one of: ${VOICE_MODELS.join(", ")}.`);
+  return m;
+}
+
+export async function download(id: string) {
+  const m = modelId(id);
+  await bridge("/local-voice/download", { id: m });
+  return m;
+}
+
+export async function remove(id: string) {
+  const m = modelId(id);
+  await bridge("/local-voice/delete", { id: m });
+  // Stop using what was deleted (the phone's own speech takes over).
+  updateSettings((s) => {
+    if ((m === "moonshine-tiny-en" || m === "silero-vad") && s.voice.listenEngine === "local") s.voice.listenEngine = "phone";
+    if (s.voice.ttsEngine && VOICE_ENGINES[s.voice.ttsEngine] === m) { s.voice.ttsEngine = undefined; s.voice.voiceName = undefined; }
+  });
+  return m;
+}
+
+/** Switches listening to the on-phone recognizer ("local") or back to the phone's own ("phone"). */
+export function setListen(engine: "phone" | "local") {
+  updateSettings((s) => { s.voice.listenEngine = engine; });
+}
+
+/** Uses an on-phone voice for replies, calls and podcasts ("" or "phone" = back to the phone's own default voice). */
+export function setVoice(engine: string, voiceName?: string) {
+  if (engine && engine !== "phone" && !isLocalEngine(engine)) throw new Error(`Not an on-phone voice. Choose one of: ${Object.keys(VOICE_ENGINES).join(", ")}.`);
+  updateSettings((s) => {
+    s.voice.ttsEngine = engine && engine !== "phone" ? engine : undefined;
+    s.voice.voiceName = engine && engine !== "phone" ? voiceName || undefined : undefined;
+  });
+}

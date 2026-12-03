@@ -1410,7 +1410,7 @@ function VoicePicker({ s, save }: { s: any; save: (b: object) => void }) {
             <option value={x.name}>{x.label}</option>
           ))}
         </select>
-        <p class="help">Kokoro appears here if its app is installed as a voice engine (Settings → Accessibility → Text-to-speech on the phone).</p>
+        <p class="help">DanDroid's on-phone voices appear here once downloaded (see “On-phone voice”). Other engines appear if their app is installed as a voice engine (Settings → Accessibility → Text-to-speech on the phone).</p>
       </div>
       <div class="field">
         <label>Voice (style, accent, gender)</label>
@@ -1684,6 +1684,79 @@ function VoiceQuality({ save }: { save: (b: object) => void }) {
   );
 }
 
+/** DanDroid's own on-phone speech recognition and voices (sherpa-onnx): free, private, offline. Off by default. */
+function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => void }) {
+  const [st, reload] = useLoad<any>("local-voice");
+  useEffect(() => {
+    const t = setInterval(reload, 2000);
+    return () => clearInterval(t);
+  }, []);
+  if (!st) return null;
+  const mb = (b?: number) => (b ? `${Math.round(b / 1e6)} MB` : "?");
+  const post = (path: string, body: object = {}, ok?: string) => run(async () => (await api(`local-voice/${path}`, { method: "POST", body }), reload(), reloadSettings()), ok)();
+  const saveVoice = (body: object, ok?: string) => run(async () => (await api("settings/voice", { method: "PUT", body }), reload(), reloadSettings()), ok)();
+  const model = (id: string) => (st.models ?? []).find((m: any) => m.id === id);
+  const engineOf: Record<string, string> = { "kokoro-en": "dandroid-kokoro", "kitten-nano-en": "dandroid-kitten", "piper-amy": "dandroid-piper" };
+  const row = (id: string, extra: any) => {
+    const m = model(id);
+    if (!m) return null;
+    return (
+      <div class="row-detail" style={{ padding: ".4rem 0", borderTop: "1px solid var(--line, #8883)" }}>
+        <div><b>{m.label}</b> <span class="muted">{mb(m.bytes)}</span></div>
+        {m.error ? <div class="help">Last download failed: {m.error}</div> : null}
+        {st.download?.id === id ? (
+          <span>{st.download.total > 0 ? `${Math.floor((100 * st.download.done) / st.download.total)}%` : mb(st.download.done)} <button class="btn" onClick={() => post("cancel")}>Cancel</button></span>
+        ) : m.installed ? (
+          <>
+            {extra}{" "}
+            <button class="btn" onClick={() => confirm(`Delete ${m.label}?`) && post("delete", { id })}>Delete</button>
+          </>
+        ) : (
+          <button class="btn" disabled={Boolean(st.download)} onClick={() => post("download", { id }, "Downloading on the phone")}>Download</button>
+        )}
+      </div>
+    );
+  };
+  const listening = s.voice?.listenEngine === "local";
+  return (
+    <div class="section">
+      <h2>On-phone voice</h2>
+      <p class="help">DanDroid's own speech recognition and voices, running on this phone: free, private and offline. If one has a problem, the phone's own speech takes over by itself. Download on Wi-Fi.</p>
+      {!st.available ? (
+        <p class="muted">{st.error ?? "Update the DanDroid app to get on-phone voice."}</p>
+      ) : !st.library ? (
+        <p class="muted">This app version has no on-phone speech library. Update the app.</p>
+      ) : (
+        <>
+          <div class="kv"><span>Listening with</span><strong>{listening ? "On-phone recognizer" : "The phone's speech service"}</strong></div>
+          {st.lastListenError ? <p class="help">Last on-phone listening problem: {st.lastListenError}</p> : null}
+          {row(
+            "moonshine-tiny-en",
+            listening ? (
+              <button class="btn" onClick={() => saveVoice({ listenEngine: "phone" }, "Using the phone's recognizer")}>Use the phone's instead</button>
+            ) : (
+              <button class="btn primary" disabled={!st.listenReady} onClick={() => saveVoice({ listenEngine: "local" }, "Listening on the phone")}>Use for listening</button>
+            ),
+          )}
+          <p class="help">English only. It hears the whole sentence once you stop talking (no words appear while you talk).</p>
+          <div class="kv" style={{ marginTop: ".6rem" }}><span>Speaking with</span><strong>{(st.engines ?? []).find((e: any) => e.name === s.voice?.ttsEngine)?.label ?? "Another voice (see Voice below)"}</strong></div>
+          {st.lastSpeakError ? <p class="help">Last on-phone voice problem: {st.lastSpeakError}</p> : null}
+          {["kokoro-en", "kitten-nano-en", "piper-amy"].map((id) =>
+            row(
+              id,
+              s.voice?.ttsEngine === engineOf[id] ? (
+                <span class="muted">In use (pick the voice under Voice below)</span>
+              ) : (
+                <button class="btn primary" onClick={() => saveVoice({ ttsEngine: engineOf[id], voiceName: "" }, "Voice changed")}>Use this voice</button>
+              ),
+            ),
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function VoiceTab({ bots }: { bots: Bot[] }) {
   const [s, reload] = useLoad<any>("settings");
   const [sys, reloadSys] = useLoad<any>("system");
@@ -1734,6 +1807,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
         <p class="help">The assistant bot uses its own AI (e.g. your Claude or ChatGPT sign-in), skills and connected apps. Say “use the … skill” to pick a skill.</p>
       </div>
       <CallSettings />
+      <OnPhoneVoice s={s} reloadSettings={reload} />
       <div class="section">
         <h2>Voice</h2>
         <div class="field">
@@ -1744,7 +1818,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
               AI voices with an API key — coming later
             </option>
             <option value="local" disabled>
-              Local voice on phone or PC — coming later
+              On-phone voices — see “On-phone voice” above
             </option>
           </select>
         </div>
