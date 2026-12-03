@@ -510,7 +510,7 @@ function journeyTools(): Tool[] {
     },
     {
       group: "core",
-      spec: { name: "journey_drive", description: "Driving for a journey (default: the next one): leave-by, minutes with traffic, delay, with and without tolls, minutes late if leaving now, the start point and the Google Maps link. Reuses a result from the last 5 minutes unless refresh is true. A fresh check uses TomTom checks from the monthly allowance (the result says how many).", inputSchema: obj({ ...keyArg, refresh: { type: "boolean", description: "Check again now instead of reusing a recent result" } }) },
+      spec: { name: "journey_drive", description: "Driving for a journey (default: the next one): leave-by, minutes with traffic, delay, with and without tolls, minutes late if leaving now, traffic incidents on the route (crashes, closures, roadworks, big jams), the start point and the Google Maps link. Reuses a result from the last 5 minutes unless refresh is true. A fresh check uses TomTom checks from the monthly allowance (the result says how many).", inputSchema: obj({ ...keyArg, refresh: { type: "boolean", description: "Check again now instead of reusing a recent result" } }) },
       run: async (_c, input) =>
         guard(async () => {
           const before = usedNow();
@@ -519,6 +519,7 @@ function journeyTools(): Tool[] {
             title: r.title, start: r.start, destination: r.destination, startingFrom: r.origin, checkedAt: r.checkedAt,
             alreadyThere: r.alreadyThere ?? false, parkingAndWalkingMinutes: r.bufferMinutes,
             options: r.options.map((o) => ({ tolls: o.tolls ? "with tolls" : "avoiding tolls", leaveBy: o.leaveBy, minutesWithTraffic: o.minutes, trafficDelayMinutes: o.delayMinutes, km: o.km, arriveIfLeavingNow: o.arrive, lateMinutesIfLeavingNow: o.lateMinutes })),
+            incidentsOnRoute: (r.incidents ?? []).map((i) => ({ kind: i.kind, road: i.road || null, description: i.description, delayMinutes: i.delayMinutes ?? null, route: i.route === "toll" ? "with-tolls route" : i.route === "no-toll" ? "no-toll route" : "both routes" })),
             googleMapsLink: r.mapsUrl || null,
             note: checkNote(before),
           };
