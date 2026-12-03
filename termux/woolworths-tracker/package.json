@@ -1,0 +1,23 @@
+{
+  "name": "dandroid-woolworths-tracker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DanDroid module: Woolworths purchases, cheapest-price tracker and buy-now-or-wait list. Runs in Termux on the phone; all data stays on the phone.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --no-warnings src/scheduler.js",
+    "login-once": "node --no-warnings src/login-once.js",
+    "from-clipboard": "node --no-warnings src/login-once.js --from-clipboard",
+    "check-session": "node --no-warnings src/login-once.js --check",
+    "receipts": "node --no-warnings src/scheduler.js --once receipts",
+    "prices": "node --no-warnings src/scheduler.js --once prices",
+    "view": "node --no-warnings src/scheduler.js --once view",
+    "reparse": "node --no-warnings src/scheduler.js --once reparse",
+    "dashboard": "node --no-warnings src/dashboard.js",
+    "test": "TRACKER_NO_TERMUX=1 node --no-warnings --test test/*.test.js"
+  },
+  "dependencies": {
+    "node-cron": "^3.0.3"
+  }
+}

@@ -1,0 +1,6 @@
+{"receiptDetails":{"transactionDate":"2026-11-04T10:12:00+11:00","storeName":"Woolworths Parramatta","details":[{"__typename":"ReceiptDetailsItems","items":[
+ {"description":"Woolworths Full Cream Milk 2L","barcode":"9300633603409","quantity":2,"unitPrice":"$3.10","amount":"$6.20"},
+ {"description":"Bananas Cavendish per kg","quantity":1.234,"unitPrice":"$4.00","amount":"$4.94"},
+ {"description":"Vittoria Coffee Espresso Beans 1kg","stockcode":"12345","quantity":1,"amount":"$30.00","promotionDescription":"Was $40.00"},
+ {"description":"Subtotal","amount":"$41.14"}
+]}]}}

@@ -1,0 +1,4 @@
+{"data":{"rtlRewardsActivityFeed":{"list":{"groups":[{"id":"g1","title":"November","items":[
+ {"id":"i1","displayDate":"2026-11-04T10:12:00+11:00","description":"Woolworths Parramatta","receipt":{"receiptId":"R-1001"}},
+ {"id":"i2","displayDate":"2026-11-18T09:40:00+11:00","description":"Woolworths Parramatta","receipt":{"receiptId":"R-1002"}}
+]}],"nextPageToken":null}}}}

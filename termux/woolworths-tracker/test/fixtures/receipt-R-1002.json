@@ -1,0 +1,4 @@
+{"receiptDetails":{"transactionDate":"2026-11-18T09:40:00+11:00","storeName":"Woolworths Parramatta","details":[{"items":[
+ {"description":"WW Full Cream Milk 2L","barcode":"9300633603409","quantity":2,"unitPrice":"$3.10","amount":"$6.20"},
+ {"description":"Vittoria Coffee Espresso Beans 1kg","stockcode":"12345","quantity":1,"amount":"$40.00"}
+]}]}}
