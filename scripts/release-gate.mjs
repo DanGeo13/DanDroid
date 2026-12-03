@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// DanDroid engine release gate.
+// DanDroid release gate: the engine bundle, and the app (APK) when version.json's "apk" changes.
 //
 // One release = three steps, each a separate GitHub Actions job (see .github/workflows/release.yml):
 //   prepare  read-only, no secrets: builds nothing itself (the workflow builds + tests first), then records
@@ -29,6 +29,12 @@ export const CHANNELS = { live: "updates", test: "updates-gate-test" };
 export const MANIFEST_FILE = "update.json";
 export const RECORD_FILE = "release-record.json";
 const KEEP_BUNDLES = 3;
+const KEEP_APKS = 3;
+export const apkName = (v) => `DanDroid-${v}.apk`;
+const apkCode = (v) => {
+  const [a, b, c] = String(v).split(".").map(Number);
+  return a * 10000 + b * 100 + c;
+};
 
 // ---------- small helpers ----------
 
@@ -180,6 +186,7 @@ export function approvalCode(preview) {
     destination: preview.destination,
     expectedChannelRevision: preview.expectedChannelRevision,
   };
+  if (preview.apkCandidate) core.apk = preview.apkCandidate;
   return `gate-${sha256(JSON.stringify(core)).slice(0, 16)}`;
 }
 
@@ -187,7 +194,7 @@ export function approvalCode(preview) {
  * Builds the release preview. Reads the source repo, the bundle, the test report and the channel; writes nothing
  * anywhere except the returned object. Refuses (throws) when the release must not go ahead.
  */
-export function prepare({ repoDir, bundlePath, tapText, channel, repository, remote, trustedKeys, token, run = {} }) {
+export function prepare({ repoDir, bundlePath, apkPath, tapText, channel, repository, remote, trustedKeys, token, run = {} }) {
   const sourceCommit = git(repoDir, ["rev-parse", "HEAD"]);
   const v = versionAt(repoDir, sourceCommit);
   if (!v?.engine) throw new Error("version.json has no engine version.");
@@ -209,8 +216,16 @@ export function prepare({ repoDir, bundlePath, tapText, channel, repository, rem
   const currentVersion = current.engine?.version;
   // Live only: never re-release or go backwards. The test channel may repeat a version (acceptance tests).
   if (channel === "live" && currentVersion && cmpVersion(v.engine, currentVersion) <= 0) throw new Error(`Engine ${v.engine} is not newer than the published ${currentVersion}. Bump version.json first.`);
-  if ((current.apk?.versionName ?? null) !== (v.apk ?? null))
-    throw new Error(`version.json asks for APK ${v.apk}, the channel offers ${current.apk?.versionName ?? "none"}. This gate releases the engine only; APK releases are not supported yet.`);
+  // App (APK) release: version.json asks for a different APK than the channel offers. The APK here is UNSIGNED;
+  // it is signed only in the approved sign job, and the approval covers this exact unsigned file.
+  let apkCandidate = null;
+  const offered = current.apk?.versionName ?? null;
+  if ((v.apk ?? null) !== offered) {
+    if (!v.apk) throw new Error("version.json has no apk version, but the channel offers one.");
+    if (offered && cmpVersion(v.apk, offered) <= 0) throw new Error(`APK ${v.apk} is not newer than the offered ${offered}. Bump version.json's apk.`);
+    if (!apkPath || !fs.existsSync(apkPath)) throw new Error(`version.json asks for APK ${v.apk}: build it (unsigned) and pass --apk.`);
+    apkCandidate = { name: apkName(v.apk), versionName: v.apk, versionCode: apkCode(v.apk), unsignedSha256: fileSha256(apkPath), size: fs.statSync(apkPath).size };
+  }
 
   const name = `engine-${v.engine}.zip`;
   if (path.basename(bundlePath) !== name) throw new Error(`The bundle should be called ${name}.`);
@@ -241,6 +256,7 @@ export function prepare({ repoDir, bundlePath, tapText, channel, repository, rem
     changes,
     tests,
     bundle,
+    apkCandidate,
     destination,
     expectedChannelRevision: ch.revision,
     preparedAt: new Date().toISOString(),
@@ -252,7 +268,7 @@ export function prepare({ repoDir, bundlePath, tapText, channel, repository, rem
 
 export function previewMarkdown(p) {
   const L = [];
-  L.push(`## Release preview: engine ${p.version} (${p.destination.channel} channel)`);
+  L.push(`## Release preview: engine ${p.version}${p.apkCandidate ? ` + app ${p.apkCandidate.versionName}` : ""} (${p.destination.channel} channel)`);
   L.push("");
   L.push(`**Approve only if everything below is what you expect.** Tap Review deployments → release-signing → Approve, then update-channel → Approve. (Reference: \`${p.approvalCode}\`)`);
   L.push("");
@@ -263,7 +279,11 @@ export function previewMarkdown(p) {
   L.push(`| Bundle SHA-256 | \`${p.bundle.sha256}\` |`);
   L.push(`| Destination | ${p.destination.repository}, branch \`${p.destination.branch}\`, file \`${p.destination.file}\` |`);
   L.push(`| Expected channel revision | \`${p.expectedChannelRevision}\` |`);
-  L.push(`| APK offered | ${p.previous.apk?.versionName ?? "none"} (unchanged) |`);
+  if (p.apkCandidate) {
+    L.push(`| App (APK) | **new: ${p.apkCandidate.versionName}** (offered now: ${p.previous.apk?.versionName ?? "none"}). You install it from the phone notification. |`);
+    L.push(`| APK before signing | \`${p.apkCandidate.name}\`, ${p.apkCandidate.size} bytes, SHA-256 \`${p.apkCandidate.unsignedSha256}\` |`);
+    L.push("| APK signing | Only after you approve, with the same app key as the installed app (certificate pinned in `android/apk-signing-cert.sha256`) |");
+  } else L.push(`| APK offered | ${p.previous.apk?.versionName ?? "none"} (unchanged) |`);
   L.push(`| Tests | ${p.tests.tests} total: ${p.tests.pass} passed, ${p.tests.fail} failed, ${p.tests.skipped} skipped, ${p.tests.cancelled} cancelled, ${p.tests.todo} todo |`);
   L.push("");
   if (p.tests.skippedNames.length) L.push("Skipped tests:", ...p.tests.skippedNames.map((n) => `- ${n}`), "");
@@ -280,7 +300,7 @@ export function previewMarkdown(p) {
  * Checks a prepared release against what is actually there now, and that the right approval exists.
  * Returns { ok, problems, warnings, approval }. Never throws for a failed check: every problem is listed.
  */
-export function checkRelease({ preview, bundlePath, repoDir, channel, repository, observedChannelRevision, ref, expectedSource, approvals, environment, environmentConfig, triggeringActor, alsoApprovedIn, alsoEnvironmentConfig }) {
+export function checkRelease({ preview, bundlePath, apkPath, repoDir, channel, repository, observedChannelRevision, ref, expectedSource, approvals, environment, environmentConfig, triggeringActor, alsoApprovedIn, alsoEnvironmentConfig }) {
   const problems = [];
   const warnings = [];
   if (ref !== "refs/heads/main") problems.push(`Runs only from main (this run is on ${ref || "an unknown ref"}).`);
@@ -307,6 +327,11 @@ export function checkRelease({ preview, bundlePath, repoDir, channel, repository
     const actual = fileSha256(bundlePath);
     if (actual !== preview.bundle.sha256) problems.push(`Bundle changed after preparation: SHA-256 is ${actual}, approved ${preview.bundle.sha256}.`);
     if (fs.statSync(bundlePath).size !== preview.bundle.size) problems.push("Bundle size changed after preparation.");
+  }
+
+  if (preview.apkCandidate) {
+    if (!apkPath || !fs.existsSync(apkPath)) problems.push("The prepared APK is missing.");
+    else if (fileSha256(apkPath) !== preview.apkCandidate.unsignedSha256) problems.push(`APK changed after preparation: approved ${preview.apkCandidate.unsignedSha256}.`);
   }
 
   if (observedChannelRevision !== preview.expectedChannelRevision)
@@ -365,13 +390,17 @@ export function temporaryTestKey() {
   return { pem: privateKey.export({ type: "pkcs8", format: "pem" }), pub: publicKey.export({ type: "spki", format: "der" }).toString("base64") };
 }
 
-export function signManifest({ preview, keyPem, trustedKeyB64, approval, run = {}, createdAt = new Date().toISOString() }) {
+export function signManifest({ preview, keyPem, trustedKeyB64, approval, signedApk, run = {}, createdAt = new Date().toISOString() }) {
   const key = crypto.createPrivateKey(keyPem);
   const pub = crypto.createPublicKey(key).export({ format: "der", type: "spki" });
   if (!pub.equals(Buffer.from(trustedKeyB64.trim(), "base64"))) throw new Error("The signing key does not match the key trusted for this channel.");
   const raw = `https://raw.githubusercontent.com/${preview.destination.repository}/${preview.destination.branch}`;
   const payload = { createdAt, engine: { version: preview.version, url: `${raw}/${preview.bundle.name}`, sha256: preview.bundle.sha256, size: preview.bundle.size, minApk: preview.minApk } };
-  if (preview.previous.apk) payload.apk = preview.previous.apk;
+  if (preview.apkCandidate) {
+    if (!signedApk?.sha256) throw new Error("This release includes an APK: sign it first (sign-apk).");
+    if (signedApk.unsignedSha256 !== preview.apkCandidate.unsignedSha256) throw new Error("The signed APK wasn't made from the approved APK.");
+    payload.apk = { versionName: preview.apkCandidate.versionName, versionCode: preview.apkCandidate.versionCode, url: `${raw}/${preview.apkCandidate.name}`, sha256: signedApk.sha256 };
+  } else if (preview.previous.apk) payload.apk = preview.previous.apk;
   const text = JSON.stringify(payload);
   const signature = crypto.sign("sha256", Buffer.from(text), key).toString("base64");
   const manifestText = JSON.stringify({ payload: text, signature }, null, 1);
@@ -380,6 +409,7 @@ export function signManifest({ preview, keyPem, trustedKeyB64, approval, run = {
     version: preview.version,
     sourceCommit: preview.sourceCommit,
     bundle: preview.bundle,
+    apk: preview.apkCandidate ? { ...preview.apkCandidate, sha256: signedApk.sha256, size: signedApk.size, certSha256: signedApk.certSha256 } : null,
     destination: preview.destination,
     previousChannelRevision: preview.expectedChannelRevision,
     previous: { version: preview.previous.version, sourceCommit: preview.previous.sourceCommit },
@@ -395,19 +425,55 @@ export function signManifest({ preview, keyPem, trustedKeyB64, approval, run = {
   return { manifestText, record };
 }
 
+/** SHA-256 digests of an APK's signing certificates (apksigner verify --print-certs). */
+export function apkCertDigests(apksigner, apkPath) {
+  const out = execFileSync(apksigner, ["verify", "--min-sdk-version", "28", "--print-certs", apkPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return [...out.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$/gm)].map((m) => m[1]).sort();
+}
+
+/**
+ * Signs the approved unsigned APK with the app keystore, then checks the result is signed by exactly the pinned
+ * certificate (the installed app's), so Android installs it over the current app. Returns what the manifest needs.
+ */
+export function signApk({ preview, unsignedPath, outDir, keystorePath, storePass, keyAlias, keyPass, apksigner, zipalign, pinnedCertSha256 }) {
+  const c = preview.apkCandidate;
+  if (!c) throw new Error("This release has no APK.");
+  if (fileSha256(unsignedPath) !== c.unsignedSha256) throw new Error("APK changed after approval.");
+  fs.mkdirSync(outDir, { recursive: true });
+  const aligned = path.join(outDir, `.aligned-${c.name}`);
+  const out = path.join(outDir, c.name);
+  execFileSync(zipalign, ["-f", "-p", "4", unsignedPath, aligned], { stdio: ["ignore", "pipe", "pipe"] });
+  // Passwords go through environment variables, never the command line.
+  execFileSync(apksigner, ["sign", "--min-sdk-version", "28", "--ks", keystorePath, "--ks-key-alias", keyAlias, "--ks-pass", "env:GATE_KS_PASS", "--key-pass", "env:GATE_KEY_PASS", "--out", out, aligned], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GATE_KS_PASS: storePass, GATE_KEY_PASS: keyPass ?? storePass },
+  });
+  fs.rmSync(aligned, { force: true });
+  const certs = apkCertDigests(apksigner, out);
+  if (pinnedCertSha256 && (certs.length !== 1 || certs[0] !== pinnedCertSha256.trim().toLowerCase()))
+    throw new Error(`The APK was signed by ${certs.join(", ") || "nothing"}, not the installed app's key ${pinnedCertSha256.trim()}. Android would refuse it; check the keystore secrets.`);
+  return { name: c.name, unsignedSha256: c.unsignedSha256, sha256: fileSha256(out), size: fs.statSync(out).size, certSha256: certs[0] };
+}
+
 // ---------- publish ----------
 
 /**
  * Writes exactly the approved bundle, its signed manifest and the release record to the channel, as one commit on top
  * of the expected revision, with a fast-forward push (it fails if anything landed in between). Returns the new revision.
  */
-export function publish({ preview, bundlePath, manifestText, recordText, trustedKeyB64, remote, token, env = process.env }) {
+export function publish({ preview, bundlePath, signedApkPath, manifestText, recordText, trustedKeyB64, remote, token, env = process.env }) {
   const branch = preview.destination.branch;
   liveGuard({ remote, branch, env });
   const payload = verifyManifest(manifestText, [trustedKeyB64]);
   if (payload.engine?.sha256 !== preview.bundle.sha256 || payload.engine?.version !== preview.version || payload.engine?.size !== preview.bundle.size || !String(payload.engine?.url).endsWith(`/${branch}/${preview.bundle.name}`))
     throw new Error("The signed manifest is not for the approved bundle and destination.");
   if (fileSha256(bundlePath) !== preview.bundle.sha256) throw new Error("Bundle changed after approval.");
+  if (preview.apkCandidate) {
+    const c = preview.apkCandidate;
+    if (!signedApkPath || !fs.existsSync(signedApkPath)) throw new Error("The signed APK is missing.");
+    if (payload.apk?.versionName !== c.versionName || payload.apk?.sha256 !== fileSha256(signedApkPath) || !String(payload.apk?.url).endsWith(`/${branch}/${c.name}`))
+      throw new Error("The signed manifest is not for this APK.");
+  } else if (JSON.stringify(payload.apk ?? null) !== JSON.stringify(preview.previous.apk ?? null)) throw new Error("The signed manifest changes the APK, but no APK was approved.");
   const record = JSON.parse(recordText);
   if (record.approvalCode !== preview.approvalCode || record.manifestSha256 !== sha256(Buffer.from(manifestText))) throw new Error("The release record doesn't match this preview and manifest.");
 
@@ -426,8 +492,18 @@ export function publish({ preview, bundlePath, manifestText, recordText, trusted
       .filter((f) => /^engine-\d+\.\d+\.\d+\.zip$/.test(f))
       .sort((a, b) => cmpVersion(b.slice(7, -4), a.slice(7, -4)));
     for (const old of bundles.slice(KEEP_BUNDLES)) git(tmp, ["rm", "-q", "--ignore-unmatch", old]);
-    git(tmp, ["add", preview.bundle.name, MANIFEST_FILE, RECORD_FILE]);
-    git(tmp, ["-c", "user.name=dandroid-publisher", "-c", "user.email=actions@users.noreply.github.com", "commit", "-q", "-m", `Release ${preview.version} (gated: ${preview.approvalCode}, ${record.approval?.label ?? "approval"} by ${record.approval?.by ?? "unknown"})`]);
+    const added = [preview.bundle.name, MANIFEST_FILE, RECORD_FILE];
+    if (preview.apkCandidate) {
+      fs.copyFileSync(signedApkPath, path.join(tmp, preview.apkCandidate.name));
+      added.push(preview.apkCandidate.name);
+      const apks = fs
+        .readdirSync(tmp)
+        .filter((f) => /^DanDroid-\d+\.\d+\.\d+\.apk$/.test(f))
+        .sort((a, b) => cmpVersion(b.slice(9, -4), a.slice(9, -4)));
+      for (const old of apks.slice(KEEP_APKS)) git(tmp, ["rm", "-q", "--ignore-unmatch", old]);
+    }
+    git(tmp, ["add", ...added]);
+    git(tmp, ["-c", "user.name=dandroid-publisher", "-c", "user.email=actions@users.noreply.github.com", "commit", "-q", "-m", `Release ${preview.version}${preview.apkCandidate ? ` + app ${preview.apkCandidate.versionName}` : ""} (gated: ${preview.approvalCode}, ${record.approval?.label ?? "approval"} by ${record.approval?.by ?? "unknown"})`]);
     const next = git(tmp, ["rev-parse", "HEAD"]);
     // Plain push (never --force): the remote only accepts it if the channel is still at the approved revision.
     git(tmp, [...authArgs(token), "push", "-q", remote, `HEAD:refs/heads/${branch}`]);
@@ -470,6 +546,7 @@ function checkFromCli(o, preview, extra = {}) {
   return checkRelease({
     preview,
     bundlePath: o.bundle,
+    apkPath: o.apk,
     repoDir: o.repo ?? ".",
     channel: o.channel,
     repository: o.repository ?? env.GITHUB_REPOSITORY,
@@ -488,9 +565,38 @@ async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const o = args(rest);
   const env = process.env;
-  if (cmd === "prepare") {
+  if (cmd === "apk-needed") {
+    // Read-only: does version.json ask for a different APK than the channel offers? Prints true/false.
+    const v = JSON.parse(fs.readFileSync(path.join(o.repo ?? ".", "version.json"), "utf8"));
+    const ch = readChannel({ remote: o.remote, branch: CHANNELS[o.channel], token: env.GATE_READ_TOKEN || undefined });
+    const offered = ch.manifestText ? (JSON.parse(JSON.parse(ch.manifestText).payload).apk?.versionName ?? null) : null;
+    const needed = (v.apk ?? null) !== offered;
+    console.log(needed ? "true" : "false");
+    if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `needed=${needed}\napk=${v.apk ?? ""}\n`);
+  } else if (cmd === "sign-apk") {
+    // After approval: re-check, then sign the approved APK with the app key. Live uses the real keystore and the
+    // pinned certificate; test runs make a throwaway keystore (phones never read the test channel).
+    const preview = readJson(o.preview);
+    report(checkFromCli(o, preview));
+    if (!preview.apkCandidate) return console.log("No APK in this release.");
+    let ks = env.GATE_KEYSTORE_FILE;
+    let pass = env.GATE_KEYSTORE_PASSWORD;
+    let alias = env.GATE_KEY_ALIAS || "mausdroid";
+    let pin = o["pinned-cert-file"] ? fs.readFileSync(o["pinned-cert-file"], "utf8").trim() : "";
+    if (o.channel === "test") {
+      ks = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gate-ks-")), "test.jks");
+      pass = crypto.randomBytes(18).toString("hex");
+      alias = "gate-test";
+      execFileSync("keytool", ["-genkeypair", "-keystore", ks, "-alias", alias, "-keyalg", "RSA", "-keysize", "2048", "-validity", "2", "-dname", "CN=DanDroid gate test", "-storepass:env", "GATE_KS_PASS", "-keypass:env", "GATE_KS_PASS"], { stdio: ["ignore", "pipe", "pipe"], env: { ...env, GATE_KS_PASS: pass } });
+      pin = "";
+    } else if (!ks || !pass || !fs.existsSync(ks)) throw new Error("No app signing key in this job: add MAUSDROID_KEYSTORE_B64 and MAUSDROID_KEYSTORE_PASSWORD as secrets of the release-signing environment.");
+    else if (!pin) throw new Error("No pinned app certificate (android/apk-signing-cert.sha256).");
+    const info = signApk({ preview, unsignedPath: o.apk, outDir: o.out, keystorePath: ks, storePass: pass, keyAlias: alias, keyPass: env.GATE_KEY_PASSWORD || pass, apksigner: o.apksigner, zipalign: o.zipalign, pinnedCertSha256: pin });
+    fs.writeFileSync(path.join(o.out, "signed-apk.json"), JSON.stringify(info, null, 1) + "\n");
+    console.log(`Signed ${info.name}: SHA-256 ${info.sha256}, certificate ${info.certSha256}.`);
+  } else if (cmd === "prepare") {
     const keys = [trustedFrom(o), ...(o["also-trust-key-file"] ? [fs.readFileSync(o["also-trust-key-file"], "utf8").trim()] : [])].filter(Boolean);
-    const preview = prepare({ repoDir: o.repo ?? ".", bundlePath: o.bundle, tapText: fs.readFileSync(o.tests, "utf8"), channel: o.channel, repository: o.repository ?? env.GITHUB_REPOSITORY, remote: o.remote, trustedKeys: keys, token: env.GATE_READ_TOKEN || undefined, run: runInfo(env) });
+    const preview = prepare({ repoDir: o.repo ?? ".", bundlePath: o.bundle, apkPath: o.apk && fs.existsSync(o.apk) ? o.apk : undefined, tapText: fs.readFileSync(o.tests, "utf8"), channel: o.channel, repository: o.repository ?? env.GITHUB_REPOSITORY, remote: o.remote, trustedKeys: keys, token: env.GATE_READ_TOKEN || undefined, run: runInfo(env) });
     fs.mkdirSync(o.out, { recursive: true });
     fs.writeFileSync(path.join(o.out, "release-preview.json"), JSON.stringify(preview, null, 1) + "\n");
     fs.writeFileSync(path.join(o.out, "release-preview.md"), previewMarkdown(preview) + "\n");
@@ -513,7 +619,8 @@ async function main() {
     }
     if (!keyPem) throw new Error("No signing key in this job.");
     if (!trusted) throw new Error("No trusted key to check the signing key against.");
-    const { manifestText, record } = signManifest({ preview, keyPem, trustedKeyB64: trusted, approval: r.approval, run: runInfo(env) });
+    const signedApk = preview.apkCandidate ? readJson(path.join(o.out, "signed-apk.json")) : undefined;
+    const { manifestText, record } = signManifest({ preview, keyPem, trustedKeyB64: trusted, approval: r.approval, signedApk, run: runInfo(env) });
     fs.writeFileSync(path.join(o.out, MANIFEST_FILE), manifestText);
     fs.writeFileSync(path.join(o.out, RECORD_FILE), JSON.stringify(record, null, 1) + "\n");
     console.log(`Signed the manifest for ${preview.bundle.name} (${preview.bundle.sha256}).`);
@@ -529,11 +636,11 @@ async function main() {
       if (preview.destination.branch !== CHANNELS.test) throw new Error("A test run can only publish to the test channel.");
       trusted = fs.readFileSync(path.join(path.dirname(o.manifest), "test-public-key.txt"), "utf8").trim();
     }
-    const rev = publish({ preview, bundlePath: o.bundle, manifestText: fs.readFileSync(o.manifest, "utf8"), recordText: fs.readFileSync(o.record, "utf8"), trustedKeyB64: trusted, remote: o.remote, token: env.GATE_PUSH_TOKEN || undefined });
-    console.log(`Published engine ${preview.version} to ${preview.destination.branch} at ${rev}.`);
+    const rev = publish({ preview, bundlePath: o.bundle, signedApkPath: preview.apkCandidate ? path.join(path.dirname(o.manifest), preview.apkCandidate.name) : undefined, manifestText: fs.readFileSync(o.manifest, "utf8"), recordText: fs.readFileSync(o.record, "utf8"), trustedKeyB64: trusted, remote: o.remote, token: env.GATE_PUSH_TOKEN || undefined });
+    console.log(`Published engine ${preview.version}${preview.apkCandidate ? ` and app ${preview.apkCandidate.versionName}` : ""} to ${preview.destination.branch} at ${rev}.`);
     if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `\nPublished engine ${preview.version} to \`${preview.destination.branch}\` at \`${rev}\` (${r.approval.label}, approved by ${r.approval.by}). Published — not installed: the phone confirms installation.\n`);
   } else {
-    console.error("Usage: release-gate.mjs prepare|sign|check|publish [--options]");
+    console.error("Usage: release-gate.mjs apk-needed|prepare|sign-apk|sign|check|publish [--options]");
     process.exit(2);
   }
 }

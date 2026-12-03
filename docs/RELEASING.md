@@ -9,8 +9,15 @@ with no reinstall. Phones pick updates up within about 6 hours, or straight away
 reaches phones only after **two approvals** in GitHub, and the first must name the exact prepared bundle.
 
 - Engine/UI change: bump `"engine"` in `version.json`.
-- Android shell change (`"apk"`): **not handled by the gated workflow yet.** The gate refuses an `apk` change.
-  APK releases stay on hold until an APK gate exists. Android deferral and rollback persistence are separate work.
+- Android app change: bump `"apk"` too (and `"engine"`). The same run then releases the app:
+  - **prepare** builds the APK **unsigned** (no secrets) and the preview shows its size and SHA-256.
+  - **sign** (after your Approve) signs exactly that file with the app key, and refuses any certificate except the
+    installed app's (`0032fbd1…7de8`, pinned in `android/apk-signing-cert.sha256`). Android only installs an update
+    signed by the same key.
+  - **publish** writes `DanDroid-<apk>.apk` next to the engine; the signed manifest names its SHA-256.
+  - The phone downloads it and shows a notification; you tap it to install (Android always asks for app installs).
+  - Needs two secrets in the **release-signing** environment: `MAUSDROID_KEYSTORE_B64` (base64 of
+    `mausdroid-release.jks`) and `MAUSDROID_KEYSTORE_PASSWORD`. Only live runs get them; test runs use a throwaway key.
 
 ## How a gated release works
 
@@ -30,7 +37,7 @@ Actions → **release** → Run workflow, from `main`, channel `test` (default) 
      need to type it.
 
    Nothing is signed or published. It stops if any test fails or is cancelled, or if
-   the APK would change. On the live channel it also stops if the version isn't newer than the one published.
+   the APK changed but wasn't built. On the live channel it also stops if the version isn't newer than the one published.
 2. **sign**, in environment **`release-signing`** (approval 1, the artifact approval). Read the preview. Approve
    only if it's what you expect: tap **Approve**, no comment needed. Approval belongs to this run, and this run's
    bundle can't change after the preview. The job then re-checks:
@@ -169,9 +176,9 @@ existing ungated paths before the new workflow exists on `main`.
    setup doesn't restore them. Rotation isn't needed unless there's evidence the key leaked (see below).
 10. **Merge the gate PR.** The old ungated `release.yml` leaves `main`.
 11. **Acceptance test on the test channel** (below). Live publishing stays blocked until it passes.
-12. **Repository-level APK keystore secrets** (`MAUSDROID_KEYSTORE_B64`, `MAUSDROID_KEYSTORE_PASSWORD`): the gated
-    workflow doesn't use them. Keep an offline copy and delete them from repository secrets until an APK gate
-    exists. Any branch's workflow can read them today.
+12. **App keystore secrets** (`MAUSDROID_KEYSTORE_B64`, `MAUSDROID_KEYSTORE_PASSWORD`): keep them as secrets of the
+    **release-signing environment** only (approved runs on main), not repository secrets, which any branch's
+    workflow could read. Keep an offline copy.
 
 **Settings availability.** Per GitHub's documentation, environments with required reviewers, *prevent
 self-review*, the admin-bypass switch, deployment branch rules, environment secrets, branch rulesets with an app

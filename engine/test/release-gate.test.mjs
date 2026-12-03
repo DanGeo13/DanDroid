@@ -129,7 +129,7 @@ test("release gate: prepare refuses failed tests, a missing summary, a version t
   assert.equal(makePreview(w, { bundlePath: same }).version, "0.17.15", "the test channel may repeat a version for acceptance tests");
   fs.writeFileSync(path.join(w.src, "version.json"), JSON.stringify({ engine: "0.17.16", apk: "0.17.5" }));
   gitc(w.src, "apk bump");
-  assert.throws(() => makePreview(w), /engine only/);
+  assert.throws(() => makePreview(w), /build it \(unsigned\) and pass --apk/, "an APK bump needs the APK");
 });
 
 test("release gate: a plain approve is enough; missing, rejected and mismatched approvals stop before signing", (t) => {
@@ -361,6 +361,11 @@ test("release gate: the workflow keeps the signing key and write access in separ
   assert.match(sign, /environment: release-signing/);
   assert.match(sign, /secrets\.MAUSDROID_UPDATE_KEY_PEM/);
   assert.doesNotMatch(sign, /PUBLISHER|create-github-app-token|GATE_PUSH_TOKEN/, "sign can't write");
+  assert.match(sign, /secrets\.MAUSDROID_KEYSTORE_B64/, "the app key is only in the approved sign job");
+  assert.doesNotMatch(publish, /KEYSTORE/, "publish never sees the app key");
+  assert.match(prepare, /MAUSDROID_UNSIGNED: "1"/, "prepare builds the app unsigned");
+  assert.doesNotMatch(sign, /gradlew|fetch-native/, "the app isn't rebuilt after approval");
+  assert.doesNotMatch(publish, /gradlew|fetch-native/, "the app isn't rebuilt after approval");
   assert.match(publish, /environment: update-channel/);
   assert.match(publish, /needs: \[prepare, sign\]/);
   assert.doesNotMatch(publish, /MAUSDROID_UPDATE_KEY_PEM|SIGNING_KEY/, "publish never sees the signing key");
@@ -371,4 +376,99 @@ test("release gate: the workflow keeps the signing key and write access in separ
     assert.match(j, /persist-credentials: false/);
   }
   assert.ok(publish.indexOf("release-gate.mjs check") < publish.indexOf("create-github-app-token"), "re-check before the publisher credential is created");
+});
+
+// ---------- app (APK) releases ----------
+const BT = process.env.ANDROID_HOME ? path.join(process.env.ANDROID_HOME, "build-tools") : "/opt/android-sdk/build-tools";
+const btVer = fs.existsSync(BT) ? fs.readdirSync(BT).sort().at(-1) : null;
+const PLAT = path.join(BT, "..", "platforms");
+const platVer = fs.existsSync(PLAT) ? fs.readdirSync(PLAT).filter((d) => fs.existsSync(path.join(PLAT, d, "android.jar"))).sort().at(-1) : null;
+const tools =
+  btVer && platVer && fs.existsSync(path.join(BT, btVer, "apksigner"))
+    ? { apksigner: path.join(BT, btVer, "apksigner"), zipalign: path.join(BT, btVer, "zipalign"), aapt2: path.join(BT, btVer, "aapt2"), androidJar: path.join(PLAT, platVer, "android.jar") }
+    : null;
+const signTools = tools && { apksigner: tools.apksigner, zipalign: tools.zipalign };
+
+function apkWorld() {
+  const w = world();
+  fs.writeFileSync(path.join(w.src, "version.json"), JSON.stringify({ engine: "0.17.16", apk: "0.17.5", minApkForEngine: 600 }));
+  gitc(w.src, "App 0.17.5 (#44)");
+  // A tiny real APK (just a manifest), built with aapt2 when the Android SDK is here.
+  const unsigned = path.join(w.dir, "DanDroid-0.17.5.apk");
+  if (tools) {
+    const man = path.join(w.dir, "AndroidManifest.xml");
+    fs.writeFileSync(man, '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="au.mausdroid.gatetest" android:versionCode="1705" android:versionName="0.17.5"><uses-sdk android:minSdkVersion="28"/></manifest>');
+    execFileSync(tools.aapt2, ["link", "-o", unsigned, "-I", tools.androidJar, "--manifest", man], { stdio: "ignore" });
+  } else fs.writeFileSync(unsigned, crypto.randomBytes(1024));
+  return { ...w, unsigned };
+}
+function keystore(dir, alias = "mausdroid") {
+  const ks = path.join(dir, `${alias}.jks`);
+  execFileSync("keytool", ["-genkeypair", "-keystore", ks, "-alias", alias, "-keyalg", "RSA", "-keysize", "2048", "-validity", "2", "-dname", `CN=${alias}`, "-storepass", "pass123", "-keypass", "pass123"], { stdio: "ignore" });
+  return ks;
+}
+
+test("release gate (app): an APK bump is previewed unsigned, bound into the approval code, and must be newer", (t) => {
+  const w = apkWorld();
+  t.after(() => fs.rmSync(w.dir, { recursive: true, force: true }));
+  const p = makePreview(w, { apkPath: w.unsigned });
+  assert.deepEqual({ ...p.apkCandidate, unsignedSha256: undefined }, { name: "DanDroid-0.17.5.apk", versionName: "0.17.5", versionCode: 1705, unsignedSha256: undefined, size: fs.statSync(w.unsigned).size });
+  assert.equal(p.apkCandidate.unsignedSha256, gate.fileSha256(w.unsigned));
+  assert.match(gate.previewMarkdown(p), /app 0\.17\.5[\s\S]*new: 0\.17\.5[\s\S]*apk-signing-cert/);
+  const other = { ...p, apkCandidate: { ...p.apkCandidate, unsignedSha256: "00".repeat(32) } };
+  assert.notEqual(gate.approvalCode(other), p.approvalCode, "a different APK needs a fresh approval");
+  // A swapped APK after preparation stops the release.
+  fs.appendFileSync(w.unsigned, "tampered");
+  assert.match(check(w, p, { apkPath: w.unsigned }).problems.join(" "), /APK changed after preparation/);
+  fs.writeFileSync(path.join(w.src, "version.json"), JSON.stringify({ engine: "0.17.16", apk: "0.17.3" }));
+  gitc(w.src, "older app");
+  assert.throws(() => makePreview(w, { apkPath: w.unsigned }), /not newer than the offered 0\.17\.4/);
+});
+
+test("release gate (app): signed after approval with the pinned key only, then published with the manifest", { skip: !tools && "Android build tools not installed" }, (t) => {
+  const w = apkWorld();
+  t.after(() => fs.rmSync(w.dir, { recursive: true, force: true }));
+  const p = makePreview(w, { apkPath: w.unsigned });
+  const S = gate.SIGNING_ENVIRONMENT;
+  const P = gate.PUBLISH_ENVIRONMENT;
+  const r = check(w, p, { apkPath: w.unsigned, approvals: [approve(S, "ok"), approve(P, "ok")], alsoApprovedIn: P, alsoEnvironmentConfig: ENV_OK(P) });
+  assert.equal(r.ok, true, r.problems.join("; "));
+  const ks = keystore(w.dir);
+  const out = path.join(w.dir, "signed");
+  // The wrong key (not the installed app's) is refused.
+  const wrong = keystore(w.dir, "other");
+  const pinned = (() => {
+    const tmp = path.join(w.dir, "pin");
+    const info = gate.signApk({ preview: p, unsignedPath: w.unsigned, outDir: tmp, keystorePath: ks, storePass: "pass123", keyAlias: "mausdroid", ...signTools });
+    return info.certSha256;
+  })();
+  assert.throws(() => gate.signApk({ preview: p, unsignedPath: w.unsigned, outDir: out, keystorePath: wrong, storePass: "pass123", keyAlias: "other", pinnedCertSha256: pinned, ...signTools }), /not the installed app's key/);
+  const signedApk = gate.signApk({ preview: p, unsignedPath: w.unsigned, outDir: out, keystorePath: ks, storePass: "pass123", keyAlias: "mausdroid", pinnedCertSha256: pinned, ...signTools });
+  assert.equal(signedApk.certSha256, pinned);
+  assert.deepEqual(gate.apkCertDigests(tools.apksigner, path.join(out, "DanDroid-0.17.5.apk")), [pinned]);
+  assert.throws(() => gate.signManifest({ preview: p, keyPem: w.key.pem, trustedKeyB64: w.key.pub, approval: r.approval }), /sign it first/);
+  const { manifestText, record } = gate.signManifest({ preview: p, keyPem: w.key.pem, trustedKeyB64: w.key.pub, approval: r.approval, signedApk });
+  const before = channelRev(w);
+  const next = gate.publish({ preview: p, bundlePath: w.bundle, signedApkPath: path.join(out, "DanDroid-0.17.5.apk"), manifestText, recordText: JSON.stringify(record), trustedKeyB64: w.key.pub, remote: w.channel, env: { PATH: process.env.PATH } });
+  const changed = sh(w.dir, "--git-dir", w.channel, "diff", "--name-status", before, next).split("\n").sort();
+  assert.deepEqual(changed, ["A\tDanDroid-0.17.5.apk", "A\tengine-0.17.16.zip", "A\trelease-record.json", "D\tengine-0.17.13.zip", "M\tupdate.json"]);
+  const payload = gate.verifyManifest(sh(w.dir, "--git-dir", w.channel, "show", `${next}:update.json`), [w.key.pub]);
+  assert.deepEqual(payload.apk, { versionName: "0.17.5", versionCode: 1705, url: "https://raw.githubusercontent.com/example/dandroid/updates-gate-test/DanDroid-0.17.5.apk", sha256: signedApk.sha256 });
+  const pubApk = execFileSync("git", ["--git-dir", w.channel, "show", `${next}:DanDroid-0.17.5.apk`]);
+  assert.equal(crypto.createHash("sha256").update(pubApk).digest("hex"), signedApk.sha256, "exactly the signed APK");
+  assert.match(sh(w.dir, "--git-dir", w.channel, "log", "-1", "--format=%s", next), /Release 0\.17\.16 \+ app 0\.17\.5/);
+});
+
+test("release gate (app): an engine-only release can't slip in a different APK", (t) => {
+  const w = world();
+  t.after(() => fs.rmSync(w.dir, { recursive: true, force: true }));
+  const p = makePreview(w);
+  assert.equal(p.apkCandidate, null);
+  const r = check(w, p, { approvals: [approve(gate.SIGNING_ENVIRONMENT, "ok"), approve(gate.PUBLISH_ENVIRONMENT, "ok")] });
+  const { record } = gate.signManifest({ preview: p, keyPem: w.key.pem, trustedKeyB64: w.key.pub, approval: r.approval });
+  const sneaky = JSON.parse(JSON.parse(gate.signManifest({ preview: p, keyPem: w.key.pem, trustedKeyB64: w.key.pub, approval: r.approval }).manifestText).payload);
+  sneaky.apk = { versionName: "9.9.9", versionCode: 90909, url: "https://example.invalid/x.apk", sha256: "ee".repeat(32) };
+  const text = JSON.stringify(sneaky);
+  const manifestText = JSON.stringify({ payload: text, signature: crypto.sign("sha256", Buffer.from(text), crypto.createPrivateKey(w.key.pem)).toString("base64") });
+  assert.throws(() => gate.publish({ preview: p, bundlePath: w.bundle, manifestText, recordText: JSON.stringify(record), trustedKeyB64: w.key.pub, remote: w.channel, env: { PATH: process.env.PATH } }), /changes the APK, but no APK was approved/);
 });

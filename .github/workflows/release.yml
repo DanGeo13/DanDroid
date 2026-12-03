@@ -12,7 +12,10 @@
 # The bundle is never rebuilt after approval. If anything changed, the run stops and must be prepared again.
 # `channel: test` (the default) writes to the `updates-gate-test` branch, signed with a temporary key made inside the
 # run (the production key is never given to a test run); phones never read that branch. Only `channel: live` writes `updates`. See docs/RELEASING.md.
-# APK releases are not handled by this workflow yet (see docs/RELEASING.md).
+# App (APK) releases: when version.json's "apk" differs from what the channel offers, prepare also builds the APK
+# UNSIGNED (no secrets), the preview shows its SHA-256, sign signs exactly that file with the app key after approval
+# (refusing any certificate but the installed app's, pinned in android/apk-signing-cert.sha256), and publish writes it
+# next to the engine. App key secrets (release-signing environment): MAUSDROID_KEYSTORE_B64, MAUSDROID_KEYSTORE_PASSWORD.
 name: release
 on:
   workflow_dispatch:
@@ -58,6 +61,27 @@ jobs:
           cd engine && ENGINE_NODE=/tmp/node-v18.20.4-linux-x64/bin/node ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phone-like.cjs" \
             node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout \
               --test-reporter=tap --test-reporter-destination=../dist/gate/tests.tap test/*.test.mjs
+      - name: Is a new app (APK) needed?
+        id: apk
+        env:
+          GATE_READ_TOKEN: ${{ github.token }}
+        run: node scripts/release-gate.mjs apk-needed --channel "$CHANNEL" --remote "$CHANNEL_REMOTE"
+      - uses: actions/setup-java@v4
+        if: steps.apk.outputs.needed == 'true'
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/setup-go@v5
+        if: steps.apk.outputs.needed == 'true'
+        with: { go-version: "1.24.6", cache-dependency-path: tsbridge/go.sum }
+      - name: Build the app UNSIGNED (signed only after approval)
+        if: steps.apk.outputs.needed == 'true'
+        env:
+          MAUSDROID_UNSIGNED: "1"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ./scripts/fetch-native.sh
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          mkdir -p dist/apk && cp android/app/build/outputs/apk/release/app-release-unsigned.apk "dist/apk/DanDroid-${{ steps.apk.outputs.apk }}.apk"
       - name: Release preview (nothing is signed or published)
         id: preview
         env:
@@ -66,9 +90,10 @@ jobs:
           V=$(node -p 'require("./version.json").engine')
           if [ "$CHANNEL" = live ]; then KEYS="--trusted-key-file updates-public-key.txt"; else KEYS=""; fi
           node scripts/release-gate.mjs prepare --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" $KEYS \
-            --bundle "dist/updates/engine-$V.zip" --tests dist/gate/tests.tap --out dist/gate
+            --bundle "dist/updates/engine-$V.zip" --apk "dist/apk/DanDroid-${{ steps.apk.outputs.apk }}.apk" --tests dist/gate/tests.tap --out dist/gate
           cat dist/gate/release-preview.md >> "$GITHUB_STEP_SUMMARY"
           mkdir -p candidate && cp "dist/updates/engine-$V.zip" dist/gate/release-preview.json candidate/
+          if [ -d dist/apk ]; then cp dist/apk/*.apk candidate/; fi
       - uses: actions/upload-artifact@v4
         with: { name: release-candidate, path: candidate/, retention-days: 7, if-no-files-found: error }
 
@@ -96,6 +121,24 @@ jobs:
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > /tmp/approvals.json || echo null > /tmp/approvals.json
           gh api "repos/$GITHUB_REPOSITORY/environments/release-signing" > /tmp/env-signing.json || echo '{"unavailable":true}' > /tmp/env-signing.json
+      - name: Sign the approved app (APK) with the app key, if this release has one
+        env:
+          GATE_READ_TOKEN: ${{ github.token }}
+          # Only live runs receive the app key; test runs sign with a throwaway keystore.
+          KS_B64: ${{ inputs.channel == 'live' && secrets.MAUSDROID_KEYSTORE_B64 || '' }}
+          GATE_KEYSTORE_PASSWORD: ${{ inputs.channel == 'live' && secrets.MAUSDROID_KEYSTORE_PASSWORD || '' }}
+          GATE_KEY_ALIAS: mausdroid
+        run: |
+          A=$(node -p 'require("./candidate/release-preview.json").apkCandidate?.name ?? ""')
+          if [ -z "$A" ]; then echo "No app in this release."; exit 0; fi
+          if [ -n "$KS_B64" ]; then umask 077; echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/app.jks"; export GATE_KEYSTORE_FILE="$RUNNER_TEMP/app.jks"; fi
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          V=$(node -p 'require("./candidate/release-preview.json").version')
+          node scripts/release-gate.mjs sign-apk --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" \
+            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" --apk "candidate/$A" \
+            --approvals /tmp/approvals.json --environment-config /tmp/env-signing.json \
+            --pinned-cert-file android/apk-signing-cert.sha256 --apksigner "$BT/apksigner" --zipalign "$BT/zipalign" --out signed
+          rm -f "$RUNNER_TEMP/app.jks"
       - name: Check the approval and the prepared bundle, then sign
         env:
           GATE_READ_TOKEN: ${{ github.token }}
@@ -104,8 +147,9 @@ jobs:
         run: |
           KEY=updates-public-key.txt
           V=$(node -p 'require("./candidate/release-preview.json").version')
+          A=$(node -p 'require("./candidate/release-preview.json").apkCandidate?.name ?? ""')
           node scripts/release-gate.mjs sign --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" --trusted-key-file "$KEY" \
-            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" \
+            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" ${A:+--apk "candidate/$A"} \
             --approvals /tmp/approvals.json --environment-config /tmp/env-signing.json --out signed
       - uses: actions/upload-artifact@v4
         with: { name: signed-manifest, path: signed/, retention-days: 7, if-no-files-found: error }
@@ -142,8 +186,9 @@ jobs:
           GATE_READ_TOKEN: ${{ github.token }}
         run: |
           V=$(node -p 'require("./candidate/release-preview.json").version')
+          A=$(node -p 'require("./candidate/release-preview.json").apkCandidate?.name ?? ""')
           node scripts/release-gate.mjs check --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" \
-            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" --approvals /tmp/approvals.json \
+            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" ${A:+--apk "candidate/$A"} --approvals /tmp/approvals.json \
             --environment-config /tmp/env-signing.json --publish-environment-config /tmp/env-publish.json
       - name: Publisher credential (dedicated app, contents write on this repository only)
         id: publisher
@@ -161,7 +206,8 @@ jobs:
         run: |
           KEY=updates-public-key.txt
           V=$(node -p 'require("./candidate/release-preview.json").version')
+          A=$(node -p 'require("./candidate/release-preview.json").apkCandidate?.name ?? ""')
           node scripts/release-gate.mjs publish --channel "$CHANNEL" --remote "$CHANNEL_REMOTE" --trusted-key-file "$KEY" \
-            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" \
+            --preview candidate/release-preview.json --bundle "candidate/engine-$V.zip" ${A:+--apk "candidate/$A"} \
             --manifest signed/update.json --record signed/release-record.json --approvals /tmp/approvals.json \
             --environment-config /tmp/env-signing.json --publish-environment-config /tmp/env-publish.json
