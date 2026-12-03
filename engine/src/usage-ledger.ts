@@ -61,6 +61,21 @@ export function recordUsage(r: Omit<LedgerRow, "at" | "tokensIn" | "tokensOut" |
  * Totals for the screen. "Billed-equivalent input" counts cache reads at 10% and cache writes at 125% (Claude's
  * prices relative to normal input); it's an estimate for comparison, not a bill.
  */
+/** Calls and tokens per value of `key` (provider, model, who asked), biggest first. */
+function group(rows: LedgerRow[], key: (r: LedgerRow) => string) {
+  const m = new Map<string, { calls: number; tokensIn: number; tokensOut: number; cacheRead: number }>();
+  for (const r of rows) {
+    const k = key(r) || "?";
+    const e = m.get(k) ?? { calls: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0 };
+    e.calls++;
+    e.tokensIn += r.tokensIn;
+    e.tokensOut += r.tokensOut;
+    e.cacheRead += r.cacheRead;
+    m.set(k, e);
+  }
+  return [...m].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.tokensIn + b.tokensOut - (a.tokensIn + a.tokensOut)).slice(0, 12);
+}
+
 export function ledgerSummary(days = 30, nowMs = Date.now()) {
   const since = nowMs - days * 86_400_000;
   const rows = ledger.get().filter((r) => Date.parse(r.at) >= since);
@@ -91,6 +106,9 @@ export function ledgerSummary(days = 30, nowMs = Date.now()) {
     cacheWrite,
     billedEquivalentIn: Math.round(plain + cacheRead * 0.1 + cacheWrite * 1.25),
     savings,
+    byProvider: group(rows, (r) => r.provider),
+    byModel: group(rows, (r) => r.model),
+    bySource: group(rows, (r) => r.source ?? "you"),
     byDay: [...byDay].map(([day, v]) => ({ day, ...v })).sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 14),
     recent: rows.slice(-20).reverse(),
     estimated: true,

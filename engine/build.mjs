@@ -24,7 +24,11 @@ await build({
   format: "esm",
   jsx: "automatic",
   jsxImportSource: "preact",
-  outfile: "dist/ui/app.js",
+  // Screens loaded with import() become their own small files (dist/ui/chunks/), fetched only when opened.
+  splitting: true,
+  outdir: "dist/ui",
+  entryNames: "app",
+  chunkNames: "chunks/[name]-[hash]",
   nodePaths: [new URL("./node_modules", import.meta.url).pathname],
   logLevel: "warning",
 });

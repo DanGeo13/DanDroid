@@ -81,3 +81,26 @@ Built natively on DanDroid's own files: SQLite, Postgres and Python services can
 **Results:** [phase-3-results.md](phase-3-results.md).
 
 **Rollback:** turn the four switches off ("Turn all off" or `scripts/disable-all-features.ts`). Your notes then go with every message as before, and the instructions are byte-identical (golden test). Revert the PR to remove the code. These can be deleted: `mem-kinds.json`, `mem-scenes.json`, `mem-core.json`, `mem-graph.json`, `memory-mirror/`. Your notes files are never changed by Phase 3, except that `memory_save` / MCP save append to them as before.
+
+## Phase 4 — UI
+
+Built with DanDroid's own components. No new dependencies.
+
+**Added (all flags off by default):**
+- `ui.nebula`, new screens ([docs](../integrations/new-screens.md)): a bar on the home screen with
+  - **Approvals**: bot requests, questions and automation steps in one list; Approve / Reject / Edit
+  - **Automations**: New / Edit / Delete routines, Delete workflows, a 7-day schedule
+  - **Memory**: layered memory, notes, facts, MEMORY.md preview and download
+  - **Usage**: the ledger, savings per setting, by who / AI service / model / day
+- `ui.pant`, swipe and pull gestures on those screens ([docs](../integrations/mobile-gestures.md)).
+- Engine: `GET /api/automations/schedule`; the ledger adds `byProvider`, `byModel`, `bySource`; waiting automation items add `cardId`.
+- Build: code splitting. Each new screen downloads on first open.
+
+**Not added:** the preact-nebula-ui and pant libraries (reasons in [phase-4-results.md](phase-4-results.md)).
+
+**Fixed:** removing a memory connection (Phase 3) didn't work over HTTP; the route was shadowed.
+
+**Results:** [phase-4-results.md](phase-4-results.md).
+
+**Rollback:** turn both switches off ("Turn all off" or `scripts/disable-all-features.ts`). The home screen and existing screens are then as before. Revert the PR to remove the code. Nothing new is stored.
+

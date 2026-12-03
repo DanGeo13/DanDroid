@@ -9,6 +9,7 @@ import { Calendars } from "./calendars.tsx";
 import { AddEndpoint, ModelPicker } from "./models.tsx";
 import { CallSettings } from "./call.tsx";
 import { LayeredMemory } from "./memory-layers.tsx";
+import { refreshFlags } from "./flags.ts";
 import { loadAppearance, saveAppearance, TEXT_SIZES, type Appearance } from "./appearance.ts";
 
 export const toast = (msg: string) => {
@@ -469,7 +470,7 @@ function TokenSavings() {
   const [f, reloadF] = useLoad<any>("features");
   const [u] = useLoad<any>("usage-ledger");
   if (!f) return null;
-  const set = (name: string, on: boolean) => run(async () => (await api("features", { method: "PUT", body: { name, on } }), reloadF()))();
+  const set = (name: string, on: boolean) => run(async () => (await api("features", { method: "PUT", body: { name, on } }), reloadF(), void refreshFlags()))();
   const ready = f.features.filter((x: any) => x.available);
   const later = f.features.filter((x: any) => !x.available);
   const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));

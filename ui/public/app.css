@@ -517,3 +517,41 @@ html, body { overflow: hidden; }
 .inline .btn svg { width: 1.15rem; height: 1.15rem; flex: none; }
 .sign-sq.urgent { background: var(--sign); color: var(--on-sign); box-shadow: inset 0 0 0 2px var(--rule-strong); }
 .alt-route { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .2rem .8rem; margin: .7rem 0 0; padding-top: .6rem; border-top: 1px solid var(--line); }
+
+/* ---- Phase 4: sheets, swipe rows, pull to refresh, tab bar ---- */
+.sheet-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 60; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: var(--panel); color: var(--text); width: 100%; max-width: 40rem; max-height: 88vh; border-radius: 1rem 1rem 0 0; display: flex; flex-direction: column; transition: transform .2s var(--ease-out); outline: none; padding-bottom: env(safe-area-inset-bottom); animation: sheet-in .2s var(--ease-out); }
+@keyframes sheet-in { from { transform: translateY(40%); opacity: .4; } to { transform: none; opacity: 1; } }
+.sheet-head { display: flex; align-items: center; gap: .5rem; padding: .6rem .9rem; border-bottom: 1px solid var(--line); position: relative; touch-action: none; }
+.sheet-head strong { flex: 1; }
+.sheet-grip { position: absolute; top: .3rem; left: 50%; transform: translateX(-50%); width: 2.4rem; height: .25rem; border-radius: .2rem; background: var(--line); }
+.sheet-body { overflow: auto; padding: .9rem; }
+.swipe-row { position: relative; overflow: hidden; border-radius: var(--radius); margin-bottom: .6rem; }
+.swipe-under { position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 1rem; font-weight: 700; visibility: hidden; }
+.swipe-row[data-swiping] .swipe-under { visibility: visible; }
+.swipe-row[data-swiping="right"] .swipe-under { background: var(--ok); color: #fff; }
+.swipe-row[data-swiping="left"] .swipe-under { background: var(--danger); color: #fff; }
+.swipe-row[data-swiping="right"] .swipe-no, .swipe-row[data-swiping="left"] .swipe-ok { visibility: hidden; }
+.swipe-top { position: relative; background: var(--panel); touch-action: pan-y; transition: transform .18s var(--ease-out); }
+.swipe-top > .card { margin: 0; }
+.pull-hint { overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: .85rem; transition: height .2s; }
+.tabbar { display: flex; border-top: 1px solid var(--line); background: var(--panel); padding-bottom: env(safe-area-inset-bottom); }
+.tabbar button { flex: 1; border: 0; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .45rem .2rem; font-size: .74rem; min-height: 3.3rem; }
+.tabbar button:active { background: var(--accent-soft); }
+.tabbar-icon { position: relative; display: inline-flex; }
+.tabbar-icon .badge { position: absolute; top: -.35rem; right: -.9rem; font-size: .62rem; padding: 0 .3rem; }
+.bars { display: grid; gap: .35rem; margin: .4rem 0 .8rem; }
+.bar { display: grid; grid-template-columns: minmax(6rem, 38%) 1fr auto; gap: .5rem; align-items: center; font-size: .88rem; }
+.bar-track { background: var(--panel2); border-radius: .25rem; height: .7rem; overflow: hidden; }
+.bar-fill { background: var(--accent); height: 100%; border-radius: .25rem; }
+.stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .5rem; margin: .4rem 0 .8rem; }
+.stat { background: var(--panel2); border-radius: var(--radius); padding: .55rem .7rem; }
+.stat b { display: block; font-size: 1.25rem; }
+.stat small { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .sheet, .swipe-top, .pull-hint { transition: none; animation: none; } }
+.tabbar svg { width: 1.35rem; height: 1.35rem; }
+.auto-actions { display: flex; flex-direction: column; gap: 4px; }
+.auto-actions .btn { white-space: nowrap; }
+/* With Edit and Delete there are three buttons: put them in a row under the text so the name keeps the full width. */
+.auto-line { flex-direction: column; align-items: stretch; }
+.auto-line .auto-actions { flex-direction: row; flex-wrap: wrap; }

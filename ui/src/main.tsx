@@ -6,7 +6,15 @@ import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
 import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconCalendar, IconCar, IconMic, IconGear, IconInbox, IconLink, IconPlus, IconSearch, IconSpark, IconWrench } from "./icons.tsx";
 import { ActivityLog, Goals } from "./goals.tsx";
-import { Automations } from "./automations.tsx";
+import { lazyScreen } from "./lazy.tsx";
+import { useFlag } from "./flags.ts";
+import { TabBar } from "./mobile.tsx";
+import { IconChart, IconCheck, IconMemory } from "./icons.tsx";
+// Loaded the first time they're opened (their own small files), so the app starts no slower.
+const Automations = lazyScreen(() => import("./automations.tsx").then((m) => m.Automations));
+const Approvals = lazyScreen(() => import("./approvals.tsx").then((m) => m.Approvals));
+const MemoryScreen = lazyScreen(() => import("./memory-screen.tsx").then((m) => m.MemoryScreen));
+const Usage = lazyScreen(() => import("./usage.tsx").then((m) => m.Usage));
 import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
@@ -34,7 +42,7 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve"; focus?: string } | { kind: "jobs"; focus?: string } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" } | { kind: "journeys" } | { kind: "journey"; key: string } | { kind: "goals" } | { kind: "activity" } | { kind: "automations" };
+type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve"; focus?: string } | { kind: "jobs"; focus?: string } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" } | { kind: "journeys" } | { kind: "journey"; key: string } | { kind: "goals" } | { kind: "activity" } | { kind: "automations" } | { kind: "approvals" } | { kind: "memory" } | { kind: "usage" };
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -120,6 +128,7 @@ function ApprovalTray({ cards, bots, hideBotId, onDone }: { cards: Card[]; bots:
 function Home({ poll }: { poll: boolean }) {
   const [bots, setBots] = useState<Bot[]>([]);
   const [cards, setCards] = useState<Card[]>([]);
+  const newScreens = useFlag("ui.nebula");
   const [view, setViewState] = useState<View>({ kind: "list" });
   const depth = useRef(0);
   /** Opens a screen and records it, so Back returns to the previous one. */
@@ -231,6 +240,7 @@ function Home({ poll }: { poll: boolean }) {
       if (link.startsWith("resources:")) setView({ kind: "resources" });
       if (link.startsWith("goals:")) setView({ kind: "goals" });
       if (link.startsWith("automations")) setView({ kind: "automations" });
+      if (link.startsWith("approvals")) setView({ kind: "approvals" });
     };
     // The Android app hands over shared files (already saved) and text.
     (window as any).mausdroidShare = (payload: { attachments: Attachment[]; text?: string }) => setShared(payload);
@@ -392,6 +402,16 @@ function Home({ poll }: { poll: boolean }) {
           {!shown.length ? <div class="empty">No bots match “{query}”.</div> : null}
 
         </div>
+        {newScreens ? (
+          <TabBar
+            items={[
+              { key: "approvals", label: "Approvals", icon: <IconCheck />, badge: cards.length, onClick: () => setView({ kind: "approvals" }) },
+              { key: "automations", label: "Automations", icon: <IconSpark />, onClick: () => setView({ kind: "automations" }) },
+              { key: "memory", label: "Memory", icon: <IconMemory />, onClick: () => setView({ kind: "memory" }) },
+              { key: "usage", label: "Usage", icon: <IconChart />, onClick: () => setView({ kind: "usage" }) },
+            ]}
+          />
+        ) : null}
         <nav class="signnav" aria-label="Main">
           <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" || view.kind === "journeys" || view.kind === "journey" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
             <IconInbox />
@@ -470,7 +490,13 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "activity" ? (
           <ActivityLog onBack={() => setView({ kind: "goals" })} />
         ) : view.kind === "automations" ? (
-          <Automations onBack={() => setView({ kind: "goals" })} />
+          <Automations onBack={() => setView(newScreens ? { kind: "list" } : { kind: "goals" })} />
+        ) : view.kind === "approvals" ? (
+          <Approvals onBack={() => setView({ kind: "list" })} />
+        ) : view.kind === "memory" ? (
+          <MemoryScreen onBack={() => setView({ kind: "list" })} />
+        ) : view.kind === "usage" ? (
+          <Usage onBack={() => setView({ kind: "list" })} />
         ) : view.kind === "jobs" ? (
           <Jobs onBack={() => setView({ kind: "list" })} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (

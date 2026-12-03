@@ -39,7 +39,7 @@ function Days({ value, onChange }: { value: number[]; onChange: (d: number[]) =>
   );
 }
 
-function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routine?: any; template?: ScheduleTemplate; onDone: () => void }) {
+export function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routine?: any; template?: ScheduleTemplate; onDone: () => void }) {
   const sc = routine?.schedule ?? {};
   const [botId, setBotId] = useState(routine?.botId ?? bots[0]?.id);
   const [title, setTitle] = useState(routine?.title ?? template ?? "");
