@@ -1,0 +1,28 @@
+{
+  "id": "woolworths-order",
+  "name": "Check my Woolworths order",
+  "goal": "Check my Woolworths order",
+  "trigger": { "type": "manual", "match": { "keywords": ["woolworths order", "woolies order"] } },
+  "steps": [
+    {
+      "id": "login",
+      "tool": "openLoggedInSite",
+      "inputs": { "url": "https://www.woolworths.com.au/shop/securelogin", "purpose": "check your order" },
+      "needsApproval": true,
+      "credentialHandling": "chrome-native-autofill-only"
+    },
+    {
+      "id": "order",
+      "tool": "readOrderPage",
+      "inputs": { "url": "https://www.woolworths.com.au/shop/myaccount/myorders" },
+      "runIf": "{{login.output.loginSucceeded}}"
+    },
+    {
+      "id": "tell",
+      "tool": "notifyUser",
+      "inputs": { "title": "Your Woolworths order", "body": "{{order.output.orders}}" },
+      "runIf": "{{order.output.signedIn}}"
+    }
+  ],
+  "permissions": { "openLoggedInSite": true, "readLoggedInSite": true, "notify": true }
+}

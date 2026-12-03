@@ -1,0 +1,44 @@
+{
+  "id": "flight-trip-checklist",
+  "name": "Trip checklist from flight emails",
+  "goal": "When I get a flight email, build a trip checklist",
+  "trigger": {
+    "type": "email",
+    "match": {
+      "subjectHas": ["flight", "itinerary", "booking confirmation", "e-ticket"],
+      "fromHas": ["qantas", "virgin", "jetstar", "rex", "airnz", "singaporeair", "emirates", "webjet", "expedia", "flightcentre"]
+    }
+  },
+  "steps": [
+    { "id": "flight", "tool": "extractFlight", "inputs": { "text": "{{trigger.subject}}\n{{trigger.body}}" } },
+    { "id": "clash", "tool": "checkCalendarConflict", "inputs": { "start": "{{flight.output.departAt}}", "end": "{{flight.output.arriveAt}}" }, "runIf": "{{flight.output.found}}" },
+    {
+      "id": "checklist",
+      "tool": "buildChecklist",
+      "inputs": {
+        "template": "trip",
+        "vars": {
+          "title": "Trip: {{flight.output.flightNumber}} to {{flight.output.to}}",
+          "flightNumber": "{{flight.output.flightNumber}}",
+          "departAt": "{{flight.output.departAt}}",
+          "arriveAt": "{{flight.output.arriveAt}}",
+          "from": "{{flight.output.from}}",
+          "to": "{{flight.output.to}}",
+          "bookingRef": "{{flight.output.bookingRef}}",
+          "conflictEvent": "{{clash.output.conflictEvent}}"
+        }
+      },
+      "runIf": "{{flight.output.found}}"
+    },
+    { "id": "save", "tool": "saveList", "inputs": { "title": "{{checklist.output.title}}", "items": "{{checklist.output.items}}" }, "runIf": "{{flight.output.found}}" },
+    { "id": "tell", "tool": "notifyUser", "inputs": { "title": "{{checklist.output.title}}", "body": "{{checklist.output.items}}" }, "runIf": "{{flight.output.found}}" },
+    {
+      "id": "addFlight",
+      "tool": "addCalendarEvent",
+      "inputs": { "title": "Flight {{flight.output.flightNumber}} {{flight.output.from}} to {{flight.output.to}}", "start": "{{flight.output.departAt}}", "durationMinutes": 120, "location": "{{flight.output.from}} airport" },
+      "needsApproval": true,
+      "runIf": "{{flight.output.found}}"
+    }
+  ],
+  "permissions": { "readEmail": true, "readCalendar": true, "makeList": true, "notify": true, "writeCalendar": true }
+}

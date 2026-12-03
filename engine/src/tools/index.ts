@@ -260,7 +260,7 @@ export function toolCatalog() {
 /** Every tool a bot may use right now (its switches + connected apps). */
 let extraTools: Tool[] | null = null;
 /** Built-in tools plus the routine tools (built on first use). */
-const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...journeyTools(), ...placeReminderTools()])];
+const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...journeyTools(), ...placeReminderTools(), ...workflowTools()])];
 
 /** While a routine run is in progress: the tools that routine needs (a smaller list, never more tools than the bot has). */
 function runAllowlist(bot: Bot): string[] | null {
@@ -484,6 +484,58 @@ function placeReminderTools(): Tool[] {
       group: "core",
       spec: { name: "place_reminder_cancel", description: "Cancel a place reminder by its id (from place_reminder_list).", inputSchema: obj({ id: str("Reminder id") }, ["id"]) },
       run: async (_c, i) => (placeReminders.cancelPlaceReminder(String(i.id ?? "")) ? "Cancelled." : { text: "There is no active reminder with that id.", isError: true }),
+    },
+  ];
+}
+
+// ---------------- Workflows and memory ----------------
+
+/** Goals become workflows (one AI call to write them, approved by the person, then they run with no AI). */
+function workflowTools(): Tool[] {
+  return [
+    {
+      group: "core",
+      spec: { name: "goal_create", description: "Turn a goal the person states (\"when I get a flight email, build a trip checklist\") into a DanDroid workflow. DanDroid writes it once, checks it, and shows the person a plain-words preview with Approve / Deny; after approval it runs by itself with no AI. Use for anything they want done repeatedly or automatically.", inputSchema: obj({ goal: str("The goal in the person's words") }, ["goal"]) },
+      run: async (_c, i) => {
+        const { draftWorkflow } = await import("../workflow/authoring.ts");
+        const d = await draftWorkflow(String(i.goal ?? ""));
+        if (d.errors.length) return { text: `The workflow didn't pass the checks: ${d.errors.slice(0, 3).join(" ")} Tell the person and offer to try again with more detail.`, isError: true };
+        return `Preview shown to the person for approval (card and Goals screen): ${d.preview?.sentence}${d.proposedTools.length ? ` It also proposes new tools for the person to approve: ${d.proposedTools.map((p) => p.name).join(", ")}.` : ""}`;
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "goal_run", description: "Run a saved workflow that matches what the person asked for. If none matches, DanDroid asks them whether to create one.", inputSchema: obj({ text: str("What the person asked for") }, ["text"]) },
+      run: async (_c, i) => {
+        const { runGoalText } = await import("../workflow/triggerManager.ts");
+        const r = await runGoalText(String(i.text ?? ""));
+        return r.ran ? `Started the workflow ${r.ran}. Any step that needs approval will show a card.` : "No workflow matches. DanDroid asked the person whether to create one.";
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "remember_fact", description: "Save a short fact the person mentioned once, for later (\"Sam is vegetarian\", \"I shop at Woolworths Parramatta\"). Category is one word: diet, friends, stores, preferences, family, work, travel…", inputSchema: obj({ category: str("One word"), text: str("The fact, short") }, ["category", "text"]) },
+      run: async (_c, i) => {
+        const { addFact } = await import("../workflow/facts.ts");
+        const f = addFact(String(i.category ?? ""), String(i.text ?? ""));
+        return `Remembered (${f.category}): ${f.text} [id ${f.id}]`;
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "memory_search", description: "Search saved facts and past workflow summaries by words.", inputSchema: obj({ query: str("Words to look for") }, ["query"]) },
+      run: async (_c, i) => {
+        const { search } = await import("../workflow/facts.ts");
+        return JSON.stringify(search(String(i.query ?? ""), 10), null, 1);
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "forget_memory", description: "Forget one saved fact or summary by its id (from memory_search), when the person asks to forget it.", inputSchema: obj({ id: str("Fact or summary id") }, ["id"]) },
+      run: async (_c, i) => {
+        const { forget } = await import("../workflow/facts.ts");
+        return forget(String(i.id ?? "")) ? "Forgotten." : { text: "Nothing with that id.", isError: true };
+      },
     },
   ];
 }
