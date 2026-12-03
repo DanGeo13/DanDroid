@@ -12,6 +12,7 @@ import { openaiTurn } from "./providers/openai.ts";
 import { runCli } from "./providers/cli.ts";
 import { isSignedIn } from "./subscriptions.ts";
 import { describeSkills, gate, memoryContext, toolsFor, type Tool } from "./tools/index.ts";
+import { VOLATILE_HEADING } from "./savings/prompt-cache.ts";
 import { playbookContext } from "./playbook.ts";
 import { accessNote, LATEST_ACCESS_UPDATE } from "./access-updates.ts";
 import { clip, errorText } from "./util.ts";
@@ -118,9 +119,14 @@ const cliToolContext = "Use the mausdroid MCP server for the phone browser and c
 export function systemPrompt(bot: Bot, extra = ""): string {
   const s = settings();
   const when = fmtLong(new Date());
+  // Layered memory: the clock moves to the very end so everything before it stays the same between messages and
+  // can be read from Claude's prompt cache (compress.layerCache). Off: exactly as before.
+  const stableClock = feature("memory.eidetic");
   return [
     bot.persona || `You are ${bot.name}, a helpful assistant.`,
-    `\n\nYou are ${bot.name}, one of the person's bots in DanDroid, an agent app running on their Android phone. It is ${when} (${s.timeZone}).`,
+    stableClock
+      ? `\n\nYou are ${bot.name}, one of the person's bots in DanDroid, an agent app running on their Android phone.`
+      : `\n\nYou are ${bot.name}, one of the person's bots in DanDroid, an agent app running on their Android phone. It is ${when} (${s.timeZone}).`,
     "For travel questions about the person's plans (when to leave, driving time, traffic, tolls, trains, buses, delays) use the journey tools first (journeys_today, journey_drive, journey_transit; journeys_status / journeys_test_keys for the keys): they use the person's own TomTom and Transport for NSW keys and live data. Only search the web if those tools can't answer (no key, or the trip isn't in today's plans), and say so.",
     "Work step by step with your tools. Prefer the quickest reliable tool (web_fetch before the browser; connected apps before the browser).",
     approvalContext(bot),
@@ -134,6 +140,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
     memoryContext(bot.id),
     playbookContext(bot),
     extra,
+    ...(stableClock ? [`${VOLATILE_HEADING}It is ${when} (${s.timeZone}).`] : []),
   ].join(" ");
 }
 

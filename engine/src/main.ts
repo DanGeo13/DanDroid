@@ -95,6 +95,8 @@ async function main() {
   await step("workflows", () => startTriggers());
   const { startHeartbeats } = await import("./proactive/heartbeat.ts");
   await step("check-ins", () => startHeartbeats());
+  const { startMemoryLayers } = await import("./memory-layers/mirror.ts");
+  await step("memory", () => startMemoryLayers());
   const { startPlaceReminders } = await import("./place-reminders.ts");
   await step("place-reminders", () => startPlaceReminders());
   const { startCommitmentSync } = await import("./calendar-commitments.ts");

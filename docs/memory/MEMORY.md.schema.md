@@ -2,7 +2,7 @@
 
 `GET /api/memory-export.md` (Automations → "Download MEMORY.md") builds one Markdown file from what DanDroid remembers. It's a **read-only export**: DanDroid never reads this file back. To change memory, use Settings → Memory, or Activity → Forget.
 
-Phase 3 may make this file editable. If it does, this schema is the contract.
+Phase 3 kept it read-only. With `memory.gbrain` on, a copy is kept in `memory-mirror/` with dated versions (see [architecture.md](architecture.md)).
 
 ## Layout
 
@@ -23,6 +23,13 @@ _Exported from DanDroid YYYY-MM-DD HH:MM. Read-only copy: …_
 
 ## Recent workflow results
 - <one-line run summary>   (newest 30)
+
+## Core memory            (only when the pinned block has text)
+### <About the person | Active projects | Open loops | Recent decisions>
+<that part>
+
+## Connections            (only when there are any)
+- <who/what> — <how> — <whom/what>
 ```
 
 ## Rules
