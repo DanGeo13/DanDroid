@@ -510,7 +510,7 @@ function journeyTools(): Tool[] {
     },
     {
       group: "core",
-      spec: { name: "journey_drive", description: "Driving for a journey (default: the next one): leave-by, minutes with traffic, delay, with and without tolls, minutes late if leaving now, traffic incidents on the route (crashes, closures, roadworks, big jams), the start point and the Google Maps link. Reuses a result from the last 5 minutes unless refresh is true. A fresh check uses TomTom checks from the monthly allowance (the result says how many).", inputSchema: obj({ ...keyArg, refresh: { type: "boolean", description: "Check again now instead of reusing a recent result" } }) },
+      spec: { name: "journey_drive", description: "Use this, not a web search, for driving questions about the person's plans (live TomTom traffic with their own key). Driving for a journey (default: the next one): leave-by, minutes with traffic, delay, with and without tolls, minutes late if leaving now, traffic incidents on the route (crashes, closures, roadworks, big jams), the start point and the Google Maps link. Reuses a result from the last 5 minutes unless refresh is true. A fresh check uses TomTom checks from the monthly allowance (the result says how many).", inputSchema: obj({ ...keyArg, refresh: { type: "boolean", description: "Check again now instead of reusing a recent result" } }) },
       run: async (_c, input) =>
         guard(async () => {
           const before = usedNow();
@@ -527,7 +527,7 @@ function journeyTools(): Tool[] {
     },
     {
       group: "core",
-      spec: { name: "journey_transit", description: "Public transport for a journey (default: the next one): the suggested trips with each leg, live or timetable times, delays and service alerts, plus the Google Maps link. Reuses a result from the last 3 minutes unless refresh is true. A fresh check uses a Transport for NSW check from the monthly allowance (the result says so).", inputSchema: obj({ ...keyArg, refresh: { type: "boolean", description: "Check again now instead of reusing a recent result" } }) },
+      spec: { name: "journey_transit", description: "Use this, not a web search, for public transport questions about the person's plans (live Transport for NSW data with their own key). Public transport for a journey (default: the next one): the suggested trips with each leg, live or timetable times, delays and service alerts, plus the Google Maps link. Reuses a result from the last 3 minutes unless refresh is true. A fresh check uses a Transport for NSW check from the monthly allowance (the result says so).", inputSchema: obj({ ...keyArg, refresh: { type: "boolean", description: "Check again now instead of reusing a recent result" } }) },
       run: async (_c, input) =>
         guard(async () => {
           const before = usedNow();
