@@ -36,6 +36,7 @@ import { listSkills, readSkill, readSkillFile } from "../skills.ts";
 import { callComposio, composioTools } from "../composio.ts";
 import * as journeys from "../journeys.ts";
 import * as placeReminders from "../place-reminders.ts";
+import { howText, lastPlaces, placeAhead } from "../ahead.ts";
 import fs from "node:fs";
 import { describe as describeFile, filePath, getFile, readText } from "../files.ts";
 
@@ -589,6 +590,63 @@ function journeyTools(): Tool[] {
           const r = await journeys.drive(await pick(input?.key));
           return { message: journeys.lateMessage(r), sent: false, note: `Not sent: show this to the person. ${checkNote(before)}` };
         }),
+    },
+    {
+      group: "core",
+      spec: {
+        name: "place_ahead",
+        description: "Find the nearest place of a kind (a florist, a servo, a chemist) AHEAD of the person while they travel, using their direction of travel (two quick location fixes a few seconds apart, or the route of a journey in progress) and TomTom Search. Use this, not a web search, for 'nearest/closest X', 'find me an X on the way', 'direct me to an X', 'is there an X on the left/right up here'. Says which side of the road (left/right) and how far ahead. Uses 1 TomTom check. Takes about 10 seconds. Keep the spoken answer short.",
+        inputSchema: obj({
+          query: str("What to look for, e.g. florist"),
+          side: { type: "string", enum: ["left", "right", "any"], description: "Which side of the road (default any). 'Up here' on the left means side left." },
+          within_m: { type: "number", description: "Only places this many metres ahead. Default for a side question: 1500 m above 30 km/h, else 500 m" },
+          open: { type: "boolean", description: "Only places open now (when TomTom lists hours)" },
+        }, ["query"]),
+      },
+      run: async (c, i) => {
+        try {
+          const r = await placeAhead(`${c.bot.emoji} ${c.bot.name} (finding a place ahead)`, { query: String(i?.query ?? ""), side: i?.side, within_m: typeof i?.within_m === "number" ? i.within_m : undefined, open: i?.open === true });
+          return JSON.stringify({
+            say: r.summary,
+            heading: r.heading,
+            moving: r.moving,
+            speedKmh: r.speedKmh,
+            results: r.results.map((p, n) => ({ index: n + 1, name: p.name, distanceKm: Math.round(p.distanceM / 100) / 10, where: howText(p), side: p.side === "left" || p.side === "right" ? p.side : undefined, openNow: p.openNow, openUntil: p.openUntil, address: p.address })),
+            next: r.results.length ? "Ask 'Want directions?' unless the person already asked to be directed; then use place_navigate with the index." : undefined,
+          }, null, 1);
+        } catch (e) {
+          if (e instanceof journeys.JourneyError) return { text: e.message, isError: true };
+          throw e;
+        }
+      },
+    },
+    {
+      group: "core",
+      spec: {
+        name: "place_navigate",
+        description: "Open turn-by-turn navigation on the phone to a place from the LAST place_ahead answer (by index, or by name). Only when the person asked for directions in this conversation (said 'direct me', or said yes to 'Want directions?'); set person_asked_for_directions true only then. Needs a place_ahead answer first.",
+        inputSchema: obj({ index: { type: "number", description: "1, 2 or 3 from the last place_ahead results" }, name: str("Or the place name"), person_asked_for_directions: { type: "boolean", description: "True only if the person asked for directions or said yes" } }, ["person_asked_for_directions"]),
+      },
+      run: async (_c, i) => {
+        const places = lastPlaces();
+        if (!places.length) return { text: "There's no recent place to navigate to. Use place_ahead first.", isError: true };
+        if (i?.person_asked_for_directions !== true) return { text: "Ask the person 'Want directions?' first. Only open navigation when they say yes or ask to be directed.", isError: true };
+        const byName = typeof i?.name === "string" && i.name.trim() ? places.find((p) => p.name.toLowerCase().includes(String(i.name).trim().toLowerCase())) : undefined;
+        const p = byName ?? places[Math.max(0, Math.round(Number(i?.index ?? 1)) - 1)];
+        if (!p) return { text: "Which one? Give the number from the last answer.", isError: true };
+        if (!bridgeAvailable()) return { text: "Opening navigation needs the Android app.", isError: true };
+        const at = `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+        try {
+          await bridge("/open-url", { url: `google.navigation:q=${at}&mode=d` }, 15_000);
+        } catch {
+          try {
+            await bridge("/open-url", { url: `geo:${at}?q=${at}(${encodeURIComponent(p.name)})` }, 15_000);
+          } catch {
+            return { text: "The phone couldn't open a maps app.", isError: true };
+          }
+        }
+        return `Navigation to ${p.name} is open on the phone.`;
+      },
     },
     {
       group: "core",

@@ -123,6 +123,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
     "Never type passwords, card numbers or one-time codes yourself: if a site needs a login use browser_ask_login.",
     "For Facebook, Messenger and WhatsApp never drive the person's account in the browser (it can get them banned); draft text for them to send instead.",
     "Reply Desk holds messages that may need the person's reply (email and messaging apps): reply_desk_list, reply_desk_show (puts the message card with its editable draft in this chat), reply_desk_draft, reply_desk_mark. You never send: the person approves email sends and sends app messages themselves. Resources keeps links and documents (saved automatically, grouped by keywords, older ones archived but searchable): resource_search to remind them, resource_tag to file things, and when they say they don't need something any more (\"don't worry about that, you can delete it\") delete it with resource_delete — one or many.",
+    "Travel: for \"nearest/closest X\", \"find me a X on the way\", \"direct me to a X\" or \"is there a X on the left/right up here\" use place_ahead (it knows the direction of travel and the side of the road), not a web search. Then ask \"Want directions?\" unless they already said \"direct me\", and use place_navigate only once they want directions. Keep these answers short and speakable while they drive.",
     speechPrefs().humanStyle ? HUMAN_STYLE : "Reply in plain, friendly language. Keep answers short unless asked for detail.",
     describeSkills(bot.skills),
     memoryContext(bot.id),

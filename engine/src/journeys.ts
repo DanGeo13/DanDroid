@@ -14,7 +14,7 @@ import { bridgeAvailable } from "./bridge.ts";
  * Only route inputs and times are sent. Checks run in short windows before a
  * selected journey, never all day; alerts stop once Dan is on his way.
  */
-const TOMTOM = process.env.MAUSDROID_TOMTOM_API ?? "https://api.tomtom.com";
+export const TOMTOM = process.env.MAUSDROID_TOMTOM_API ?? "https://api.tomtom.com";
 const TFNSW = process.env.MAUSDROID_TFNSW_API ?? "https://api.transport.nsw.gov.au";
 export type Provider = "tomtom" | "tfnsw";
 const KEY_NAME: Record<Provider, string> = { tomtom: "journeys:tomtom", tfnsw: "journeys:tfnsw" };
@@ -136,15 +136,22 @@ export async function saveJourneySettings(input: any) {
 }
 
 /** One request to a provider, counted against its monthly cap. The key never leaves this function. */
-async function call(p: Provider, url: string, headers: Record<string, string> = {}): Promise<any> {
+/** Throws the plain message when a provider can't be used right now (switched off, no key, monthly limit used up). Counts nothing. */
+export function providerReady(p: Provider): string {
   const s = store.get().settings;
   if (!s.enabled[p]) throw new JourneyError(`${p === "tomtom" ? "Driving times" : "Public transport"} is switched off.`);
   const key = getSecret(KEY_NAME[p]);
   if (!key) throw new JourneyError(`Add your ${p === "tomtom" ? "TomTom" : "Transport for NSW"} key in Journeys → Connected services.`);
   if (used(p) >= s.caps[p]) throw new JourneyError(`This month's ${p === "tomtom" ? "TomTom" : "Transport for NSW"} limit (${s.caps[p]} checks) is used up. Raise it in Connected services or wait for next month.`);
+  return key;
+}
+
+export async function call(p: Provider, url: string, headers: Record<string, string> = {}, post?: unknown): Promise<any> {
+  const key = providerReady(p);
   store.update((st) => void (st.usage[`${p}:${month()}`] = (st.usage[`${p}:${month()}`] ?? 0) + 1));
   const full = p === "tomtom" ? `${url}${url.includes("?") ? "&" : "?"}key=${encodeURIComponent(key)}` : url;
-  const res = await fetch(full, { headers: p === "tfnsw" ? { ...headers, authorization: `apikey ${key}` } : headers, signal: AbortSignal.timeout(15000) }).catch((e) => {
+  const h = p === "tfnsw" ? { ...headers, authorization: `apikey ${key}` } : headers;
+  const res = await fetch(full, post === undefined ? { headers: h, signal: AbortSignal.timeout(15000) } : { method: "POST", headers: { ...h, "content-type": "application/json" }, body: JSON.stringify(post), signal: AbortSignal.timeout(15000) }).catch((e) => {
     throw new JourneyError(e?.name === "TimeoutError" ? "The service didn't answer in time." : "The service couldn't be reached.");
   });
   if (res.status === 401 || res.status === 403) throw new JourneyError(`The ${p === "tomtom" ? "TomTom" : "Transport for NSW"} key was refused. Check it in Connected services.`);
@@ -188,7 +195,7 @@ async function placeCoords(p: Place): Promise<Coords | null> {
 
 const PHONE_FRESH_MS = 15 * 60_000;
 const SAME_SPOT_M = 300;
-const metres = (a: Coords, b: Coords) => {
+export const metres = (a: Coords, b: Coords) => {
   const r = Math.PI / 180;
   const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r);
   const y = (b.lat - a.lat) * r;
@@ -365,6 +372,9 @@ export async function drive(key: string, force = false): Promise<DriveResult> {
     result.options.push(noToll.option);
     routes.push({ tolls: false, points: noToll.points });
   }
+  // Kept in memory only (never saved): the fastest route's points, for "what's ahead on my route".
+  const fastest = routes.reduce((a, b) => ((result.options[routes.indexOf(b)]?.minutes ?? 1e9) < (result.options[routes.indexOf(a)]?.minutes ?? 1e9) ? b : a));
+  if (fastest.points.length) routeMemory.set(key, fastest.points);
   // One incidents check per drive check; if it fails (or the monthly limit is reached) the drive still works.
   result.incidents = await incidentsFor(routes).catch(() => []);
   if (routes.length === 1) result.incidents = result.incidents.map((i) => ({ ...i, route: "both" }));
@@ -374,6 +384,33 @@ export async function drive(key: string, force = false): Promise<DriveResult> {
   });
   changed();
   return result;
+}
+
+const routeMemory = new Map<string, Pt[]>();
+
+/**
+ * The rest of the route Dan is driving, if a journey is in progress ("on my way", or now is between its
+ * leave-by time and a bit after its start) and he is on it (within 400 m of a route point). Memory only.
+ */
+export function routeAhead(pos: Pt): Pt[] | null {
+  const st = store.get();
+  const at = Date.now();
+  for (const [key, r] of Object.entries(st.drive)) {
+    const pts = routeMemory.get(key);
+    if (!pts?.length || !r.options.length) continue;
+    const leave = Math.min(...r.options.map((o) => Date.parse(o.leaveBy)));
+    const start = Date.parse(r.start);
+    const inProgress = (st.acknowledged.includes(key) && at <= start + 3600_000) || (at >= leave && at <= start + 3600_000);
+    if (!inProgress) continue;
+    let best = 0, bestD = Infinity;
+    pts.forEach((p, i) => {
+      if (Math.abs(p.lat - pos.lat) > 0.01 || Math.abs(p.lon - pos.lon) > 0.01) return;
+      const d = metres(pos, p);
+      if (d < bestD) (bestD = d), (best = i);
+    });
+    if (bestD <= 400) return pts.slice(best);
+  }
+  return null;
 }
 
 function remember<K extends "drive" | "transit">(kind: K, r: K extends "drive" ? DriveResult : TransitResult) {
