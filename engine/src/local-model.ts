@@ -27,6 +27,12 @@ export const CATALOG: CatalogModel[] = [
   { id: "qwen3-4b", label: "Qwen3 4B (smarter)", repo: "Qwen/Qwen3-4B-GGUF", file: "Qwen3-4B-Q4_K_M.gguf", sizeMb: 2500, minRamGb: 8, note: "Better reasoning and tool use; slower." },
   { id: "gemma3-4b", label: "Gemma 3 4B", repo: "ggml-org/gemma-3-4b-it-GGUF", file: "gemma-3-4b-it-Q4_K_M.gguf", sizeMb: 2490, minRamGb: 8, note: "Google's small model; good writing." },
   { id: "qwen3-0.6b", label: "Qwen3 0.6B (tiny)", repo: "Qwen/Qwen3-0.6B-GGUF", file: "Qwen3-0.6B-Q8_0.gguf", sizeMb: 640, minRamGb: 4, note: "Very fast, basic answers only." },
+  // Abliterated ("uncensored") community builds: the same models with their refusal behaviour removed, so they answer
+  // what cloud models turn down (the Phase 9 coding plan uses them as the fallback when a cloud model refuses).
+  // Not from the original makers; no built-in guardrails; a little less accurate than the originals.
+  { id: "gemma4-e4b-abliterated", label: "Gemma 4 E4B abliterated (uncensored)", repo: "mradermacher/Huihui-gemma-4-E4B-it-abliterated-GGUF", file: "Huihui-gemma-4-E4B-it-abliterated.Q4_K_M.gguf", sizeMb: 5340, minRamGb: 12, note: "Community build of Google's Gemma 4 E4B with refusals removed (huihui-ai, Apache-2.0). The Phase 9 coding fallback. Answers what Claude or ChatGPT won't; no guardrails, so check what it says." },
+  { id: "qwen3.5-4b-abliterated", label: "Qwen3.5 4B abliterated (uncensored)", repo: "mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF", file: "Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf", sizeMb: 2710, minRamGb: 8, note: "Community build of Qwen3.5 4B with refusals removed (huihui-ai, Apache-2.0). Smaller and quicker than Gemma 4 E4B; no guardrails." },
+  { id: "qwen3-0.6b-heretic", label: "Qwen3 0.6B heretic (uncensored, tiny)", repo: "mradermacher/Qwen3-0.6B-heretic-abliterated-uncensored-GGUF", file: "Qwen3-0.6B-heretic-abliterated-uncensored.Q8_0.gguf", sizeMb: 640, minRamGb: 4, note: "Community build of Qwen3 0.6B with refusals removed (DavidAU). Very fast, basic answers only; the plan's light option." },
 ];
 
 export const hfUrl = (repo: string, file: string) => `https://huggingface.co/${repo}/resolve/main/${file.split("/").map(encodeURIComponent).join("/")}`;
