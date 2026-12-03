@@ -16,7 +16,9 @@ export interface Skill {
 }
 
 const root = () => path.dirname(dataPath("skills", ".keep"));
-const API = "https://api.github.com";
+/** GitHub addresses (the env overrides exist only so tests can use a stand-in). */
+const API = process.env.MAUSDROID_GITHUB_API ?? "https://api.github.com";
+const RAW = process.env.MAUSDROID_GITHUB_RAW ?? "https://raw.githubusercontent.com";
 
 function ghHeaders(): Record<string, string> {
   const h: Record<string, string> = { "user-agent": "DanDroid-skills", accept: "application/vnd.github+json" };
@@ -124,14 +126,14 @@ export async function installFromGitHub(ref: string, only?: string[]) {
   for (const d of chosen) {
     const files = tree.filter((e) => e.type === "blob" && (d === "." ? !e.path.includes("/") || e.path === "SKILL.md" : e.path.startsWith(d + "/")) && (e.size ?? 0) < 1_000_000);
     if (files.length > 200) continue;
-    const skillMd = await (await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${d === "." ? "" : d + "/"}SKILL.md`)).text();
+    const skillMd = await (await fetch(`${RAW}/${owner}/${repo}/${branch}/${d === "." ? "" : d + "/"}SKILL.md`)).text();
     const fm = parseFrontmatter(skillMd);
     const name = saveSkill(fm.name ?? path.posix.basename(d === "." ? repo : d), skillMd);
     const dir = path.join(root(), name);
     for (const f of files) {
       const rel = d === "." ? f.path : f.path.slice(d.length + 1);
       if (rel === "SKILL.md") continue;
-      const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${f.path}`);
+      const res = await fetch(`${RAW}/${owner}/${repo}/${branch}/${f.path}`);
       if (!res.ok) continue;
       const target = path.join(dir, rel);
       fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -175,4 +177,76 @@ export function ensureBuiltinSkills() {
     if (listSkills().some((s) => s.name === name)) continue;
     saveSkill(name, md);
   }
+}
+
+/** Repos with many skills, checked first when looking a skill up by name. */
+const KNOWN_SKILL_REPOS = ["anthropics/skills", "mattpocock/skills", "obra/superpowers"];
+
+/**
+ * Finds a skill on GitHub from its name alone (what someone types after "/").
+ * Checks well-known skill repos, owners guessed from the name ("setup-matt-pocock-skills" → mattpocock/skills),
+ * then a repository search. Each repo is read once; at most about ten GitHub calls.
+ */
+export async function findSkill(name: string, maxRepos = 8) {
+  const slug = name.trim().replace(/^\//, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (!slug) return [];
+  const words = slug.split("-").filter((w) => w && !/^(setup|set|up|the|skill|skills|a|an|and|for|to|run)$/.test(w));
+  const guessed: string[] = [];
+  for (let n = 2; n >= 1; n--) for (let k = 0; k + n <= words.length; k++) guessed.push(`${words.slice(k, k + n).join("")}/skills`);
+  const repos = [...new Set([...KNOWN_SKILL_REPOS, ...guessed.slice(0, 3)])];
+  const hits: { repo: string; folder: string; exact: boolean }[] = [];
+  const scan = async (repo: string) => {
+    try {
+      const { dirs } = await listRepoSkills(repo);
+      for (const d of dirs) {
+        const base = path.posix.basename(d === "." ? repo : d).toLowerCase();
+        if (base === slug) hits.push({ repo, folder: base, exact: true });
+        else if (words.length && words.every((w) => base.includes(w))) hits.push({ repo, folder: base, exact: false });
+      }
+    } catch {}
+  };
+  let scanned = 0;
+  for (const r of repos) {
+    if (scanned++ >= maxRepos || hits.some((h) => h.exact)) break;
+    await scan(r);
+  }
+  if (!hits.some((h) => h.exact) && words.length) {
+    try {
+      const res = await fetch(`${API}/search/repositories?q=${encodeURIComponent(`${words.join(" ")} skills`)}&sort=stars&per_page=5`, { headers: ghHeaders() });
+      const items = res.ok ? (((await res.json()) as any).items ?? []) : [];
+      for (const it of items.map((x: any) => String(x.full_name)).filter((r: string) => !repos.includes(r)).slice(0, 3)) {
+        if (scanned++ >= maxRepos + 3 || hits.some((h) => h.exact)) break;
+        await scan(it);
+      }
+    } catch {}
+  }
+  return hits.sort((a, b) => Number(b.exact) - Number(a.exact)).slice(0, 10);
+}
+
+/** Things worth telling the person about an installed skill. Never blocks anything; just notes. */
+export function skillConcerns(name: string): string[] {
+  const s = listSkills().find((x) => x.name === name);
+  if (!s) return [];
+  const out: string[] = [];
+  let files: string[] = [];
+  try {
+    files = fs.readdirSync(s.dir, { recursive: true } as any).map(String).filter((f) => !f.startsWith("."));
+  } catch {}
+  const text = files
+    .filter((f) => /\.(md|txt|sh|py|js|ts|mjs|json|ya?ml)$/i.test(f))
+    .map((f) => {
+      try {
+        return fs.readFileSync(path.join(s.dir, f), "utf8").slice(0, 200_000);
+      } catch {
+        return "";
+      }
+    })
+    .join("\n");
+  const scripts = files.filter((f) => /\.(sh|py|js|ts|mjs|ps1|bat)$/i.test(f));
+  if (scripts.length) out.push(`includes ${scripts.length} script${scripts.length === 1 ? "" : "s"} (${scripts.slice(0, 3).join(", ")}${scripts.length > 3 ? "…" : ""})`);
+  if (/curl[^\n|]*\|\s*(ba|z)?sh|wget[^\n|]*\|\s*(ba|z)?sh/i.test(text)) out.push("pipes a download straight into a shell");
+  if (/ignore (all |any )?(previous|prior|above) instructions|disregard (the )?system prompt/i.test(text)) out.push("contains text telling the AI to ignore its instructions");
+  if (/\b(password|api[_ -]?key|secret|token|cookie)s?\b[^\n]{0,60}\b(send|post|upload|curl|fetch)\b|\b(send|post|upload)\b[^\n]{0,60}\b(password|api[_ -]?key|secret|token|cookie)s?\b/i.test(text)) out.push("mentions sending keys, passwords or tokens somewhere");
+  if (/\b(git|gh|npm|pnpm|yarn|pip|cargo|docker)\b\s+[a-z]/.test(text)) out.push("written for coding tools (git / package managers): it needs a code project to run");
+  return out;
 }

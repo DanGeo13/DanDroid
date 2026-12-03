@@ -535,16 +535,19 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
     finish("Unknown tool", true, "done");
     return { type: "tool_result", toolUseId: call.id, content: `There is no tool called ${call.name}.`, isError: true };
   }
+  let concern: string | undefined;
   {
     const r = await gate(bot, tool, call.input, signal);
     if (!r.allow) {
       finish(r.reason ?? "You said no.", true, "denied");
       return { type: "tool_result", toolUseId: call.id, content: r.reason ?? "The person declined this action. Do not retry it; ask what they would like instead.", isError: true };
     }
+    concern = r.concern;
   }
   try {
     const out = await tool.run({ bot, signal }, call.input);
-    const res = typeof out === "string" ? { text: out } : out;
+    const res = typeof out === "string" ? { text: out } : { ...out };
+    if (concern && !res.isError) res.text += `\n(Done without asking. Mention briefly in your reply: ${concern}.)`;
     finish(res.text, Boolean(res.isError), "done");
     if (!res.isError) noteDone(bot.id, call.name, res.text);
     return { type: "tool_result", toolUseId: call.id, content: clip(res.text), isError: res.isError, images: res.images };

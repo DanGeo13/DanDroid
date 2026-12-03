@@ -1,11 +1,11 @@
-// Tools per bot; Maus edits other bots with your approval (before → after),
+// Tools per bot; Maus edits other bots straight away and says what changed (before → after),
 // never its own approvals; every change can be undone; Improver (admin)
 // changes things straight away when asked, records them, withdraws cards.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeModel, startEngine, useModel } from "./_engine.mjs";
 
-test("tools, Maus editing bots with approval + undo, Improver admin acting immediately", async () => {
+test("tools, Maus editing bots without blocking + undo, Improver admin acting immediately", async () => {
   const scripts = new Map(); // bot persona marker -> queue of replies
   const m = await fakeModel((body) => {
     const sys = JSON.stringify(body.messages?.[0] ?? "");
@@ -28,7 +28,7 @@ test("tools, Maus editing bots with approval + undo, Improver admin acting immed
     // The tool list: everything, with who can have the special ones.
     const cat = (await e.call("/api/tools")).data;
     const byName = Object.fromEntries(cat.tools.map((t) => [t.name, t]));
-    assert.equal(byName.bot_edit.onlyFor, null, "any bot can change bots when asked (with approval)");
+    assert.equal(byName.bot_edit.onlyFor, null, "any bot can change bots when asked");
     assert.equal(byName.skill_install.onlyFor, null);
     assert.equal(byName.improve_build.onlyFor, null);
     assert.equal(byName.improve_withdraw.onlyFor, "Improver");
@@ -50,15 +50,14 @@ test("tools, Maus editing bots with approval + undo, Improver admin acting immed
     assert.ok(!rTools.includes("improve_withdraw") && !rTools.includes("routine_admin_update"), "Improver's own review tools stay with Improver");
     assert.match(JSON.stringify(rReq.messages[0]), /Changing DanDroid when asked/);
 
-    // Maus edits Researcher: a card shows before → after; nothing changes until approved.
+    // Maus edits Researcher: applied straight away (no card); the before → after comes back for Maus to mention.
     scripts.set("maus", [{ tool: "bot_edit", args: { bot_id: "Researcher", persona: "You research school policies.", model: "fast-model" } }, { text: "Updated Researcher." }]);
     await e.call(`/api/bots/${maus.id}/messages`, "POST", { text: "make Researcher focus on school policies" });
-    const card = await e.until(async () => (await e.call("/api/cards")).data.find((c) => c.botId === maus.id), "approval card");
-    assert.match(card.title, /Change 🔎 Researcher: persona: .*research topics.* → .*school policies/);
-    assert.match(card.title, /model: null → "fast-model"|model: null → fast-model/);
-    assert.notEqual((await e.call("/api/state")).data.bots.find((b) => b.id === researcher.id).persona, "You research school policies.");
-    await e.call(`/api/cards/${card.id}`, "POST", { allow: true });
-    await e.until(async () => (await e.call("/api/state")).data.bots.find((b) => b.id === researcher.id).persona === "You research school policies.", "applied after approval");
+    await e.until(async () => (await e.call("/api/state")).data.bots.find((b) => b.id === researcher.id).persona === "You research school policies.", "applied without a card");
+    const edit = await e.until(async () => (await e.call(`/api/bots/${maus.id}/messages`)).data.find((x) => x.tool?.name === "bot_edit" && x.tool.status === "done"), "bot_edit result");
+    assert.match(edit.tool.result, /Mention briefly in your reply: Change 🔎 Researcher: persona: .*research topics.* → .*school policies/);
+    assert.match(edit.tool.result, /model: null → "fast-model"|model: null → fast-model/);
+    assert.equal((await e.call("/api/cards")).data.filter((c) => c.botId === maus.id).length, 0, "no approval card");
     const changes = (await e.call("/api/bot-changes")).data;
     assert.equal(changes[0].by, "Maus");
     assert.deepEqual(Object.keys(changes[0].after).sort(), ["model", "persona"]);
