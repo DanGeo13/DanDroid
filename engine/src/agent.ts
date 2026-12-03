@@ -25,6 +25,11 @@ import { noteFailure, noteUsage } from "./usage-limits.ts";
 import { toBlocks, type Attachment } from "./files.ts";
 import { logRequest, prepareRequest } from "./request-size.ts";
 import { getRoutine, getRun } from "./routines.ts";
+import { feature, cacheTTLSeconds, FEATURES, type FeatureName } from "./features.ts";
+import { recordUsage } from "./usage-ledger.ts";
+import { cacheKey, cachedTurn, rememberTurn } from "./savings/response-cache.ts";
+import { compactToolResults } from "./savings/tool-compact.ts";
+import { randomBytes } from "node:crypto";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
@@ -135,12 +140,66 @@ export function systemPrompt(bot: Bot, extra = ""): string {
 /** OpenRouter gets an explicit reply-length cap from the task (the others are unchanged). */
 const capFor = (p: ProviderConfig, kind: TaskKind) => (p.baseUrl?.includes("openrouter.ai") ? outputCap(kind) : undefined);
 
-async function modelTurn(p: ProviderConfig, model: string, system: string, msgs: Msg[], tools: Tool[], signal: AbortSignal, onText: (d: string) => void, kind: TaskKind = taskKind({ hasTools: tools.length > 0 })): Promise<ModelTurn> {
-  const req = { model, system, messages: msgs, tools: tools.map((t) => t.spec), signal, onText, maxTokens: capFor(p, kind) };
+interface TurnMeta {
+  bot: string;
+  turnId: string;
+  tier?: string;
+  /** Tokens already saved earlier in the pipeline (compress.contextGuru). */
+  saved?: { contextGuru?: number };
+}
+const onFlags = () => (Object.keys(FEATURES) as FeatureName[]).filter(feature);
+export const newTurnId = () => `t_${randomBytes(6).toString("hex")}`;
+
+/**
+ * One AI call. Token-saving steps, in this fixed order (each only when its flag is on):
+ *   [before this function] prepareRequest (minimal tools + history) → compactToolResults (compress.contextGuru)
+ *   → response cache lookup (mastra.responseCache) → provider cache markers (compress.layerCache, last change to the body)
+ *   → the AI. Every call made with a key is written to the usage ledger (always on, numbers only).
+ */
+async function modelTurn(p: ProviderConfig, model: string, system: string, msgs: Msg[], tools: Tool[], signal: AbortSignal, onText: (d: string) => void, kind: TaskKind = taskKind({ hasTools: tools.length > 0 }), meta: TurnMeta = { bot: "-", turnId: newTurnId() }): Promise<ModelTurn> {
+  const specs = tools.map((t) => t.spec);
+  const flags = onFlags();
+  const reuse = feature("mastra.responseCache");
+  const rkey = reuse ? cacheKey({ provider: p.id, model, system, messages: msgs, tools: specs }) : "";
+  const base = { turnId: meta.turnId, bot: meta.bot, provider: p.id, model, tier: meta.tier, flags };
+  if (reuse) {
+    const hit = cachedTurn(rkey, cacheTTLSeconds());
+    if (hit) {
+      const text = hit.turn.blocks.map((b: any) => b.text ?? "").join("");
+      if (text) onText(text);
+      recordUsage({ ...base, responseCacheHit: true, savings: { ...meta.saved, responseCache: hit.tokensIn } });
+      return hit.turn;
+    }
+  }
+  const cache = p.kind === "anthropic" && feature("compress.layerCache");
+  const req = { model, system, messages: msgs, tools: specs, signal, onText, maxTokens: capFor(p, kind), ...(cache ? { cache: true } : {}) };
   const key = getSecret(`provider:${p.id}`);
   if (p.needsKey && !key) throw new Error(`${p.label} needs an API key (Settings → AI).`);
-  if (p.kind === "anthropic") return anthropicTurn(req, key!);
-  return openaiTurn(req, p.baseUrl!, key);
+  const turn = p.kind === "anthropic" ? await anthropicTurn(req, key!) : await openaiTurn(req, p.baseUrl!, key);
+  if (reuse) rememberTurn(rkey, turn);
+  try {
+    const u = turn.usage ?? {};
+    recordUsage({
+      ...base,
+      responseCacheHit: false,
+      tokensIn: u.input,
+      tokensOut: u.output,
+      cacheRead: u.cacheRead,
+      cacheWrite: u.cacheWrite,
+      // A cache read is billed at ~10% on Claude: ~90% of those tokens are saved.
+      savings: { ...meta.saved, ...(cache && u.cacheRead ? { layerCache: Math.round(u.cacheRead * 0.9) } : {}) },
+    });
+  } catch {
+    /* the ledger never breaks a reply */
+  }
+  return turn;
+}
+
+/** compress.contextGuru: smaller old tool output in what's sent (the saved chat is unchanged). Off: returned as it is. */
+function shrink<T extends { messages: Msg[] }>(prepared: T): T & { savedTokens?: number } {
+  if (!feature("compress.contextGuru")) return prepared;
+  const c = compactToolResults(prepared.messages);
+  return { ...prepared, messages: c.messages, savedTokens: c.savedTokens };
 }
 
 /** A self-contained writing request with no access to DanDroid actions. */
@@ -159,7 +218,7 @@ export async function writeDraft(botId: string, prompt: string, systemOverride?:
     }
     return text.trim();
   }
-  const turn = await modelTurn(p, model, system, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], signal, () => {}, taskKind({ hasTools: false, draft: true }));
+  const turn = await modelTurn(p, model, system, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], signal, () => {}, taskKind({ hasTools: false, draft: true }), { bot: bot.name, turnId: newTurnId(), tier: "draft" });
   return turn.blocks.flatMap((block) => block.type === "text" ? [block.text] : []).join("").trim();
 }
 
@@ -361,6 +420,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
   let model = bot.model === AUTO ? (choice?.model ?? p.defaultModel) : primary ? (bot.model ?? p.defaultModel) : p.defaultModel;
   let usedFallback = false;
   const routine = routineId ? getRoutine(routineId) : undefined;
+  const turnId = newTurnId();
 
   for (let step = 0; step < MAX_STEPS; step++) {
     if (signal.aborted) break;
@@ -378,7 +438,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     let turn: ModelTurn;
     const system = systemPrompt(bot);
     // Count before sending: older chat is summarised if it is too big; the latest message and this turn's tool work stay as they are.
-    let req = prepareRequest({ system, history: h, tools });
+    let req = shrink(prepareRequest({ system, history: h, tools }));
     st.model = model;
     const entry = { bot: bot.name, provider: p.id, model, routineId };
     logRequest({ ...entry, tokens: req.tokens, outcome: req.outcome });
@@ -386,7 +446,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
       text += d;
       st.visible = true;
       emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
-    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }));
+    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens } });
     try {
       let trimmed = false;
       for (;;) {
@@ -399,7 +459,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
           // Too big (413): shorten the older chat once and send again.
           if (f.kind === "too-large" && !trimmed) {
             trimmed = true;
-            req = prepareRequest({ system, history: h, tools, limitTokens: Math.max(2000, Math.floor(req.tokens.total / 2)) });
+            req = shrink(prepareRequest({ system, history: h, tools, limitTokens: Math.max(2000, Math.floor(req.tokens.total / 2)) }));
             logRequest({ ...entry, tokens: req.tokens, outcome: "trimmed" });
             continue;
           }

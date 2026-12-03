@@ -1,6 +1,7 @@
 import type { Block, ModelRequest, ModelTurn } from "../types.ts";
 import { readSSE } from "../sse.ts";
 import { withStatus } from "../output-cap.ts";
+import { withAnthropicCache } from "../savings/prompt-cache.ts";
 
 const API = "https://api.anthropic.com/v1";
 
@@ -30,19 +31,25 @@ function toAnthropic(messages: ModelRequest["messages"]) {
   }));
 }
 
+/** The request body. With `cache` off it is exactly what DanDroid sent before the update plan. */
+export function anthropicBody(req: ModelRequest) {
+  const body = {
+    model: req.model,
+    max_tokens: 16000,
+    stream: true,
+    system: req.system,
+    messages: toAnthropic(req.messages),
+    tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
+  };
+  return JSON.stringify(req.cache ? withAnthropicCache(body) : body);
+}
+
 export async function anthropicTurn(req: ModelRequest, apiKey: string): Promise<ModelTurn> {
   const res = await fetch(`${API}/messages`, {
     method: "POST",
     signal: req.signal,
     headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({
-      model: req.model,
-      max_tokens: 16000,
-      stream: true,
-      system: req.system,
-      messages: toAnthropic(req.messages),
-      tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
-    }),
+    body: anthropicBody(req),
   });
   if (!res.ok) throw withStatus(`Claude API: HTTP ${res.status} ${(await res.text()).slice(0, 400)}`, res.status);
 
@@ -52,9 +59,14 @@ export async function anthropicTurn(req: ModelRequest, apiKey: string): Promise<
   for await (const { data } of readSSE(res)) {
     const ev = JSON.parse(data);
     switch (ev.type) {
-      case "message_start":
-        usage.input = ev.message?.usage?.input_tokens;
+      case "message_start": {
+        const u = ev.message?.usage ?? {};
+        // Claude reports cached input separately; `input` counts all of it.
+        usage.cacheRead = u.cache_read_input_tokens || undefined;
+        usage.cacheWrite = u.cache_creation_input_tokens || undefined;
+        usage.input = u.input_tokens === undefined ? undefined : u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
         break;
+      }
       case "content_block_start":
         if (ev.content_block.type === "text") blocks[ev.index] = { type: "text", text: "" };
         else if (ev.content_block.type === "tool_use")

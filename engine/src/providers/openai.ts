@@ -80,6 +80,7 @@ export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: str
     if (ev.usage) {
       usage.input = ev.usage.prompt_tokens;
       usage.output = ev.usage.completion_tokens;
+      usage.cacheRead = ev.usage.prompt_tokens_details?.cached_tokens || undefined;
     }
     const choice = ev.choices?.[0];
     if (!choice) continue;
