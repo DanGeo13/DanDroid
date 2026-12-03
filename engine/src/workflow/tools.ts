@@ -291,3 +291,15 @@ export function overrideToolForTests(name: string, run: ToolDef["run"]) {
 
 /** Remember a fact (used by the bot tool, not by workflows). */
 export const rememberFact = addFact;
+
+/** For approve-with-edits: read a draft, and change its recipient / subject / body before it's sent. */
+export const getDraft = (draftId: string) => drafts.get().find((d) => d.id === draftId);
+export function editDraft(draftId: string, edits: Record<string, string>) {
+  drafts.update((all) => {
+    const d = all.find((x) => x.id === draftId);
+    if (!d || d.sent) return;
+    if (edits.to !== undefined) d.to = clip(edits.to, 200);
+    if (edits.subject !== undefined) d.subject = clip(edits.subject, 200);
+    if (edits.body !== undefined) d.body = clip(edits.body, 5000);
+  });
+}

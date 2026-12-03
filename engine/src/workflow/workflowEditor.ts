@@ -28,6 +28,8 @@ export function describeTrigger(t: WorkflowJson["trigger"]): string {
     }
   }
   if (t?.type === "calendar") return `${m.minutesBefore ?? 60} minutes before calendar events with ${words(m.titleHas)} in the title`;
+  if (t?.type === "webhook") return "When another app calls this workflow's webhook";
+  if (t?.type === "file") return `When you add a file${m.nameHas ? ` named with ${words(m.nameHas)}` : ""}${m.typeHas ? ` of type ${words(m.typeHas)}` : ""}`;
   return "When you tap Run (or ask DanDroid)";
 }
 

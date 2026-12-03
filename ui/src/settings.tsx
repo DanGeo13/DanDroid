@@ -8,6 +8,7 @@ import { Versions } from "./improve.tsx";
 import { Calendars } from "./calendars.tsx";
 import { AddEndpoint, ModelPicker } from "./models.tsx";
 import { CallSettings } from "./call.tsx";
+import { LayeredMemory } from "./memory-layers.tsx";
 import { loadAppearance, saveAppearance, TEXT_SIZES, type Appearance } from "./appearance.ts";
 
 export const toast = (msg: string) => {
@@ -1850,6 +1851,7 @@ function MemoryTab() {
   return (
     <>
       <Playbook />
+      <LayeredMemory />
       <div class="section">
         <h2>What your bots know about you</h2>
         <p class="help">Shared by all bots. Bots add to it when you tell them something worth remembering. Edit freely.</p>

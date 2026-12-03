@@ -6,6 +6,9 @@ import { describeSchedule, withTimeZone } from "./schedule.ts";
 import { clip } from "./util.ts";
 import { shortenInstructions } from "./request-size.ts";
 import { afterAiRun, runScript, scriptFailed, scriptSucceeded, usesScript } from "./routine-scripts.ts";
+import { check, guardsOn } from "./proactive/policy.ts";
+import { linkDecision, recordResponse } from "./proactive/decisions.ts";
+import { requestNeed } from "./approvals.ts";
 
 /**
  * Runs routines reliably:
@@ -53,6 +56,25 @@ export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: 
   if (!getBot(r.botId)) return null;
   // Never the same occurrence twice (retries reuse the key on purpose).
   if (trigger !== "retry" && listRuns(r.id, 200).some((x) => x.key === key && ["queued", "running", "succeeded"].includes(x.status))) return null;
+  // Guard rails for automatic starts (features.proactive.codo): consent, daily limit, AI budget, quiet hours.
+  if (trigger !== "manual" && guardsOn() && !okToStart.delete(key)) {
+    const why = trigger === "alert" ? "An alert matched" : trigger === "retry" ? "Retry / held run" : `Scheduled${opts.scheduledFor ? ` for ${new Date(opts.scheduledFor).toLocaleString()}` : ""}`;
+    const v = check({ source: "routine", name: r.title, why, proposed: `Run the routine "${r.title}"`, kind: "routine-run", usesAi: !usesScript(r, trigger) });
+    const held = { routineId: r.id, botId: r.botId, key, trigger, attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor };
+    if (v.action === "block") return addRun({ ...held, status: "skipped", error: v.reason });
+    if (v.action === "defer") return addRun({ ...held, status: "skipped", error: v.decision.reason, retryAt: v.until.toISOString(), extra: opts.extra });
+    if (v.action === "ask") {
+      const { cardId, result } = requestNeed(r.botId, { kind: "approval", title: `Run "${r.title}" now?`, detail: `${why}. You asked to approve this routine's automatic runs.` });
+      linkDecision(v.decision.id, cardId);
+      void result.then((res) => {
+        recordResponse(cardId, res.allow ? "approved" : "rejected");
+        if (!res.allow) return;
+        okToStart.add(key);
+        execute(r, key, trigger, opts);
+      });
+      return addRun({ ...held, status: "skipped", error: "Waiting for your OK." });
+    }
+  }
   const busy = lockedBy(r.id);
   if (busy) {
     return addRun({ routineId: r.id, botId: r.botId, key, trigger, status: "skipped", attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor, error: `Previous run ${busy.id} was still ${busy.status}.` });
@@ -77,6 +99,9 @@ export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: 
   sendToBot(r.botId, promptFor(r, run, opts.extra), `routine: ${r.title}`, [], run.id);
   return run;
 }
+
+/** Occurrences you approved (or that already passed the guard rails): they start without asking again. */
+const okToStart = new Set<string>();
 
 /** Runs the saved script (no AI). If it fails, this same run falls back to the AI once. */
 async function runBySavedScript(r: Routine, run: Run, extra?: string) {
@@ -208,7 +233,7 @@ export function tick(at = new Date()) {
     if (!run.retryAt || run.retried || new Date(run.retryAt) > at) continue;
     patchRun(run.id, { retried: true });
     const r = getRoutine(run.routineId);
-    if (r?.enabled) execute(r, run.key, "retry", { attempt: run.attempt + 1, scheduledFor: run.scheduledFor });
+    if (r?.enabled) execute(r, run.key, "retry", { attempt: run.attempt + 1, scheduledFor: run.scheduledFor, ...(run.extra ? { extra: run.extra } : {}) });
   }
 }
 

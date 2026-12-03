@@ -20,6 +20,8 @@ const TRIGGER_KEYS: Record<string, string[]> = {
   manual: ["keywords"],
   email: ["fromHas", "subjectHas", "bodyHas"],
   calendar: ["titleHas", "minutesBefore"],
+  webhook: [],
+  file: ["nameHas", "typeHas"],
 };
 const SCHEDULE_KINDS = new Set(["daily", "weekly", "custom", "once", "interval"]);
 const FORBIDDEN_TEXT = /\b(readPassword|readOTP|logCredentials|sendCredentialsToLLM)\b|\bpass(word|code)\s*[:=]|\b(fetch|eval|require|import|Function|process|fs\.)\s*\(/i;
@@ -62,7 +64,12 @@ export function validateWorkflow(input: unknown): Validation {
       if (t.match.minutesBefore !== undefined && !(Number.isFinite(t.match.minutesBefore) && t.match.minutesBefore >= 5 && t.match.minutesBefore <= 1440)) err('"minutesBefore" must be 5–1440.');
     }
     if (t.type === "manual" && t.match.keywords !== undefined && !wordList(t.match.keywords)) err('"keywords" must be a list of short words.');
-  } else err(`Unknown trigger type "${t.type}". Use manual, schedule, email or calendar.`);
+    if (t.type === "file") {
+      const lists = TRIGGER_KEYS.file.filter((k) => t.match[k] !== undefined);
+      if (!lists.length) err("A file trigger needs nameHas or typeHas.");
+      for (const k of lists) if (!wordList(t.match[k])) err(`"${k}" must be a list of 1–20 short words.`);
+    }
+  } else err(`Unknown trigger type "${t.type}". Use manual, schedule, email, calendar, webhook or file.`);
 
   // Permissions
   const perms = wf.permissions as Record<string, unknown>;

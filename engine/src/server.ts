@@ -31,6 +31,11 @@ import * as compassSync from "./compass-sync.ts";
 import * as playbook from "./playbook.ts";
 import * as pairing from "./pairing.ts";
 import { readMemory, writeMemory } from "./memory.ts";
+import * as memCore from "./memory-layers/core.ts";
+import * as memLayers from "./memory-layers/layers.ts";
+import * as memRecall from "./memory-layers/recall.ts";
+import * as memMirror from "./memory-layers/mirror.ts";
+import { handleMemoryMcp } from "./memory-layers/mcp.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import { handleMcp } from "./mcp-server.ts";
 import { toolCatalog } from "./tools/index.ts";
@@ -76,6 +81,9 @@ import * as models from "./models.ts";
 import * as calls from "./calls.ts";
 import * as features from "./features.ts";
 import { ledgerSummary } from "./usage-ledger.ts";
+import * as proactive from "./proactive/automations.ts";
+import { savePolicy } from "./proactive/policy.ts";
+import { heartbeat } from "./proactive/heartbeat.ts";
 
 export type Via = "local" | "tailnet" | "relay";
 export interface Req {
@@ -242,7 +250,9 @@ route("POST", "/api/files/json", (req) => {
   const b = req.body ?? {};
   const data = Buffer.from(String(b.b64 ?? ""), "base64");
   if (!data.length) throw new HttpError(400, "Empty file");
-  return json(files.saveFile(String(b.name ?? "file"), b.mime, data, b.note));
+  const saved = files.saveFile(String(b.name ?? "file"), b.mime, data, b.note);
+  void wfTriggers.handleFile(saved).catch(() => {});
+  return json(saved);
 });
 route("GET", "/api/files/:id/info", (_r, [id]) => {
   const a = files.getFile(id);
@@ -347,6 +357,39 @@ route("PUT", "/api/features", (req) => {
   }
 });
 route("POST", "/api/features/disable-all", () => json(features.disableAllFeatures()));
+// Phase 2: Automations (guard rails, check-ins, decision log, approvals with edits, suggested routines, MEMORY.md).
+route("GET", "/api/automations", () => json(proactive.automationsOverview()));
+route("PUT", "/api/automations/policy", (req) => {
+  try {
+    return json(savePolicy(req.body ?? {}));
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("POST", "/api/automations/templates/:id", (_r, [id]) => {
+  try {
+    return json(proactive.addTemplate(id), 201);
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("POST", "/api/automations/heartbeat", async () => {
+  if (!features.feature("proactive.heartbeats")) throw new HttpError(400, "Check-ins are switched off.");
+  return json(await heartbeat());
+});
+route("GET", "/api/memory-export.md", () => ({ status: 200, headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store" }, body: proactive.memoryMarkdown() }));
+route("GET", "/api/goals/:id/hook", (req, [id]) => goalErr(() => json(wfTriggers.hookFor(id, req.query.get("rotate") === "1"))));
+// The webhook itself: no sign-in, but the workflow's secret is required (header x-dandroid-hook, or ?key=).
+route(
+  "POST",
+  "/api/hooks/:id",
+  async (req, [id]) => {
+    const secret = String(req.headers["x-dandroid-hook"] ?? req.query.get("key") ?? "");
+    const r = await wfTriggers.handleWebhook(id, secret, req.body);
+    return json({ message: r.message, ...(r.runId ? { runId: r.runId } : {}) }, r.status);
+  },
+  true,
+);
 route("GET", "/api/usage-ledger", (req) => json(ledgerSummary(Math.min(365, Math.max(1, Number(req.query.get("days") ?? 30) || 30)))));
 route("GET", "/api/models/smart", () => json({ ...smartModels.smartModelSettings(), free: Object.fromEntries(settings().providers.map((p) => [p.id, smartModels.freeModels(p)])) }));
 route("PUT", "/api/models/smart", (req) => {
@@ -545,7 +588,7 @@ route("POST", "/api/goals/drafts/:id/approve", (_r, [id]) => goalErr(() => json(
 route("DELETE", "/api/goals/drafts/:id", (_r, [id]) => (wfAuthoring.discardDraft(id), json({ ok: true })));
 route("POST", "/api/goals/run-text", (req) => goalErr(async () => json(await wfTriggers.runGoalText(String(req.body?.text ?? "")))));
 route("POST", "/api/goals/tools/:id", (req, [id]) => goalErr(() => json(wfAuthoring.decideProposedTool(id, req.body?.approve === true))));
-route("POST", "/api/goals/approvals/:id", (req, [id]) => json({ ok: resolveItem(id, req.body?.approve === true ? "approved" : req.body?.answer ? "answered" : "denied", req.body?.answer) }));
+route("POST", "/api/goals/approvals/:id", (req, [id]) => json({ ok: resolveItem(id, req.body?.approve === true ? "approved" : req.body?.answer ? "answered" : "denied", req.body?.answer, req.body?.approve === true && req.body?.edits && typeof req.body.edits === "object" ? req.body.edits : undefined) }));
 route("POST", "/api/goals/:id/change", (req, [id]) => goalErr(async () => json(await wfAuthoring.draftChange(id, String(req.body?.change ?? "")))));
 route("POST", "/api/goals/:id/run", (_r, [id]) => goalErr(async () => json(await wfRunner.startRun(id, { manual: true }))));
 route("PUT", "/api/goals/:id", (req, [id]) => goalErr(() => json(wfRegistry.setEnabled(id, req.body?.enabled !== false))));
@@ -1088,6 +1131,51 @@ route("POST", "/api/alerts/incoming", async (req) => {
   return json(a);
 });
 
+// Layered memory (Phase 3). Registered before /api/memory/:scope so these names never become notes files.
+const memOn = () => ({ layered: features.feature("memory.eidetic"), pinned: features.feature("memory.lettaCoreBlock"), history: features.feature("memory.gbrain"), mcp: features.feature("memory.mcpService") });
+const memErr = <T>(fn: () => T) => {
+  try {
+    return fn();
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+};
+route("GET", "/api/memory/layers", (req) => {
+  const botId = req.query.get("bot") || bots.listBots()[0]?.id || "";
+  const block = memCore.coreBlock(botId);
+  return json({
+    on: memOn(),
+    capTokens: memCore.CORE_MAX_TOKENS,
+    bot: botId,
+    block,
+    core: memCore.coreSections(),
+    sections: memCore.SECTIONS,
+    counts: { saved: memLayers.structured(botId).length, scenes: memLayers.scenes(botId).length, links: memLayers.graph(botId).length },
+    links: memLayers.graph(botId).slice(0, 100),
+    kinds: memLayers.KINDS,
+  });
+});
+route("PUT", "/api/memory/core", (req) => json(memErr(() => memCore.updateCore(req.body?.section, String(req.body?.text ?? ""), req.body?.mode ?? "replace"))));
+route("GET", "/api/memory/search", (req) => {
+  const q = req.query.get("q") ?? "";
+  const botId = req.query.get("bot") || null;
+  return json(req.query.get("deep") === "1" ? memRecall.deep(botId, q) : { hits: memRecall.recall(botId, q, 12) });
+});
+route("POST", "/api/memory/links", (req) => json(memErr(() => memLayers.addLink(String(req.body?.from ?? ""), String(req.body?.relation ?? ""), String(req.body?.to ?? ""))), 201));
+route("DELETE", "/api/memory/links", (req) => json({ ok: memLayers.removeLink(String(req.body?.from ?? ""), String(req.body?.rel ?? ""), String(req.body?.to ?? "")) }));
+route("GET", "/api/memory/history", () => json({ on: memOn().history, versions: memMirror.listVersions() }));
+route("GET", "/api/memory/history/:name", (_r, [name]) => json(memErr(() => memMirror.readVersion(name))));
+route("POST", "/api/memory/mirror", async () => {
+  if (!memOn().history) throw new HttpError(400, "Markdown memory with history is switched off.");
+  return json(await memMirror.mirrorNow());
+});
+// Shared memory over MCP (memory.mcpService): signed-in clients only; 404 while switched off.
+route("POST", "/api/mcp/memory", async (req) => {
+  if (!memOn().mcp) throw new HttpError(404, "Not found");
+  const r = await handleMemoryMcp(req.body);
+  return json(r.body, r.status);
+});
+
 // Memory
 route("GET", "/api/memory/:scope", (_r, [scope]) => json({ text: readMemory(scope) }));
 route("PUT", "/api/memory/:scope", (req, [scope]) => (writeMemory(scope, String(req.body?.text ?? "")), json({ ok: true })));
@@ -1187,6 +1275,7 @@ export function startServer() {
       inc.pipe(up.stream);
       up.stream.on("finish", () => {
         up.finish(size);
+        void wfTriggers.handleFile({ ...up.attachment, size }).catch(() => {});
         out.writeHead(200, { "content-type": "application/json" });
         out.end(JSON.stringify({ ...up.attachment, size }));
       });

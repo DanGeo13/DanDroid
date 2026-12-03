@@ -6,6 +6,7 @@ import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
 import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconCalendar, IconCar, IconMic, IconGear, IconInbox, IconLink, IconPlus, IconSearch, IconSpark, IconWrench } from "./icons.tsx";
 import { ActivityLog, Goals } from "./goals.tsx";
+import { Automations } from "./automations.tsx";
 import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
@@ -33,7 +34,7 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve"; focus?: string } | { kind: "jobs"; focus?: string } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" } | { kind: "journeys" } | { kind: "journey"; key: string } | { kind: "goals" } | { kind: "activity" };
+type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve"; focus?: string } | { kind: "jobs"; focus?: string } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" } | { kind: "journeys" } | { kind: "journey"; key: string } | { kind: "goals" } | { kind: "activity" } | { kind: "automations" };
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -229,6 +230,7 @@ function Home({ poll }: { poll: boolean }) {
       if (link.startsWith("journey:")) setView(link.length > 8 ? { kind: "journey", key: link.slice(8) } : { kind: "journeys" });
       if (link.startsWith("resources:")) setView({ kind: "resources" });
       if (link.startsWith("goals:")) setView({ kind: "goals" });
+      if (link.startsWith("automations")) setView({ kind: "automations" });
     };
     // The Android app hands over shared files (already saved) and text.
     (window as any).mausdroidShare = (payload: { attachments: Attachment[]; text?: string }) => setShared(payload);
@@ -464,9 +466,11 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "improve" ? (
           <Improve onBack={() => setView({ kind: "list" })} openBot={(id) => setView({ kind: "chat", botId: id })} openJobs={(key) => setView({ kind: "jobs", focus: key })} focus={view.focus} />
         ) : view.kind === "goals" ? (
-          <Goals onBack={() => setView({ kind: "list" })} openActivity={() => setView({ kind: "activity" })} />
+          <Goals onBack={() => setView({ kind: "list" })} openActivity={() => setView({ kind: "activity" })} openAutomations={() => setView({ kind: "automations" })} />
         ) : view.kind === "activity" ? (
           <ActivityLog onBack={() => setView({ kind: "goals" })} />
+        ) : view.kind === "automations" ? (
+          <Automations onBack={() => setView({ kind: "goals" })} />
         ) : view.kind === "jobs" ? (
           <Jobs onBack={() => setView({ kind: "list" })} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
