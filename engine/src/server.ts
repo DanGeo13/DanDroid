@@ -57,6 +57,15 @@ import * as places from "./places.ts";
 import * as weather from "./weather.ts";
 import * as journeys from "./journeys.ts";
 import * as placeReminders from "./place-reminders.ts";
+import * as wfAuthoring from "./workflow/authoring.ts";
+import * as wfRegistry from "./workflow/registry.ts";
+import * as wfRunner from "./workflow/runner.ts";
+import * as wfTriggers from "./workflow/triggerManager.ts";
+import * as wfFacts from "./workflow/facts.ts";
+import { listAudit } from "./workflow/auditLog.ts";
+import { describeWorkflow } from "./workflow/workflowEditor.ts";
+import { pendingItems, resolveItem } from "./workflow/approvalQueue.ts";
+import { llmStats } from "./workflow/llm.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
@@ -487,6 +496,49 @@ route("POST", "/api/places", (req) => { try { return json(places.savePlace(req.b
 route("PUT", "/api/places/settings", (req) => json(places.setPlaceSettings(req.body)));
 route("PUT", "/api/places/:id", (req, [id]) => { try { return json(places.savePlace({ ...req.body, id })); } catch (e) { return placeErr(e); } });
 route("GET", "/api/place-reminders", () => json({ reminders: placeReminders.listPlaceReminders().map((r) => ({ id: r.id, place: r.placeName, when: r.when, text: r.text, repeat: r.repeat })) }));
+// Goals / workflows: authored once (one AI call), approved by the person, then run with no AI.
+const goalErr = async (fn: () => unknown): Promise<Res> => {
+  try {
+    return (await fn()) as Res;
+  } catch (e) {
+    throw new HttpError(400, errorText(e));
+  }
+};
+route("GET", "/api/goals", () =>
+  json({
+    workflows: wfRegistry.listWorkflows().map((r) => {
+      let preview = null;
+      try {
+        preview = describeWorkflow(wfRegistry.loadVersion(r.id).json);
+      } catch {
+        /* shown without a preview */
+      }
+      const last = wfRunner.listRuns(300).find((x) => x.workflowId === r.id);
+      return { ...r, preview, lastRun: last ? { status: last.status, summary: last.summary, at: last.endedAt ?? last.startedAt } : null };
+    }),
+    drafts: wfAuthoring.listDrafts(),
+    proposedTools: wfAuthoring.listProposedTools(),
+    waiting: pendingItems(),
+    ai: llmStats(),
+  }),
+);
+route("GET", "/api/goals/:id/code", (_r, [id]) => goalErr(() => {
+  const v = wfRegistry.loadVersion(id);
+  return json({ json: v.json, code: v.code });
+}));
+route("POST", "/api/goals/draft", (req) => goalErr(async () => json(await wfAuthoring.draftWorkflow(String(req.body?.goal ?? "")))));
+route("POST", "/api/goals/drafts/:id/approve", (_r, [id]) => goalErr(() => json(wfAuthoring.approveDraft(id).record)));
+route("DELETE", "/api/goals/drafts/:id", (_r, [id]) => (wfAuthoring.discardDraft(id), json({ ok: true })));
+route("POST", "/api/goals/run-text", (req) => goalErr(async () => json(await wfTriggers.runGoalText(String(req.body?.text ?? "")))));
+route("POST", "/api/goals/tools/:id", (req, [id]) => goalErr(() => json(wfAuthoring.decideProposedTool(id, req.body?.approve === true))));
+route("POST", "/api/goals/approvals/:id", (req, [id]) => json({ ok: resolveItem(id, req.body?.approve === true ? "approved" : req.body?.answer ? "answered" : "denied", req.body?.answer) }));
+route("POST", "/api/goals/:id/change", (req, [id]) => goalErr(async () => json(await wfAuthoring.draftChange(id, String(req.body?.change ?? "")))));
+route("POST", "/api/goals/:id/run", (_r, [id]) => goalErr(async () => json(await wfRunner.startRun(id, { manual: true }))));
+route("PUT", "/api/goals/:id", (req, [id]) => goalErr(() => json(wfRegistry.setEnabled(id, req.body?.enabled !== false))));
+route("DELETE", "/api/goals/:id", (_r, [id]) => json({ ok: wfRegistry.removeWorkflow(id) }));
+route("GET", "/api/activity", () => json({ audit: listAudit(200), runs: wfRunner.listRuns(50), facts: wfFacts.listFacts(), summaries: wfFacts.listSummaries() }));
+route("POST", "/api/memory/facts", (req) => goalErr(() => json(wfFacts.addFact(String(req.body?.category ?? ""), String(req.body?.text ?? "")), 201)));
+route("DELETE", "/api/memory/:id", (_r, [id]) => json({ ok: wfFacts.forget(id) }));
 route("DELETE", "/api/place-reminders/:id", (_r, [id]) => (placeReminders.cancelPlaceReminder(id), json({ ok: true })));
 route("DELETE", "/api/places/:id", (_r, [id]) => (places.deletePlace(id), json({ ok: true })));
 route("GET", "/api/places/expected", async (req) => {

@@ -91,6 +91,8 @@ async function main() {
   await step("weather", () => startWeather());
   const { startJourneys } = await import("./journeys.ts");
   await step("journeys", () => startJourneys());
+  const { startTriggers } = await import("./workflow/triggerManager.ts");
+  await step("workflows", () => startTriggers());
   const { startPlaceReminders } = await import("./place-reminders.ts");
   await step("place-reminders", () => startPlaceReminders());
   const { startCommitmentSync } = await import("./calendar-commitments.ts");

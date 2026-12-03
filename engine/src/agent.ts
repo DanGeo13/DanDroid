@@ -144,13 +144,13 @@ async function modelTurn(p: ProviderConfig, model: string, system: string, msgs:
 }
 
 /** A self-contained writing request with no access to DanDroid actions. */
-export async function writeDraft(botId: string, prompt: string) {
+export async function writeDraft(botId: string, prompt: string, systemOverride?: string) {
   const bot = getBot(botId);
   if (!bot) throw new Error("No such bot");
   const p = resolveProvider(bot);
   const model = bot.model === AUTO ? (pickModel(p, `report: ${prompt}`, { botId: bot.id })?.model ?? p.defaultModel) : bot.model ?? p.defaultModel;
   const signal = AbortSignal.timeout(90_000);
-  const system = "Write drafts using only the provided material. Never open files, use tools, or take actions.";
+  const system = systemOverride ?? "Write drafts using only the provided material. Never open files, use tools, or take actions.";
   if (p.kind === "subscription") {
     let text = "";
     for await (const event of runCli(p, { prompt, model, mcpUrl: "http://127.0.0.1:1/none", mcpToken: "-", systemPrompt: system }, signal)) {
