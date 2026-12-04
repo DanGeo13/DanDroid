@@ -30,6 +30,7 @@ async function fakePhone() {
           freeBytes: 5e10,
         });
       if (req.url === "/local-voice/download") return st.installed.add(body.id), body.id === "moonshine-tiny-en" && st.installed.add("silero-vad"), send({ ok: true });
+      if (req.url === "/local-voice/import") return send({ ok: true, loading: body.uris.map(() => "x"), skipped: [], needsVoiceDetection: false });
       if (req.url === "/local-voice/delete") return st.installed.delete(body.id), send({ ok: true });
       if (req.url === "/voice/listen") return st.listens.push(body), send({ text: "hello there", by: body.listenEngine === "local" ? "local" : "phone" });
       return send({});
@@ -108,6 +109,23 @@ test("local voice: any bot can download it and switch it on from chat", { timeou
   } finally {
     await e.stop();
     model.close();
+    ph.close();
+  }
+});
+
+test("local voice: files picked on the phone are passed to the app to load; only phone file-picker links", { timeout: 60000 }, async () => {
+  const ph = await fakePhone();
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  try {
+    const uris = ["content://com.android.providers.downloads.documents/document/1", "content://com.android.providers.downloads.documents/document/2"];
+    const r = await e.call("/api/local-voice/import", "POST", { uris });
+    assert.equal(r.status, 200);
+    assert.deepEqual(ph.st.calls.find(([u]) => u === "/local-voice/import")[1], { uris });
+    assert.equal((await e.call("/api/local-voice/import", "POST", { uris: ["file:///sdcard/x"] })).status, 400);
+    assert.equal((await e.call("/api/local-voice/import", "POST", { uris: [] })).status, 400);
+    assert.equal(ph.st.calls.filter(([u]) => u === "/local-voice/import").length, 1, "bad picks never reach the phone");
+  } finally {
+    await e.stop();
     ph.close();
   }
 });

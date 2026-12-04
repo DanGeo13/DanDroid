@@ -138,14 +138,85 @@ class LocalVoice(private val ctx: Context) {
         return JSONObject().put("ok", true)
     }
 
+    /**
+     * Copies voice files picked on the phone (content:// links from the phone's file picker), e.g. ones
+     * downloaded on a computer and moved across. Each file is recognised by its exact size and SHA-256
+     * fingerprint, so its name doesn't matter and only the exact pinned files are accepted.
+     */
+    fun importFrom(uris: List<String>): JSONObject {
+        require(uris.isNotEmpty()) { "No files were picked." }
+        val cr = ctx.contentResolver
+        data class Pick(val uri: android.net.Uri, val name: String, val model: Model)
+        val picks = mutableListOf<Pick>()
+        val skipped = JSONArray()
+        for (u in uris) {
+            val uri = android.net.Uri.parse(u)
+            require(uri.scheme == "content") { "Pick the files with the phone's file picker." }
+            var name = "file"; var size = -1L
+            cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) { name = c.getString(0) ?: name; if (!c.isNull(1)) size = c.getLong(1) }
+            }
+            // Match by size first, so a wrong file isn't copied for nothing.
+            val m = CATALOG.firstOrNull { it.bytes == size }
+            if (m == null) { skipped.put("$name isn't one of DanDroid's voice files (keep the downloads exactly as they are; don't unzip them)."); continue }
+            picks.add(Pick(uri, name, m))
+        }
+        if (picks.isEmpty()) throw IllegalArgumentException(if (skipped.length() > 0) skipped.getString(0) else "Nothing to load.")
+        val need = picks.sumOf { it.model.bytes * 3 }
+        if (need > dir.usableSpace) throw IllegalStateException("Not enough free space (needs about ${need / 1_000_000} MB, ${dir.usableSpace / 1_000_000} MB free).")
+        synchronized(this) {
+            if (dlId != null) throw IllegalStateException("Already busy with $dlId.")
+            dlId = picks.first().model.id; dlCancel = false
+        }
+        Thread {
+            try {
+                for (p in picks) {
+                    val m = p.model
+                    dlId = m.id; dlDone = 0; dlTotal = m.bytes
+                    synchronized(errors) { errors.remove(m.id) }
+                    val part = File(dir, "${m.id}.part")
+                    try {
+                        (cr.openInputStream(p.uri) ?: throw IllegalStateException("Couldn't open ${p.name}.")).use { inp ->
+                            part.outputStream().use { out ->
+                                val buf = ByteArray(1 shl 16)
+                                while (true) {
+                                    if (dlCancel) throw IllegalStateException("Cancelled")
+                                    val n = inp.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n); dlDone += n
+                                }
+                            }
+                        }
+                        if (m.kind == "stt" || m.kind == "vad") synchronized(sttLock) { recognizer?.release(); recognizer = null }
+                        synchronized(ttsLock) { ENGINES.filterValues { it == m.id }.keys.forEach { ttsCache.remove(it)?.release() } }
+                        unpack(m, part)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "import ${m.id} failed", e)
+                        part.delete()
+                        synchronized(errors) { errors[m.id] = e.message ?: e.toString() }
+                    }
+                }
+            } finally { dlId = null }
+        }.apply { isDaemon = true }.start()
+        return JSONObject().put("ok", true)
+            .put("loading", JSONArray(picks.map { it.model.label }))
+            .put("skipped", skipped)
+            .put("needsVoiceDetection", picks.any { it.model.kind == "stt" } && !installed("silero-vad") && picks.none { it.model.id == "silero-vad" })
+    }
+
     private fun install(m: Model) {
         val part = File(dir, "${m.id}.part")
         fetch(m.url, part, m.bytes)
+        unpack(m, part)
+    }
+
+    /** Checks a downloaded or copied file against its fingerprint, then puts it in place (unpacking if needed). */
+    private fun unpack(m: Model, part: File) {
         val sum = MessageDigest.getInstance("SHA-256").let { md ->
             part.inputStream().use { inp -> val buf = ByteArray(1 shl 16); while (true) { val n = inp.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
             md.digest().joinToString("") { "%02x".format(it) }
         }
-        if (sum != m.sha256) { part.delete(); throw IllegalStateException("The download didn't match its fingerprint, so it was thrown away.") }
+        if (sum != m.sha256) { part.delete(); throw IllegalStateException("That file didn't match its fingerprint (it may be damaged or a different version), so it was thrown away.") }
         if (m.folder == null) { if (!part.renameTo(target(m))) throw IllegalStateException("Couldn't save ${m.id}."); return }
         val tmp = File(dir, "${m.id}.unpack").apply { deleteRecursively(); mkdirs() }
         val root = tmp.canonicalPath + File.separator

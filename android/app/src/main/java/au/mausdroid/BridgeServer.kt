@@ -108,6 +108,7 @@ class BridgeServer(
                 "/local-voice/download" -> ok(localVoice.download(body.getString("id")))
                 "/local-voice/cancel" -> { localVoice.cancelDownload(); ok() }
                 "/local-voice/delete" -> ok(localVoice.delete(body.getString("id")))
+                "/local-voice/import" -> ok(localVoice.importFrom(body.getJSONArray("uris").let { a -> List(a.length()) { a.getString(it) } }))
                 "/engine/ready" -> { hooks.engineReady(body.optString("version")); ok() }
                 "/busy" -> { hooks.setBusy(body.optBoolean("busy")); ok() }
                 "/voice/listen" -> {

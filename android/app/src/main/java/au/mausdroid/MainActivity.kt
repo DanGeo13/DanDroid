@@ -39,6 +39,7 @@ class MainActivity : Activity() {
         private const val INSTRUCTION_MIC = 4713
         const val PICK_FILES = 41
         private const val PICK_MODEL = 4714
+        private const val PICK_VOICE = 4715
     }
 
     private lateinit var web: WebView
@@ -340,6 +341,9 @@ class MainActivity : Activity() {
     private fun jsModelPicked(uri: String?, error: String?) = web.evaluateJavascript(
         "window.mausdroidModelPicked && window.mausdroidModelPicked(${if (uri == null) "null" else org.json.JSONObject.quote(uri)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
 
+    private fun jsVoicePicked(uris: List<String>, error: String?) = web.evaluateJavascript(
+        "window.mausdroidVoicePicked && window.mausdroidVoicePicked(${org.json.JSONArray(uris)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
+
     /** Things the app's screens can ask the phone for. */
     inner class Shell {
         /** Scans a QR code (linking a PC); the text comes back through window.mausdroidScan(text, error). */
@@ -398,6 +402,21 @@ class MainActivity : Activity() {
             return true
         }
 
+        /** The phone's file picker for on-phone voice files (several at once); they come back through window.mausdroidVoicePicked(uris, error). */
+        @JavascriptInterface
+        fun pickVoiceFiles(): Boolean {
+            runOnUiThread {
+                try {
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    @Suppress("DEPRECATION") startActivityForResult(i, PICK_VOICE)
+                } catch (e: Exception) {
+                    jsVoicePicked(emptyList(), "The file picker couldn't open: ${e.message}")
+                }
+            }
+            return true
+        }
+
         /** Google's speech pop-up; the words come back through window.mausdroidDictation(text, error). */
         @JavascriptInterface
         fun dictate(): Boolean {
@@ -430,6 +449,17 @@ class MainActivity : Activity() {
             // Keep read access so the engine side of the app can copy it (it runs in its own process).
             uri?.let { runCatching { contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             jsModelPicked(uri?.toString(), null)
+            return
+        }
+        if (requestCode == PICK_VOICE) {
+            val picked = mutableListOf<Uri>()
+            if (resultCode == RESULT_OK && data != null) {
+                data.clipData?.let { cd -> for (i in 0 until cd.itemCount) picked.add(cd.getItemAt(i).uri) }
+                if (picked.isEmpty()) data.data?.let { picked.add(it) }
+            }
+            // Keep read access so the engine side of the app can copy them (it runs in its own process).
+            picked.forEach { runCatching { contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            jsVoicePicked(picked.map { it.toString() }, null)
             return
         }
         if (requestCode != PICK_FILES) return

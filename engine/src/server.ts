@@ -1259,6 +1259,13 @@ route("POST", "/api/local-voice/download", async (req) => {
     throw new HttpError(400, (e as Error).message);
   }
 });
+route("POST", "/api/local-voice/import", async (req) => {
+  try {
+    return json(await localVoice.importFiles(req.body?.uris));
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
 route("POST", "/api/local-voice/cancel", async () => json(await bridge("/local-voice/cancel", {})));
 route("POST", "/api/local-voice/delete", async (req) => {
   try {
