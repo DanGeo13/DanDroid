@@ -118,6 +118,18 @@ function syncPort(port?: number) {
   });
 }
 
+/** The .gguf files in the AIModels folder the person granted (nothing until they choose it). */
+export async function folderList(): Promise<{ granted: boolean; folder?: string; files: { name: string; size: number; uri: string }[]; error?: string; needsAppUpdate?: boolean }> {
+  const tree = settings().localModel?.folder;
+  if (!bridgeAvailable()) return { granted: false, files: [] };
+  try {
+    return await bridge("/local-model/folder", { tree: tree ?? "" });
+  } catch (e) {
+    if (/unknown \/local-model/.test(String(e))) return { granted: Boolean(tree), files: [], needsAppUpdate: true };
+    return { granted: Boolean(tree), files: [], error: (e as Error).message };
+  }
+}
+
 /** Points the "Local" provider at the phone's model (keeps any other local endpoint you set up as a custom provider). */
 export function useAsProvider(model: string, port?: number) {
   const alias = model.replace(/\.gguf$/, "");

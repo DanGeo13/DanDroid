@@ -101,8 +101,9 @@ class BridgeServer(
                 "/local-model/download" -> ok(localModel.download(body.getString("url"), body.getString("name")))
                 "/local-model/import" -> ok(localModel.importFrom(body.getString("uri")))
                 "/local-model/cancel" -> { localModel.cancelDownload(); ok() }
-                "/local-model/start" -> ok(localModel.start(body.getString("name"), body.optInt("contextSize", 4096), body.optInt("threads", 0)))
-                "/local-model/stop" -> ok(localModel.stop())
+                "/local-model/start" -> ok(localModel.start(body.getString("name"), body.optInt("contextSize", 4096), body.optInt("threads", 0), body.optString("slot", "chat"), body.optBoolean("lowMemory", false)))
+                "/local-model/stop" -> ok(localModel.stop(body.optString("slot", "chat")))
+                "/local-model/folder" -> ok(localModel.folderList(body.optString("tree", "")))
                 "/local-model/delete" -> ok(localModel.delete(body.getString("name")))
                 "/local-voice/status" -> ok(localVoice.status())
                 "/local-voice/download" -> ok(localVoice.download(body.getString("id")))

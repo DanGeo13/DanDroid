@@ -1253,6 +1253,43 @@ route("POST", "/api/local-model/start", async (req) => {
 });
 route("POST", "/api/local-model/stop", async () => (await localModel.stop(), json({ ok: true })));
 route("POST", "/api/local-model/delete", async (req) => (await localModel.remove(String(req.body?.name ?? "")), json({ ok: true })));
+// The AIModels folder (granted once with Android's folder picker; read only).
+route("GET", "/api/local-model/folder", async () => json(await localModel.folderList()));
+route("PUT", "/api/local-model/folder", async (req) => {
+  const tree = String(req.body?.tree ?? "");
+  if (tree && !/^content:\/\//.test(tree)) throw new HttpError(400, "Choose the folder with the phone's folder picker.");
+  updateSettings((s) => {
+    s.localModel = { ...(s.localModel ?? {}), folder: tree || undefined };
+  });
+  return json(await localModel.folderList());
+});
+// Decision Intelligence (Decision-4B): status, settings, load/unload, and a test decision.
+route("GET", "/api/decision", async () => json(await (await import("./decision/manager.ts")).decisionStatus()));
+route("PUT", "/api/decision", async (req) => {
+  const m = await import("./decision/manager.ts");
+  const before = m.decisionPrefs();
+  const p = m.saveDecisionPrefs(req.body ?? {});
+  // A different model, memory mode or switching off: unload so the next decision starts fresh.
+  if (p.mode === "disabled" || p.model !== before.model || p.lowMemory !== before.lowMemory || p.threads !== before.threads) await m.unload("asked");
+  return json(await m.decisionStatus());
+});
+route("POST", "/api/decision/unload", async () => {
+  const m = await import("./decision/manager.ts");
+  await m.unload("asked");
+  return json(await m.decisionStatus());
+});
+route("POST", "/api/decision/test", async (req) => {
+  const { TASKS } = await import("./decision/tasks.ts");
+  const type = String(req.body?.type ?? "") as keyof typeof TASKS;
+  const state = String(req.body?.state ?? "").trim().slice(0, 2000);
+  if (!TASKS[type]) throw new HttpError(400, "Choose a kind of decision.");
+  if (!state) throw new HttpError(400, "Type the situation to decide about.");
+  const task = TASKS[type](state);
+  // A test you asked for runs now (urgent) unless you try it "as a background decision" (then the battery, heat and
+  // call rules apply). Either way it's only an answer: nothing is done with it.
+  const r = await (await import("./decision/manager.ts")).decide(task, { urgent: req.body?.background !== true, source: "test" });
+  return json({ ...r, options: task.options, question: task.question });
+});
 route("GET", "/api/local-first", async () => json((await import("./local-first.ts")).localFirstStatus()));
 route("PUT", "/api/local-first", async (req) => {
   const b = req.body ?? {};
