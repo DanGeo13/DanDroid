@@ -1251,6 +1251,14 @@ route("POST", "/api/local-model/start", async (req) => {
 });
 route("POST", "/api/local-model/stop", async () => (await localModel.stop(), json({ ok: true })));
 route("POST", "/api/local-model/delete", async (req) => (await localModel.remove(String(req.body?.name ?? "")), json({ ok: true })));
+route("GET", "/api/local-first", async () => json((await import("./local-first.ts")).localFirstStatus()));
+route("PUT", "/api/local-first", async (req) => {
+  const b = req.body ?? {};
+  updateSettings((s) => {
+    s.localFirst = { ...(s.localFirst ?? {}), ...(typeof b.on === "boolean" ? { on: b.on } : {}), ...(typeof b.calls === "boolean" ? { calls: b.calls } : {}) };
+  });
+  return json((await import("./local-first.ts")).localFirstStatus());
+});
 route("GET", "/api/local-voice", async () => json(await localVoice.status()));
 route("POST", "/api/local-voice/download", async (req) => {
   try {

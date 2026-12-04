@@ -40,6 +40,35 @@ function useLoad<T>(path: string, deps: unknown[] = []): [T | null, () => void, 
 }
 
 // ---------------- AI ----------------
+/** Phone model first: the on-phone model answers by default; the bot's own AI takes over when needed. */
+function PhoneFirst() {
+  const [st, reload] = useLoad<any>("local-first");
+  if (!st) return null;
+  const save = (body: object) => run(async () => (await api("local-first", { method: "PUT", body }), reload()))();
+  return (
+    <>
+      <label class="toggle" style={{ alignItems: "flex-start" }}>
+        <span>
+          Phone model first
+          <br />
+          <span class="help">While the on-phone model is running it answers first. Your bot's usual AI takes over for big jobs (coding, research, long writing), attachments, automations, anything that needs your apps or the web, when the phone model isn't sure, or when you say "that's wrong" or "ask Claude".</span>
+        </span>
+        <input type="checkbox" checked={st.on} onChange={() => save({ on: !st.on })} />
+      </label>
+      <label class="toggle" style={{ alignItems: "flex-start" }}>
+        <span>
+          Also in voice calls
+          <br />
+          <span class="help">The phone model can take a while to start talking. Off: calls use your bot's usual AI.</span>
+        </span>
+        <input type="checkbox" checked={st.calls} disabled={!st.on} onChange={() => save({ calls: !st.calls })} />
+      </label>
+      {st.on && st.phoneModel ? <div class="kv"><span>Today</span><strong>{st.today.onPhone} on the phone · {st.today.passedOn} passed on</strong></div> : null}
+      {st.on && st.recent?.[0] ? <p class="help">Last: {st.recent[0].local && !st.recent[0].escalated ? "answered on the phone" : `passed on — ${st.recent[0].escalated ?? st.recent[0].reason}`}.</p> : null}
+    </>
+  );
+}
+
 /** The on-phone AI model: pick, download (Wi-Fi), start / stop. When running it's the "On this phone" provider. */
 function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
   const [st, reload] = useLoad<any>("local-model");
@@ -66,6 +95,7 @@ function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
     <div class="section">
       <h2>On-phone AI model</h2>
       <p class="help">A free, private model that runs on this phone, even offline. Nothing you ask leaves the phone. It's slower and less clever than Claude or ChatGPT, and uses a few GB of memory while it runs. Download on Wi-Fi.</p>
+      <PhoneFirst />
       {!st.available ? (
         <p class="muted">{st.error ?? "Update the DanDroid app to get the on-phone model."}</p>
       ) : (
