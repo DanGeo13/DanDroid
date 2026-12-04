@@ -1461,7 +1461,7 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
   useEffect(() => {
     api("voice/engines").then((r) => setEngines(r.engines ?? [])).catch(() => setEngines([]));
   }, []);
-  const sp = { natural: true, reactions: true, smartWaiting: true, beat: "normal", interruptByVoice: true, holdByVoice: true, delegate: true, humanStyle: true, ...(s.voice?.speech ?? {}) };
+  const sp = { natural: true, reactions: true, smartWaiting: true, beat: "normal", interruptByVoice: true, holdByVoice: true, delegate: true, humanStyle: true, naturalConversation: false, responseLength: "adaptive", expressiveness: "balanced", emotionalDelivery: true, naturalPauses: true, ...(s.voice?.speech ?? {}) };
   const set = (patch: object) => save({ speech: { ...sp, ...patch } });
   const phonon = (engines ?? []).find((e) => /phonon/i.test(`${e.name} ${e.label}`));
   const usingPhonon = Boolean(phonon && s.voice?.ttsEngine === phonon.name);
@@ -1538,6 +1538,46 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
       {row("interruptByVoice", "Interrupt by talking", "On calls, just start talking: it stops at once and hears you from your first word. “Yeah” or “go on” lets it carry on; “wait, wait” stops it; it knows exactly what you'd heard.")}
       {row("delegate", "“Let me check” and keep working", "On calls, slow jobs (email, calendar, research) get a quick “let me check”, a short progress update now and then, and keep running while you talk. Say “cancel that” to stop one.")}
       {row("holdByVoice", "“Hold on a sec”", "Puts the call on hold. It then listens on the phone only for the bot's name: “Maus, continue” or “Maus, what about…”. Side conversations stay private.")}
+      <details class="field" open={Boolean(sp.naturalConversation)}>
+        <summary>Natural conversation (new)</summary>
+        {row("naturalConversation", "Natural conversation on calls", "Replies fit what you said (a quick “okay thanks” gets a few words; a real question gets an answer first), fuller phrases that suit the on-phone voice, short pauses between them, and light tones. Off = calls as before.")}
+        <div class="field">
+          <label>Reply length</label>
+          <div class="seg">
+            {(
+              [
+                ["brief", "Brief"],
+                ["adaptive", "Adaptive"],
+                ["detailed", "Detailed"],
+              ] as const
+            ).map(([k, label]) => (
+              <button class={sp.responseLength === k ? "on" : ""} onClick={() => set({ responseLength: k })} disabled={!sp.naturalConversation}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p class="help">Adaptive: by what you said. Brief: always short. Detailed: longer answers when a question needs it.</p>
+        </div>
+        <div class="field">
+          <label>Expressiveness</label>
+          <div class="seg">
+            {(
+              [
+                ["subtle", "Subtle"],
+                ["balanced", "Balanced"],
+                ["expressive", "Expressive"],
+              ] as const
+            ).map(([k, label]) => (
+              <button class={sp.expressiveness === k ? "on" : ""} onClick={() => set({ expressiveness: k })} disabled={!sp.naturalConversation}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p class="help">How strong tones are. Tones are small changes in speed and pitch added afterwards (the voice itself has no emotion setting). Laughs only on Expressive.</p>
+        </div>
+        {sp.naturalConversation ? row("emotionalDelivery", "Tones", "Warm, gentle, curious, reassuring and so on, where they fit. Off = an even delivery.") : null}
+        {sp.naturalConversation ? row("naturalPauses", "Natural pauses", "A short silence between phrases: a little after a sentence, less after a comma, more at a new topic. Follows “Pause before answering”.") : null}
+      </details>
     </div>
   );
 }

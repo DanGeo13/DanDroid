@@ -68,7 +68,7 @@ export type PlayItem =
 export const REACTIONS = ["mm-hmm", "uh-huh", "hmm", "oh", "right", "yeah", "ah", "laugh", "chuckle", "sigh", "breath"] as const;
 /** Expressive sounds that can be written on their own: {laugh}, {chuckle}, {sigh}, {breath}. */
 const EXPRESSIVE = new Set(["laugh", "chuckle", "sigh", "breath"]);
-const NAMED: Record<string, { rate?: number; pitch?: number }> = {
+export const NAMED: Record<string, { rate?: number; pitch?: number }> = {
   faster: { rate: 1.08 },
   slower: { rate: 0.92 },
   higher: { pitch: 1.05 },
@@ -100,14 +100,26 @@ export function normalizeTags(t: string): string {
   });
 }
 
-export function planPhrase(phrase: string): PlayItem[] {
+/**
+ * Optional hooks (Natural Conversation only; without them nothing changes):
+ * `tone` gives speed/pitch for a cue name (null = ignore the cue, undefined = the usual meaning),
+ * `clip` can drop a sound, `say` rewrites the spoken words (e.g. "e.g." → "for example").
+ */
+export interface PlanHooks {
+  tone?: (name: string) => { rate?: number; pitch?: number } | null | undefined;
+  clip?: (name: string) => boolean;
+  say?: (text: string) => string;
+}
+
+export function planPhrase(phrase: string, hooks: PlanHooks = {}): PlayItem[] {
   phrase = normalizeTags(phrase);
   const out: PlayItem[] = [];
   let rate: number | undefined;
   let pitch: number | undefined;
   let last = 0;
   const pushText = (raw: string) => {
-    const text = pronounce(plainForSpeech(stripCues(raw)));
+    const plain = plainForSpeech(stripCues(raw));
+    const text = pronounce(hooks.say ? hooks.say(plain) : plain);
     if (!/[A-Za-z0-9]/.test(text)) return;
     const prev = out[out.length - 1];
     // Words split only by an ignored cue stay one phrase.
@@ -124,7 +136,7 @@ export function planPhrase(phrase: string): PlayItem[] {
       if (Number.isFinite(ms) && ms > 0) out.push({ kind: "pause", ms: Math.round(clamp(ms, 100, 2000)) });
     } else if (name === "react") {
       const r = REACTIONS.find((x) => x === arg.replace(/[^a-z-]/g, ""));
-      if (r) out.push({ kind: "clip", name: r });
+      if (r && (!hooks.clip || hooks.clip(r))) out.push({ kind: "clip", name: r });
     } else if (name === "rate" || name === "speed") {
       const v = Number(arg);
       if (Number.isFinite(v) && v > 0) rate = Math.round(clamp(v, 0.8, 1.25) * 100) / 100;
@@ -132,10 +144,14 @@ export function planPhrase(phrase: string): PlayItem[] {
       const v = Number(arg);
       if (Number.isFinite(v) && v > 0) pitch = Math.round(clamp(v, 0.85, 1.15) * 100) / 100;
     } else if (EXPRESSIVE.has(name)) {
-      out.push({ kind: "clip", name });
-    } else if (NAMED[name]) {
-      rate = NAMED[name].rate ?? rate;
-      pitch = NAMED[name].pitch ?? pitch;
+      if (!hooks.clip || hooks.clip(name)) out.push({ kind: "clip", name });
+    } else {
+      const t = hooks.tone ? hooks.tone(name) : undefined;
+      const v = t === undefined ? NAMED[name] : t;
+      if (v) {
+        rate = v.rate ?? rate;
+        pitch = v.pitch ?? pitch;
+      }
     }
     // Anything else is ignored: normal speech.
   }
