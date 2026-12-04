@@ -99,7 +99,8 @@ class MainActivity : Activity() {
                 val u = request.url
                 if (u.host == "127.0.0.1" && u.port == MausApp.ENGINE_PORT) return false
                 // Links in chats open in your normal browser.
-                startActivity(Intent(Intent.ACTION_VIEW, u))
+                if (u.scheme == "https" || u.scheme == "http") ExternalBrowser.open(this@MainActivity, u)
+                else startActivity(Intent(Intent.ACTION_VIEW, u))
                 return true
             }
 

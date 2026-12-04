@@ -248,6 +248,7 @@ function AmpReview({ expense, onClose, onOpened }: { expense: Expense; onClose: 
   const path = `payday/expenses/${expense.id}/payment`;
   const [card, setCard] = useState<Card | null>(null);
   const [approved, setApproved] = useState(false);
+  const [details, setDetails] = useState({ payee: "", reference: "", paymentDate: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -272,6 +273,11 @@ function AmpReview({ expense, onClose, onOpened }: { expense: Expense; onClose: 
       if (!status.approved) onClose();
     })} /> : approved ? <>
       <p>Approved. Enter the payment details in My AMP. Come back to confirm it was scheduled or paid.</p>
+      <p>Payee: {details.payee} · Amount: {dollars(expense.amountCents)} · Date: {details.paymentDate}</p>
+      {details.reference ? <p>Reference: {details.reference}</p> : null}
+      <button class="btn secondary" disabled={busy} onClick={() => void run(async () => {
+        await navigator.clipboard.writeText(`Payee: ${details.payee}\nAmount: ${dollars(expense.amountCents)}\nDate: ${details.paymentDate}\nReference: ${details.reference}`);
+      })}>Copy payment details</button>
       <div class="payday-actions">
         <button class="btn" disabled={busy} onClick={() => void run(async () => {
           const { url } = await api<{ url: string }>(`${path}/open`, { body: { dueDate: expense.nextDueDate } });
@@ -288,6 +294,7 @@ function AmpReview({ expense, onClose, onOpened }: { expense: Expense; onClose: 
         const cards = await api<Card[]>("cards");
         const approval = cards.find((item) => item.id === cardId);
         if (!approval) throw new Error("The approval expired. Review the payment again.");
+        setDetails({ payee: String(fields.get("payee") ?? ""), reference: String(fields.get("reference") ?? ""), paymentDate: String(fields.get("paymentDate") ?? "") });
         setCard(approval);
       });
     }}>
