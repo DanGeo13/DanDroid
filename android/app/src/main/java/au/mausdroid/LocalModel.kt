@@ -208,8 +208,44 @@ class LocalModel(private val ctx: Context) {
     }
 
     private fun stopProcess() {
-        proc?.destroy()
+        val p = proc
         proc = null
+        if (p != null) {
+            // Ask it to stop, then make sure it has really gone, so the port is free for the next start.
+            p.destroy()
+            if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly()
+                p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+    }
+
+    /** True if something is already listening on the model runner's port. */
+    private fun portInUse(): Boolean = try {
+        java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", MausApp.LOCAL_MODEL_PORT), 300) }
+        true
+    } catch (e: Exception) { false }
+
+    /**
+     * A runner left over from before (e.g. the engine restarted or the app updated while a model
+     * was on) keeps holding the port, and a new one then can't start. Find our own leftover
+     * runners and stop them. Only touches processes of this app running libllamaserver.so.
+     */
+    private fun clearLeftoverRunners() {
+        if (!portInUse()) return
+        val me = android.os.Process.myPid()
+        File("/proc").listFiles()?.forEach { d ->
+            val pid = d.name.toIntOrNull() ?: return@forEach
+            if (pid == me) return@forEach
+            val cmd = try { File(d, "cmdline").readText() } catch (e: Exception) { return@forEach }
+            if (cmd.contains("libllamaserver.so")) {
+                Log.w(TAG, "stopping leftover model runner $pid")
+                try { android.os.Process.killProcess(pid) } catch (e: Exception) { Log.w(TAG, "couldn't stop $pid", e) }
+            }
+        }
+        // Give the system a moment to free the port.
+        for (i in 0 until 25) { if (!portInUse()) return; Thread.sleep(200) }
+        Log.w(TAG, "port ${MausApp.LOCAL_MODEL_PORT} is still busy")
     }
 
     private fun defaultThreads() = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6)
@@ -218,6 +254,12 @@ class LocalModel(private val ctx: Context) {
         val bin = File(ctx.applicationInfo.nativeLibraryDir, "libllamaserver.so")
         if (!bin.exists()) { lastError = "This app version has no built-in model runner."; wanted = null; return }
         val threads = if (threadsAsked > 0) threadsAsked else defaultThreads()
+        clearLeftoverRunners()
+        if (portInUse()) {
+            lastError = "Something else on the phone is using the model runner's port (${MausApp.LOCAL_MODEL_PORT}). Force-stop DanDroid in Android Settings → Apps, then try again."
+            wanted = null
+            return
+        }
         val pb = ProcessBuilder(
             bin.absolutePath,
             "-m", f.absolutePath,
