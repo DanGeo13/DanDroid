@@ -17,6 +17,7 @@ import * as features from "../features.ts";
 import { coreBlock, updateCore, SECTIONS, type Section } from "../memory-layers/core.ts";
 import { addLink, setKind, KINDS, type Kind } from "../memory-layers/layers.ts";
 import { deep, recall } from "../memory-layers/recall.ts";
+import { readChat, searchChats } from "../shared-context.ts";
 import { createRoutine, deleteRoutine, getRoutine, listRoutines, listRuns, pauseRoutine, resumeRoutine, routineDetails, updateRoutine, type Schedule } from "../routines.ts";
 import { runRoutineNow } from "../scheduler.ts";
 import { describeSchedule } from "../schedule.ts";
@@ -192,6 +193,16 @@ const builtins: Tool[] = [
       const r = await askQuestion(c.bot.id, i.question, i.options, c.signal);
       return r.answer ? `The person answered: ${r.answer}` : "The person did not answer.";
     },
+  },
+  {
+    group: "core",
+    spec: { name: "chat_search", description: "Search the person's chats with ALL their DanDroid bots (yours included) by words: what was said, shared, found or decided, whichever bot or AI answered. Use before saying you don't know about something they mention.", inputSchema: obj({ query: str("Words to look for"), bot: str("Only this bot's chat (name), optional") }, ["query"]) },
+    run: async (_c, i) => searchChats(String(i.query ?? ""), { bot: i.bot ? String(i.bot) : undefined }),
+  },
+  {
+    group: "core",
+    spec: { name: "chat_read", description: "Read the latest messages of a chat with one of the person's bots (e.g. what they discussed with Researcher or Inbox), or older parts of your own chat.", inputSchema: obj({ bot: str("Bot name"), count: { type: "number", description: "How many recent messages (default 30, max 200)" } }, ["bot"]) },
+    run: async (c, i) => readChat(String(i.bot ?? ""), Number(i.count) || 30, c.bot.id),
   },
   {
     group: "core",

@@ -23,8 +23,11 @@ export interface Bot {
   createdAt: string;
   lastMessageAt?: string;
   unread: number;
-  /** Claude Code / Codex conversation to resume. */
+  /** Claude Code / Codex conversation to resume (for the program in `cliSessionSub`; unset = the bot's own AI). */
   cliSession?: string;
+  cliSessionSub?: string;
+  /** Conversations with the other program (e.g. ChatGPT taking over from Claude), by subscription id. */
+  cliSessions?: Record<string, string>;
   alwaysAllow: string[];
   /** Single tools switched off for this bot (bot editor / Settings → Tools). */
   disabledTools?: string[];
@@ -159,7 +162,7 @@ export function setHistory(botId: string, h: Msg[]) {
 export function clearChat(botId: string) {
   msgs(botId).set([]);
   hist(botId).set([]);
-  updateBot(botId, { cliSession: undefined });
+  updateBot(botId, { cliSession: undefined, cliSessionSub: undefined, cliSessions: undefined });
 }
 
 export function lastMessage(botId: string): ChatMessage | undefined {
