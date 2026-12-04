@@ -220,11 +220,23 @@ class LocalModel(private val ctx: Context) {
         }
     }
 
-    /** True if something is already listening on the model runner's port. */
-    private fun portInUse(): Boolean = try {
-        java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", MausApp.LOCAL_MODEL_PORT), 300) }
+    /** The port the runner is using: 8740 normally, or a nearby free one if another app holds 8740. */
+    @Volatile private var port = MausApp.LOCAL_MODEL_PORT
+
+    /** True if something is already listening on that port. */
+    private fun portInUse(at: Int = MausApp.LOCAL_MODEL_PORT): Boolean = try {
+        java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", at), 300) }
         true
     } catch (e: Exception) { false }
+
+    /** True if this app can listen on the port (nothing else has it). */
+    private fun canBind(at: Int): Boolean = try {
+        java.net.ServerSocket().use { it.reuseAddress = true; it.bind(java.net.InetSocketAddress("127.0.0.1", at)) }
+        true
+    } catch (e: Exception) { false }
+
+    /** 8740 if it's free, else the first free port from 8741 to 8760 (another app on the phone may use 8740). */
+    private fun freePort(): Int? = (MausApp.LOCAL_MODEL_PORT..MausApp.LOCAL_MODEL_PORT + 20).firstOrNull { !portInUse(it) && canBind(it) }
 
     /**
      * A runner left over from before (e.g. the engine restarted or the app updated while a model
@@ -234,15 +246,18 @@ class LocalModel(private val ctx: Context) {
     private fun clearLeftoverRunners() {
         if (!portInUse()) return
         val me = android.os.Process.myPid()
+        var stopped = 0
         File("/proc").listFiles()?.forEach { d ->
             val pid = d.name.toIntOrNull() ?: return@forEach
             if (pid == me) return@forEach
             val cmd = try { File(d, "cmdline").readText() } catch (e: Exception) { return@forEach }
             if (cmd.contains("libllamaserver.so")) {
                 Log.w(TAG, "stopping leftover model runner $pid")
+                stopped++
                 try { android.os.Process.killProcess(pid) } catch (e: Exception) { Log.w(TAG, "couldn't stop $pid", e) }
             }
         }
+        if (stopped == 0) return // not ours: launch() picks another port
         // Give the system a moment to free the port.
         for (i in 0 until 25) { if (!portInUse()) return; Thread.sleep(200) }
         Log.w(TAG, "port ${MausApp.LOCAL_MODEL_PORT} is still busy")
@@ -255,16 +270,19 @@ class LocalModel(private val ctx: Context) {
         if (!bin.exists()) { lastError = "This app version has no built-in model runner."; wanted = null; return }
         val threads = if (threadsAsked > 0) threadsAsked else defaultThreads()
         clearLeftoverRunners()
-        if (portInUse()) {
-            lastError = "Something else on the phone is using the model runner's port (${MausApp.LOCAL_MODEL_PORT}). Force-stop DanDroid in Android Settings → Apps, then try again."
+        val at = freePort()
+        if (at == null) {
+            lastError = "Other apps on the phone are using all the model runner's ports (${MausApp.LOCAL_MODEL_PORT}–${MausApp.LOCAL_MODEL_PORT + 20}). Restart the phone, then try again."
             wanted = null
             return
         }
+        if (at != MausApp.LOCAL_MODEL_PORT) Log.w(TAG, "port ${MausApp.LOCAL_MODEL_PORT} is used by another app; using $at")
+        port = at
         val pb = ProcessBuilder(
             bin.absolutePath,
             "-m", f.absolutePath,
             "--host", "127.0.0.1",
-            "--port", MausApp.LOCAL_MODEL_PORT.toString(),
+            "--port", at.toString(),
             "-c", ctxSize.toString(),
             "-t", threads.toString(),
             "--alias", f.name.removeSuffix(".gguf"),
@@ -296,7 +314,7 @@ class LocalModel(private val ctx: Context) {
 
     /** True once llama-server answers its health check (the model is loaded). */
     private fun healthy(): Boolean = try {
-        val c = URL("http://127.0.0.1:${MausApp.LOCAL_MODEL_PORT}/health").openConnection() as HttpURLConnection
+        val c = URL("http://127.0.0.1:$port/health").openConnection() as HttpURLConnection
         c.connectTimeout = 800; c.readTimeout = 800
         val ok = c.responseCode == 200
         c.disconnect()
@@ -318,7 +336,7 @@ class LocalModel(private val ctx: Context) {
             .put("available", File(ctx.applicationInfo.nativeLibraryDir, "libllamaserver.so").exists())
             .put("state", state)
             .put("model", wanted ?: JSONObject.NULL)
-            .put("port", MausApp.LOCAL_MODEL_PORT)
+            .put("port", port)
             .put("contextSize", ctxSize)
             .put("error", lastError ?: JSONObject.NULL)
             .put("models", models)

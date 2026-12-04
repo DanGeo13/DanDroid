@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { fakeModel, startEngine } from "./_engine.mjs";
+import { load } from "./_load.mjs";
 
 async function fakePhone(state = { ready: true }) {
   const server = http.createServer((req, res) => {
@@ -122,4 +123,13 @@ test("phone model first: answers simple things on the phone, passes the rest to 
     own.close();
     ph.close();
   }
+});
+
+test("the runner's address: 8740, or a nearby port when another app holds 8740", async () => {
+  const lm = await load("src/local-model.ts");
+  assert.equal(lm.baseUrlFor(), "http://127.0.0.1:8740/v1");
+  assert.equal(lm.baseUrlFor(8743), "http://127.0.0.1:8743/v1");
+  for (const u of ["http://127.0.0.1:8740/v1", "http://127.0.0.1:8755/v1", "http://127.0.0.1:8760/v1"]) assert.ok(lm.isRunnerUrl(u), u);
+  // Someone's own local server (Ollama, LM Studio) is never treated as the phone's runner.
+  for (const u of ["http://127.0.0.1:11434/v1", "http://192.168.1.5:8740/v1", "http://127.0.0.1:8761/v1", undefined]) assert.ok(!lm.isRunnerUrl(u), String(u));
 });
