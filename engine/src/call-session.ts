@@ -6,9 +6,10 @@ import { currentRunTags, onTurnEnd, sendToBot, stopBot } from "./agent.ts";
 import { getBot } from "./bots.ts";
 import { readMemory } from "./memory.ts";
 import { SPEECH_FALLBACK_NOTICE, say, speakable, voiceParams } from "./voice.ts";
-import { CUE_GUIDE, SPOKEN_STYLE, TOOL_PREAMBLE, beatMs, heardText, interruptionKind, isHoldRequest, planPhrase, silenceFor, toolWords, stripCues, turnFinished, wakeFrom, type PlayItem } from "./speech-style.ts";
+import { beatMs, heardText, interruptionKind, isHoldRequest, planPhrase, silenceFor, toolWords, stripCues, turnFinished, wakeFrom, type PlayItem } from "./speech-style.ts";
 import { callSettings, endCall, getCall } from "./calls.ts";
 import { settings, speechPrefs } from "./settings.ts";
+import { NaturalChunker, callInstruction, conversationKind, naturalHooks, pauseAfter, speakShorthand, type NaturalOpts } from "./natural-speech.ts";
 import { id as newId, sleep } from "./util.ts";
 import { recordVoice, tokensSince } from "./usage-ledger.ts";
 
@@ -328,10 +329,17 @@ async function sayAll(l: Partial<Pick<Live, "note">>, phrases: Phrase[], flush =
   }
 }
 
-export function makePhrase(seq: number, raw: string, cues: boolean): Phrase {
+export function makePhrase(seq: number, raw: string, cues: boolean, natural?: NaturalOpts & { pauseMs?: number }): Phrase {
   const clean = speakable(raw);
-  const items = (cues ? planPhrase(clean) : [{ kind: "speech" as const, text: stripCues(clean) }]).map((it) => ({ ...it, seq }));
-  return { seq, text: stripCues(raw), items };
+  if (!natural) {
+    const items = (cues ? planPhrase(clean) : [{ kind: "speech" as const, text: stripCues(clean) }]).map((it) => ({ ...it, seq }));
+    return { seq, text: stripCues(raw), items };
+  }
+  // Natural Conversation: tones scaled, laughs only on Expressive, shorthand in words, and a short
+  // silence before this phrase where a person would pause (only on the phrase player).
+  const planned: PlayItem[] = cues ? planPhrase(clean, naturalHooks(natural)) : [{ kind: "speech", text: speakShorthand(stripCues(clean)) }];
+  if (cues && natural.naturalPauses && natural.pauseMs && natural.pauseMs >= 60 && planned.length) planned.unshift({ kind: "pause", ms: natural.pauseMs });
+  return { seq, text: stripCues(raw), items: planned.map((it) => ({ ...it, seq })) };
 }
 
 async function speakLine(l: Live, text: string, flush = false) {
@@ -363,14 +371,21 @@ async function waitWhileBusy(l: Live): Promise<"speech" | "idle"> {
 
 function startTurn(l: Live, botId: string, text: string, name: string, note = "") {
   const id = newId("callturn");
+  const sp = speechPrefs();
+  // Natural Conversation (off by default): fuller phrases, pauses between them, reply length by kind of turn.
+  const nat: (NaturalOpts & { kind: ReturnType<typeof conversationKind> }) | undefined = sp.naturalConversation
+    ? { responseLength: sp.responseLength, expressiveness: sp.expressiveness, emotionalDelivery: sp.emotionalDelivery, naturalPauses: sp.naturalPauses, kind: conversationKind(text, [...l.lines].reverse().find((x) => x.who === "maus")?.text ?? "") }
+    : undefined;
   const chunker = new SpeechChunker();
+  const nChunker = new NaturalChunker();
+  let lastBreak: "sentence" | "clause" | "topic" | "none" = "none";
   const turn: Turn = { id, botId, done: false, cancelled: false, spoke: false, line: -1, off: () => {}, phrases: [], muted: false, asked: text, startedAt: Date.now(), working: false };
   turn.timing = { stt: l.lastHeard?.stt, silenceMs: l.lastHeard?.silenceMs, beatMs: Math.max(0, l.beatUntil - turn.startedAt), player: l.player };
   l.turn = turn;
   setPhase(l, "thinking");
-  const speakPiece = (piece: string) => {
+  const speakPiece = (piece: string, pauseMs = 0) => {
     if (turn.cancelled) return;
-    const ph = makePhrase(turn.phrases.length, piece, l.player);
+    const ph = makePhrase(turn.phrases.length, piece, l.player, nat && { ...nat, pauseMs: turn.phrases.length ? pauseMs : 0 });
     if (!ph.text && !ph.items.length) return;
     turn.phrases.push(ph);
     if (ph.text) {
@@ -394,6 +409,11 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     else if (ph.seq === 0) recordTurnTiming(turn);
   };
   let earlyTimer: NodeJS.Timeout | null = null;
+  let idleTimer: NodeJS.Timeout | null = null;
+  const speakNatural = (p: { text: string; after: "sentence" | "clause" | "topic" | "none" }) => {
+    speakPiece(p.text, pauseAfter(lastBreak, sp.beat));
+    lastBreak = p.after;
+  };
   const unsub = subscribe((e) => {
     if (turn.cancelled || e.botId !== botId || !currentRunTags(botId).includes(id)) return;
     // The tool it's using, for progress updates ("still checking your calendar…").
@@ -401,6 +421,20 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     if (e.type === "message" && msg?.role === "tool") turn.tool = String(msg.tool?.name ?? "");
     if (e.type !== "message.delta") return;
     if (turn.timing && turn.timing.firstTokenAt === undefined && e.delta) turn.timing.firstTokenAt = Date.now();
+    if (nat) {
+      for (const p of nChunker.push(String(e.delta ?? ""))) speakNatural(p);
+      // Fuller first phrase, but never a long silence: after ~900 ms say what's there.
+      if (!turn.spoke && !earlyTimer) earlyTimer = setTimeout(() => {
+        if (turn.spoke || turn.cancelled) return;
+        for (const p of nChunker.early()) speakNatural(p);
+      }, Number(process.env.MAUSDROID_NATURAL_EARLY_MS ?? 900));
+      // The stream paused (a tool, a slow model): say finished sentences that were waiting to be joined.
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (!turn.cancelled && !turn.done) for (const p of nChunker.idle()) speakNatural(p);
+      }, 700);
+      return;
+    }
     for (const piece of chunker.push(String(e.delta ?? ""))) speakPiece(piece);
     // Start talking after the first few words, even before a comma or full stop arrives.
     if (!turn.spoke && !earlyTimer) earlyTimer = setTimeout(() => {
@@ -437,13 +471,21 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     turn.done = true;
     turn.off();
     if (turn.cancelled) return;
-    const rest = chunker.flush();
-    if (rest) speakPiece(rest);
+    if (nat) for (const p of nChunker.flush()) speakNatural(p);
+    else {
+      const rest = chunker.flush();
+      if (rest) speakPiece(rest);
+    }
     // A reply that didn't stream (some AIs) is spoken in phrases.
     if (!turn.spoke) {
       const whole = reply?.trim() || (info?.failed ? "Sorry, something went wrong there." : "Done.");
-      const c = new SpeechChunker();
-      for (const p of [...c.push(`${whole}\n`), c.flush()].filter(Boolean)) speakPiece(p);
+      if (nat) {
+        const c = new NaturalChunker();
+        for (const p of [...c.push(`${whole}\n`), ...c.flush()]) speakNatural(p);
+      } else {
+        const c = new SpeechChunker();
+        for (const p of [...c.push(`${whole}\n`), c.flush()].filter(Boolean)) speakPiece(p);
+      }
     }
   });
   const timer = setTimeout(() => {
@@ -461,8 +503,9 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     clearTimeout(firstProgress);
     if (progress) clearInterval(progress);
     if (earlyTimer) clearTimeout(earlyTimer);
+    if (idleTimer) clearTimeout(idleTimer);
   };
-  sendToBot(botId, text, "call", [], id, `(Said aloud during a phone call with ${name || "you"}. Reply like natural spoken conversation: start with the answer in a short first sentence, one to three short sentences in all.${note ? `\n${note}` : ""}\n${TOOL_PREAMBLE}\n${SPOKEN_STYLE}${l.player ? `\n${CUE_GUIDE}` : ""})`);
+  sendToBot(botId, text, "call", [], id, callInstruction(name, note, l.player, nat));
 }
 
 /** A short aside ("let me check", "still looking…"): spoken, shown, not part of the reply. */

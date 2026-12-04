@@ -85,8 +85,18 @@ export interface SpeechPrefs {
   delegate: boolean;
   /** Every bot writes and speaks like a warm, direct person (Humanizer + behuman). */
   humanStyle: boolean;
+  /** Calls: Natural Conversation (spoken style v2, reply length by kind of turn, fuller phrases, pauses, tones). Off = calls exactly as before. */
+  naturalConversation: boolean;
+  /** Natural Conversation: how long replies are. Adaptive = by what you said. */
+  responseLength: "brief" | "adaptive" | "detailed";
+  /** Natural Conversation: how strong tones are (small speed/pitch changes). Laughs only on Expressive. */
+  expressiveness: "subtle" | "balanced" | "expressive";
+  /** Natural Conversation: tones such as warm, gentle, curious. Off = even delivery. */
+  emotionalDelivery: boolean;
+  /** Natural Conversation: short silences between phrases (sentence, clause, new topic). */
+  naturalPauses: boolean;
 }
-export const SPEECH_DEFAULTS: SpeechPrefs = { natural: true, reactions: true, smartWaiting: true, beat: "normal", interruptByVoice: true, holdByVoice: true, delegate: true, humanStyle: true };
+export const SPEECH_DEFAULTS: SpeechPrefs = { natural: true, reactions: true, smartWaiting: true, beat: "normal", interruptByVoice: true, holdByVoice: true, delegate: true, humanStyle: true, naturalConversation: false, responseLength: "adaptive", expressiveness: "balanced", emotionalDelivery: true, naturalPauses: true };
 export const speechPrefs = (): SpeechPrefs => ({ ...SPEECH_DEFAULTS, ...(settings().voice.speech ?? {}) });
 
 const settingsFile = collection<Settings>("settings", {

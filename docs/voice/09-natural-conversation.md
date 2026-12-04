@@ -190,6 +190,24 @@ Every switch is logged and shown ("answered by Claude: long report"). There's no
 
 ---
 
+## Progress
+
+### Stage B: built (engine only, off by default)
+
+Switch: Settings → Voice → Natural speech → **Natural conversation (new)**. Off = calls exactly as before (tests hold the call instruction to the old wording, and `planPhrase` without options to its old output).
+
+| # | Status | What was built |
+|---|---|---|
+| B1 | Done | `SPOKEN_STYLE_V2` (`engine/src/natural-speech.ts`): the old rules plus no invention, don't re-explain, no stock acknowledgements, plain Australian-friendly English, honest uncertainty, personality kept. |
+| B2 | Done | `conversationKind()` sorts a turn into 11 kinds using patterns (no AI call). "Yeah, exactly" after DanDroid's question = an answer. `replyGuide()` replaces the fixed "one to three short sentences" with a hint per kind, adjusted by **Reply length** (brief / adaptive / detailed), plus a tone suggestion when the phrase player is on. |
+| B3 | Mostly done | `NaturalChunker`: first phrase waits for about 8 words and a full clause, later short sentences are joined (up to 32 words), abbreviations ("e.g.", "Dr.") don't end a sentence, cues are never split. Fallbacks: after 900 ms with nothing said, it speaks what's there; when the stream pauses for 700 ms, finished sentences are spoken. Pauses before each phrase: 300 ms after a sentence, 120 ms after a clause, 500 ms at a paragraph break, ×0.75 Quick / ×1.3 Relaxed. "e.g.", "i.e.", "etc.", "&", "%", "vs" are said in words (the transcript keeps the original). **Not done:** spoken numbers, times and money ("9:30", "$12.50"). Kokoro's own text front end may already handle them, so this waits for the Stage E listening test rather than guessing. |
+| B4 | Done | Tones curious, thoughtful, reassuring, playful, concerned, calm, neutral added. These and the older four are scaled by **Expressiveness** (Subtle ×0.5, Balanced ×1, Expressive ×1.4 of the change). **Post-processing only:** a small change of speed and pitch. Kokoro has no emotion input. **Tones** off = even delivery (pace cues still work). |
+| B5 | Done | `{laugh}`/`{chuckle}` are dropped unless Expressiveness is Expressive, and the AI is told "no laughing" otherwise. Sighs and breaths are unchanged; listening sounds are still rationed. |
+| B6 | Done (part) | Settings: `naturalConversation` (off), `responseLength`, `expressiveness`, `emotionalDelivery`, `naturalPauses`. Collapsible section in Voice. "Intelligent turn detection" and "adaptive interruptions" come with Stage C/D, when they do something; no dead switches. |
+| B7 | Done | `engine/test/conversation-eval.test.mjs`: 24 turn-reading scenarios plus 19 checks on reply hints, the flags-off instruction, chunking, pauses, shorthand and tones. Also an end-to-end call test in `call-voice.test.mjs` with the setting on (fake phone and fake AI). **All simulated:** no phone or listening results yet. |
+
+**Limits (honest):** the turn reading is pattern-based and will sometimes guess wrong; a wrong guess only changes the length hint. Fuller first phrases can make the first sound a little later with a slow AI; the 900 ms fallback caps that. No phone timings have been measured yet; Stage E does that.
+
 ## 7. Approvals needed
 
 1. The plan and order: B → C → D → E, with phone-model-first alongside B.
