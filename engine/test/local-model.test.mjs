@@ -18,7 +18,7 @@ async function fakePhone() {
       if (req.url === "/secret/decrypt") return send({ plain: Buffer.from(body.cipher, "base64").toString() });
       if (req.url.startsWith("/local-model/")) st.calls.push([req.url, body]);
       if (req.url === "/local-model/status")
-        return send({ available: true, state: st.running ? "ready" : "off", model: st.running, error: null, models: st.models.map((name) => ({ name, size: 1_800_000_000 })), ramTotal: 12e9, ramFree: 6e9, storageFree: 50e9, download: st.download, downloadError: null });
+        return send({ available: true, state: st.running ? "ready" : "off", model: st.running, error: null, models: st.models.map((name) => ({ name, size: 1_800_000_000 })), ramTotal: 12e9, ramFree: 6e9, storageFree: 50e9, download: st.download, downloadError: null, ...(st.port ? { port: st.port } : {}) });
       if (req.url === "/local-model/download") return st.models.push(body.name), send({ ok: true });
       if (req.url === "/local-model/import") return st.models.push("FromLaptop-Q4_K_M.gguf"), send({ ok: true, name: "FromLaptop-Q4_K_M.gguf" });
       if (req.url === "/local-model/start") return (st.running = body.name), send({ ok: true });
@@ -72,6 +72,14 @@ test("local model: catalog download, custom Hugging Face link, start makes it th
     assert.equal(local.defaultModel, "Qwen3-1.7B-Q8_0");
     assert.equal(local.enabled, true);
     assert.equal((await e.call("/api/local-model")).data.autoStart, true, "comes back after a restart");
+
+    // Another app took 8740, so the phone's runner moved to 8743: the Local provider follows it.
+    ph.st.port = 8743;
+    await e.call("/api/local-model");
+    assert.equal((await e.call("/api/settings")).data.providers.find((p) => p.id === "local").baseUrl, "http://127.0.0.1:8743/v1");
+    ph.st.port = 8740;
+    await e.call("/api/local-model");
+    assert.equal((await e.call("/api/settings")).data.providers.find((p) => p.id === "local").baseUrl, "http://127.0.0.1:8740/v1");
 
     await e.call("/api/local-model/stop", "POST", {});
     assert.equal(ph.st.running, null);

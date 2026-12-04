@@ -8,6 +8,10 @@ import { settings, updateSettings } from "./settings.ts";
 
 export const LOCAL_PORT = 8740;
 export const LOCAL_BASE_URL = `http://127.0.0.1:${LOCAL_PORT}/v1`;
+/** The runner's address. It's normally 8740; the app picks a nearby free port if another app holds 8740. */
+export const baseUrlFor = (port?: number) => `http://127.0.0.1:${port && port > 0 ? port : LOCAL_PORT}/v1`;
+/** True for an address of DanDroid's own runner (8740–8760 on this phone). */
+export const isRunnerUrl = (url: string | undefined) => /^http:\/\/127\.0\.0\.1:87(?:[4-5]\d|60)\/v1\/?$/.test(url ?? "");
 
 export interface CatalogModel {
   id: string;
@@ -71,6 +75,8 @@ export type LocalStatus = {
   storageFree?: number;
   download: { name: string; done: number; total: number } | null;
   downloadError: string | null;
+  /** The port the runner is on (newer apps). */
+  port?: number;
 };
 
 export async function status(): Promise<LocalStatus & { catalog: CatalogModel[]; autoStart: boolean; contextSize: number }> {
@@ -78,7 +84,9 @@ export async function status(): Promise<LocalStatus & { catalog: CatalogModel[];
   const base = { catalog: CATALOG, autoStart: Boolean(pref.autoStart), contextSize: pref.contextSize ?? 4096 };
   if (!bridgeAvailable()) return { ...base, available: false, state: "unavailable", model: null, error: "Needs the Android app.", models: [], download: null, downloadError: null };
   try {
-    return { ...base, ...(await bridge<LocalStatus>("/local-model/status")) };
+    const st = await bridge<LocalStatus>("/local-model/status");
+    syncPort(st.port);
+    return { ...base, ...st };
   } catch (e) {
     // Older app versions don't have the model runner yet.
     return { ...base, available: false, state: "unavailable", model: null, error: /unknown \/local-model/.test(String(e)) ? "Update the DanDroid app to get the on-phone model." : (e as Error).message, models: [], download: null, downloadError: null };
@@ -98,13 +106,25 @@ export async function importFile(uri: string) {
   return bridge<{ ok: boolean; name: string; already?: boolean }>("/local-model/import", { uri });
 }
 
+/** Keeps the "Local" provider pointed at the port the runner is really on (it can change if another app takes 8740). */
+function syncPort(port?: number) {
+  if (!port) return;
+  const want = baseUrlFor(port);
+  const p = settings().providers.find((x) => x.id === "local");
+  if (!p || p.baseUrl === want || !isRunnerUrl(p.baseUrl)) return;
+  updateSettings((s) => {
+    const q = s.providers.find((x) => x.id === "local");
+    if (q && isRunnerUrl(q.baseUrl)) q.baseUrl = want;
+  });
+}
+
 /** Points the "Local" provider at the phone's model (keeps any other local endpoint you set up as a custom provider). */
-export function useAsProvider(model: string) {
+export function useAsProvider(model: string, port?: number) {
   const alias = model.replace(/\.gguf$/, "");
   updateSettings((s) => {
     const p = s.providers.find((x) => x.id === "local");
     if (!p) return;
-    p.baseUrl = LOCAL_BASE_URL;
+    p.baseUrl = baseUrlFor(port);
     p.defaultModel = alias;
     p.models = [alias];
     p.enabled = true;
@@ -123,7 +143,8 @@ export async function start(name?: string, contextSize?: number) {
   updateSettings((s) => {
     s.localModel = { ...(s.localModel ?? {}), model, contextSize: ctx, autoStart: true };
   });
-  return useAsProvider(model);
+  const port = await bridge<LocalStatus>("/local-model/status").then((st) => st.port).catch(() => undefined);
+  return useAsProvider(model, port);
 }
 
 export async function stop() {

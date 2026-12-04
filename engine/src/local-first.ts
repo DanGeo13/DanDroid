@@ -8,6 +8,7 @@
  * No second AI pass and no extra cost: escalation uses the AIs already set up. Every decision is logged (never the words).
  * Calls use it only when "also for calls" is on (the phone model can be slow to start talking).
  */
+import { isRunnerUrl } from "./local-model.ts";
 import { classify } from "./model-router.ts";
 import { collection } from "./store.ts";
 import { settings, type ProviderConfig } from "./settings.ts";
@@ -53,8 +54,9 @@ export function phoneProvider(): ProviderConfig | undefined {
   const s = settings();
   const p = s.providers.find((x) => x.id === LOCAL_ID);
   // (Tests point it at a stand-in model.)
-  const at = process.env.MAUSDROID_PHONE_MODEL_URL || "127.0.0.1:8740";
-  return p?.enabled && s.localModel?.model && (p.baseUrl ?? "").includes(at) ? p : undefined;
+  const at = process.env.MAUSDROID_PHONE_MODEL_URL;
+  const ours = at ? (p?.baseUrl ?? "").includes(at) : isRunnerUrl(p?.baseUrl);
+  return p?.enabled && s.localModel?.model && ours ? p : undefined;
 }
 
 /** Decides who answers this request. Pure: the caller supplies readiness and sizes. */
