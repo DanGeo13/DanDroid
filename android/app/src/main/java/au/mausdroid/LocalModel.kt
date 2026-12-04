@@ -26,12 +26,10 @@ class LocalModel(private val ctx: Context) {
     }
 
     private val dir = File(ctx.filesDir, "models").apply { mkdirs() }
-    @Volatile private var proc: Process? = null
-    @Volatile private var wanted: String? = null
-    @Volatile private var lastError: String? = null
-    @Volatile private var restarts = 0
-    @Volatile private var ctxSize = 4096
-    private val logTail = ArrayDeque<String>()
+    /** The chat model (the "Local" provider) and the decision model (Decision-4B), each its own llama-server and port. */
+    private val chat = Runner("chat", MausApp.LOCAL_MODEL_PORT)
+    private val decision = Runner("decision", MausApp.LOCAL_MODEL_PORT + 30)
+    private fun runner(slot: String?) = if (slot == "decision") decision else chat
 
     // One download at a time.
     @Volatile private var dlName: String? = null
@@ -181,50 +179,26 @@ class LocalModel(private val ctx: Context) {
     }
 
     fun delete(name: String): JSONObject {
-        if (wanted == name) stop()
+        for (r in listOf(chat, decision)) if (r.wanted == name) r.stop()
         file(name).delete()
         File(file(name).path + ".part").delete()
         return JSONObject().put("ok", true)
     }
 
-    @Synchronized
-    fun start(name: String, context: Int, threads: Int): JSONObject {
+    fun start(name: String, context: Int, threads: Int, slot: String? = null, lowMemory: Boolean = false): JSONObject {
         val f = file(name)
         require(f.isFile) { "Download $name first." }
-        ctxSize = context.coerceIn(512, 32768)
-        wanted = name
-        restarts = 0
-        lastError = null
-        stopProcess()
-        launch(f, threads)
+        runner(slot).start(f, context, threads, lowMemory)
         return JSONObject().put("ok", true)
     }
 
-    @Synchronized
-    fun stop(): JSONObject {
-        wanted = null
-        stopProcess()
+    fun stop(slot: String? = null): JSONObject {
+        runner(slot).stop()
         return JSONObject().put("ok", true)
     }
-
-    private fun stopProcess() {
-        val p = proc
-        proc = null
-        if (p != null) {
-            // Ask it to stop, then make sure it has really gone, so the port is free for the next start.
-            p.destroy()
-            if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
-                p.destroyForcibly()
-                p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
-            }
-        }
-    }
-
-    /** The port the runner is using: 8740 normally, or a nearby free one if another app holds 8740. */
-    @Volatile private var port = MausApp.LOCAL_MODEL_PORT
 
     /** True if something is already listening on that port. */
-    private fun portInUse(at: Int = MausApp.LOCAL_MODEL_PORT): Boolean = try {
+    private fun portInUse(at: Int): Boolean = try {
         java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", at), 300) }
         true
     } catch (e: Exception) { false }
@@ -235,115 +209,231 @@ class LocalModel(private val ctx: Context) {
         true
     } catch (e: Exception) { false }
 
-    /** 8740 if it's free, else the first free port from 8741 to 8760 (another app on the phone may use 8740). */
-    private fun freePort(): Int? = (MausApp.LOCAL_MODEL_PORT..MausApp.LOCAL_MODEL_PORT + 20).firstOrNull { !portInUse(it) && canBind(it) }
-
-    /**
-     * A runner left over from before (e.g. the engine restarted or the app updated while a model
-     * was on) keeps holding the port, and a new one then can't start. Find our own leftover
-     * runners and stop them. Only touches processes of this app running libllamaserver.so.
-     */
-    private fun clearLeftoverRunners() {
-        if (!portInUse()) return
-        val me = android.os.Process.myPid()
-        var stopped = 0
-        File("/proc").listFiles()?.forEach { d ->
-            val pid = d.name.toIntOrNull() ?: return@forEach
-            if (pid == me) return@forEach
-            val cmd = try { File(d, "cmdline").readText() } catch (e: Exception) { return@forEach }
-            if (cmd.contains("libllamaserver.so")) {
-                Log.w(TAG, "stopping leftover model runner $pid")
-                stopped++
-                try { android.os.Process.killProcess(pid) } catch (e: Exception) { Log.w(TAG, "couldn't stop $pid", e) }
-            }
-        }
-        if (stopped == 0) return // not ours: launch() picks another port
-        // Give the system a moment to free the port.
-        for (i in 0 until 25) { if (!portInUse()) return; Thread.sleep(200) }
-        Log.w(TAG, "port ${MausApp.LOCAL_MODEL_PORT} is still busy")
-    }
-
     private fun defaultThreads() = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6)
 
-    private fun launch(f: File, threadsAsked: Int) {
-        val bin = File(ctx.applicationInfo.nativeLibraryDir, "libllamaserver.so")
-        if (!bin.exists()) { lastError = "This app version has no built-in model runner."; wanted = null; return }
-        val threads = if (threadsAsked > 0) threadsAsked else defaultThreads()
-        clearLeftoverRunners()
-        val at = freePort()
-        if (at == null) {
-            lastError = "Other apps on the phone are using all the model runner's ports (${MausApp.LOCAL_MODEL_PORT}–${MausApp.LOCAL_MODEL_PORT + 20}). Restart the phone, then try again."
-            wanted = null
-            return
+    /**
+     * One llama-server: its model, port (base, or the next free one up to base + 20 if another app holds it),
+     * restarts after a crash (3 times), and a short log tail. Nothing runs until started.
+     */
+    private inner class Runner(val slot: String, val basePort: Int) {
+        @Volatile var proc: Process? = null
+        @Volatile var wanted: String? = null
+        @Volatile var lastError: String? = null
+        @Volatile var restarts = 0
+        @Volatile var ctxSize = 4096
+        @Volatile var port = basePort
+        @Volatile var startedAt = 0L
+        /** Read weights straight from the file instead of a repacked copy in memory (desktop test: 3 GB → 0.2 GB working memory, about 5% slower). */
+        @Volatile var noRepack = false
+        val logTail = ArrayDeque<String>()
+
+        @Synchronized
+        fun start(f: File, context: Int, threads: Int, lowMemory: Boolean) {
+            ctxSize = context.coerceIn(512, 32768)
+            noRepack = lowMemory
+            wanted = f.name
+            restarts = 0
+            lastError = null
+            stopProcess()
+            launch(f, threads)
         }
-        if (at != MausApp.LOCAL_MODEL_PORT) Log.w(TAG, "port ${MausApp.LOCAL_MODEL_PORT} is used by another app; using $at")
-        port = at
-        val pb = ProcessBuilder(
-            bin.absolutePath,
-            "-m", f.absolutePath,
-            "--host", "127.0.0.1",
-            "--port", at.toString(),
-            "-c", ctxSize.toString(),
-            "-t", threads.toString(),
-            "--alias", f.name.removeSuffix(".gguf"),
-            "--jinja",
-            "--no-webui",
-        ).redirectErrorStream(true)
-        pb.environment()["HOME"] = dir.absolutePath
-        pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
-        val p = pb.start()
-        proc = p
-        Thread {
-            p.inputStream.bufferedReader().forEachLine { line ->
-                Log.i(TAG, line)
-                synchronized(logTail) { logTail.addLast(line.take(300)); while (logTail.size > 40) logTail.removeFirst() }
+
+        @Synchronized
+        fun stop() {
+            wanted = null
+            stopProcess()
+        }
+
+        private fun stopProcess() {
+            val p = proc
+            proc = null
+            if (p != null) {
+                // Ask it to stop, then make sure it has really gone, so the port is free for the next start.
+                p.destroy()
+                if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                    p.destroyForcibly()
+                    p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+                }
             }
-            val code = p.waitFor()
-            Log.w(TAG, "llama-server exited with $code")
-            if (proc === p) {
-                lastError = "The model runner stopped (code $code). " + synchronized(logTail) { logTail.takeLast(3).joinToString(" | ") }
-                // Restart a few times while it's switched on (e.g. after the system killed it), then give up.
-                if (wanted == f.name && restarts < 3) {
-                    restarts++
-                    Thread.sleep(3000)
-                    synchronized(this) { if (wanted == f.name && proc === p) launch(f, threadsAsked) }
-                } else if (proc === p) proc = null
+        }
+
+        private fun ports() = basePort..basePort + 20
+
+        /**
+         * A runner of this slot left over from before (the engine restarted or the app updated while a model was on)
+         * keeps holding a port. Stop those: only this app's libllamaserver.so processes started on this slot's ports,
+         * so the other slot's runner is never touched.
+         */
+        private fun clearLeftovers() {
+            if (ports().none { portInUse(it) }) return
+            val me = android.os.Process.myPid()
+            var stopped = 0
+            File("/proc").listFiles()?.forEach { d ->
+                val pid = d.name.toIntOrNull() ?: return@forEach
+                if (pid == me) return@forEach
+                val args = try { File(d, "cmdline").readText().split('\u0000') } catch (e: Exception) { return@forEach }
+                if (args.none { it.endsWith("libllamaserver.so") }) return@forEach
+                val at = args.indexOf("--port").takeIf { it >= 0 }?.let { args.getOrNull(it + 1)?.toIntOrNull() } ?: return@forEach
+                if (at in ports()) {
+                    Log.w(TAG, "stopping leftover $slot runner $pid")
+                    stopped++
+                    try { android.os.Process.killProcess(pid) } catch (e: Exception) { Log.w(TAG, "couldn't stop $pid", e) }
+                }
             }
-        }.apply { isDaemon = true }.start()
+            if (stopped == 0) return
+            for (i in 0 until 25) { if (!portInUse(basePort)) return; Thread.sleep(200) }
+        }
+
+        private fun freePort(): Int? = ports().firstOrNull { !portInUse(it) && canBind(it) }
+
+        fun launch(f: File, threadsAsked: Int) {
+            val bin = File(ctx.applicationInfo.nativeLibraryDir, "libllamaserver.so")
+            if (!bin.exists()) { lastError = "This app version has no built-in model runner."; wanted = null; return }
+            val threads = if (threadsAsked > 0) threadsAsked else defaultThreads()
+            clearLeftovers()
+            val at = freePort()
+            if (at == null) {
+                lastError = "Other apps on the phone are using all the model runner's ports (${basePort}–${basePort + 20}). Restart the phone, then try again."
+                wanted = null
+                return
+            }
+            if (at != basePort) Log.w(TAG, "port $basePort is used by another app; $slot runner uses $at")
+            port = at
+            val pb = ProcessBuilder(
+                bin.absolutePath,
+                "-m", f.absolutePath,
+                "--host", "127.0.0.1",
+                "--port", at.toString(),
+                "-c", ctxSize.toString(),
+                "-t", threads.toString(),
+                "--alias", f.name.removeSuffix(".gguf"),
+                "--jinja",
+                "--no-webui",
+                // One request at a time, and a bounded prompt cache: llama.cpp's default (4 slots, an 8 GB prompt
+                // cache) grew to 13 GB in a desktop test with a Qwen3.5 model (about 156 MB per cached prompt).
+                "-np", "1",
+                "--cache-ram", if (slot == "decision") "0" else "1024",
+                *(if (noRepack) arrayOf("--no-repack") else emptyArray()),
+            ).redirectErrorStream(true)
+            pb.environment()["HOME"] = dir.absolutePath
+            pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
+            val p = pb.start()
+            proc = p
+            startedAt = System.currentTimeMillis()
+            Thread {
+                p.inputStream.bufferedReader().forEachLine { line ->
+                    Log.i(TAG, "[$slot] $line")
+                    synchronized(logTail) { logTail.addLast(line.take(300)); while (logTail.size > 40) logTail.removeFirst() }
+                }
+                val code = p.waitFor()
+                Log.w(TAG, "$slot llama-server exited with $code")
+                if (proc === p) {
+                    lastError = "The model runner stopped (code $code). " + synchronized(logTail) { logTail.takeLast(3).joinToString(" | ") }
+                    // Restart a few times while it's switched on (e.g. after the system killed it), then give up.
+                    if (wanted == f.name && restarts < 3) {
+                        restarts++
+                        Thread.sleep(3000)
+                        synchronized(this) { if (wanted == f.name && proc === p) launch(f, threadsAsked) }
+                    } else if (proc === p) proc = null
+                }
+            }.apply { isDaemon = true }.start()
+        }
+
+        /** True once llama-server answers its health check (the model is loaded). */
+        private fun healthy(): Boolean = try {
+            val c = URL("http://127.0.0.1:$port/health").openConnection() as HttpURLConnection
+            c.connectTimeout = 800; c.readTimeout = 800
+            val ok = c.responseCode == 200
+            c.disconnect()
+            ok
+        } catch (e: Exception) { false }
+
+        fun status(): JSONObject {
+            val running = proc?.isAlive == true
+            val state = when {
+                wanted == null -> "off"
+                running && healthy() -> "ready"
+                running -> "loading"
+                else -> "stopped"
+            }
+            return JSONObject()
+                .put("state", state)
+                .put("model", wanted ?: JSONObject.NULL)
+                .put("port", port)
+                .put("contextSize", ctxSize)
+                .put("error", lastError ?: JSONObject.NULL)
+                .put("startedAt", if (running) startedAt else 0)
+                .put("lowMemory", noRepack)
+        }
     }
 
-    /** True once llama-server answers its health check (the model is loaded). */
-    private fun healthy(): Boolean = try {
-        val c = URL("http://127.0.0.1:$port/health").openConnection() as HttpURLConnection
-        c.connectTimeout = 800; c.readTimeout = 800
-        val ok = c.responseCode == 200
-        c.disconnect()
-        ok
-    } catch (e: Exception) { false }
+    /** Phone state that decides whether background AI work should wait: battery, charging, temperature (Android 10+). */
+    private fun deviceState(): JSONObject {
+        val o = JSONObject()
+        try {
+            val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+            o.put("batteryPct", bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY))
+            o.put("charging", bm.isCharging)
+        } catch (e: Exception) { }
+        try {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (android.os.Build.VERSION.SDK_INT >= 29) o.put("thermalStatus", pm.currentThermalStatus) // 0 none … 6 shutdown
+            o.put("powerSave", pm.isPowerSaveMode)
+        } catch (e: Exception) { }
+        return o
+    }
 
     fun status(): JSONObject {
         val mem = ActivityManager.MemoryInfo().also { (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
         val models = JSONArray()
         dir.listFiles()?.filter { it.name.endsWith(".gguf") }?.sortedBy { it.name }?.forEach { models.put(JSONObject().put("name", it.name).put("size", it.length())) }
-        val running = proc?.isAlive == true
-        val state = when {
-            wanted == null -> "off"
-            running && healthy() -> "ready"
-            running -> "loading"
-            else -> "stopped"
-        }
-        return JSONObject()
+        val c = chat.status()
+        // The chat runner's fields stay at the top level (older engines read them there).
+        val out = JSONObject()
             .put("available", File(ctx.applicationInfo.nativeLibraryDir, "libllamaserver.so").exists())
-            .put("state", state)
-            .put("model", wanted ?: JSONObject.NULL)
-            .put("port", port)
-            .put("contextSize", ctxSize)
-            .put("error", lastError ?: JSONObject.NULL)
             .put("models", models)
             .put("ramTotal", mem.totalMem)
             .put("ramFree", mem.availMem)
+            .put("lowMemory", mem.lowMemory)
             .put("storageFree", dir.usableSpace)
             .put("download", dlName?.let { JSONObject().put("name", it).put("done", dlDone).put("total", dlTotal) } ?: JSONObject.NULL)
             .put("downloadError", dlError ?: JSONObject.NULL)
+            .put("decision", decision.status())
+            .put("device", deviceState())
+            .put("slots", true)
+        for (k in c.keys()) out.put(k, c.get(k))
+        return out
+    }
+
+    // ---------------- The AIModels folder (one folder, granted once through Android's folder picker) ----------------
+
+    /**
+     * The .gguf files in the folder the person granted (a tree link from ACTION_OPEN_DOCUMENT_TREE, kept by the engine;
+     * the app holds a lasting read grant for it), with name, size and a link to import, or why it can't be read.
+     */
+    fun folderList(tree: String?): JSONObject {
+        if (tree.isNullOrBlank()) return JSONObject().put("granted", false).put("files", JSONArray())
+        require(tree.startsWith("content://")) { "Choose the folder with the phone's folder picker." }
+        val out = JSONArray()
+        try {
+            val t = android.net.Uri.parse(tree)
+            val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(t, android.provider.DocumentsContract.getTreeDocumentId(t))
+            ctx.contentResolver.query(children, arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE,
+            ), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(1) ?: continue
+                    if (!name.endsWith(".gguf", ignoreCase = true)) continue
+                    val doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(t, c.getString(0))
+                    out.put(JSONObject().put("name", name).put("size", if (c.isNull(2)) -1 else c.getLong(2)).put("uri", doc.toString()))
+                }
+            }
+        } catch (e: Exception) {
+            return JSONObject().put("granted", true).put("files", out).put("error", "Couldn't read the folder: ${e.message}. Choose it again.")
+        }
+        val label = android.net.Uri.decode(tree.substringAfterLast("/")).substringAfter(":", "")
+        return JSONObject().put("granted", true).put("folder", label).put("files", out)
     }
 }

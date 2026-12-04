@@ -53,7 +53,9 @@ export interface Settings {
   website: { relayUrl?: string; deviceId?: string; enabled: boolean };
   tailscale: { enabled: boolean; hostname: string };
   /** The on-phone AI model (local-model.ts): which file, its context size, and whether to start it with DanDroid. */
-  localModel?: { model?: string; contextSize?: number; autoStart?: boolean };
+  localModel?: { model?: string; contextSize?: number; autoStart?: boolean; /** The AIModels folder the person granted (a content:// tree link). */ folder?: string };
+  /** Decision Intelligence (decision/manager.ts): the Decision-4B model and how it may run. See DECISION_DEFAULTS. */
+  decision?: Partial<import("./decision/manager.ts").DecisionPrefs>;
   /** Phone model first (local-first.ts): on by default; "calls" also uses it in voice calls. */
   localFirst?: { on?: boolean; calls?: boolean };
   onboardingDone: boolean;
