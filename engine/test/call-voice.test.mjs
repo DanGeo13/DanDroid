@@ -593,3 +593,39 @@ test("call: with on-device listening, silence never starts the recognizer; quiet
     await done();
   }
 });
+
+test("call: Natural Conversation on — fuller phrases, pauses between them, reply length by kind, laughs only on Expressive", async () => {
+  const { ph, e, asked, done } = await callWith((last) => {
+    if (last.includes("beach")) return { chunks: ["{laugh} Sure.", " {warm}It's sunny and about twenty-four degrees.", " Light winds.", " No rain until Friday, so it's good beach weather.", "\n\nSeparately,", " your dentist moved to Thursday at 10."], chunkDelay: 40 };
+    return { text: "ok" };
+  });
+  try {
+    await e.call("/api/settings/voice", "PUT", { speech: { naturalConversation: true, expressiveness: "balanced", responseLength: "adaptive" } });
+    assert.equal((await e.call("/api/settings")).data.voice.speech.naturalConversation, true);
+    ph.st.heard.push("What's the weather like for the beach tomorrow?");
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => ph.st.enq.filter((q) => q.turn?.startsWith("callturn")).flatMap((q) => q.items).some((i) => /Thursday/.test(i.text ?? "")), "reply queued", 15000);
+    const items = ph.st.enq.filter((q) => q.turn?.startsWith("callturn")).flatMap((q) => q.items);
+    // Fuller phrases: the short sentences were joined, not spoken one by one (one queue entry per phrase).
+    const phrases = ph.st.enq.filter((q) => q.turn?.startsWith("callturn")).map((q) => q.items.filter((i) => i.kind === "speech").map((i) => i.text).join(" "));
+    assert.ok(phrases.length <= 3, JSON.stringify(phrases));
+    assert.ok(phrases[0].split(/\s+/).length >= 8, phrases[0]);
+    assert.ok(items.some((i) => i.kind === "speech" && i.rate === 0.97 && /sunny/.test(i.text)), "warm tone");
+    // Laugh dropped on Balanced; warm tone applied (as speed/pitch only).
+    assert.ok(!items.some((i) => i.kind === "clip" && i.name === "laugh"));
+    // Pauses between phrases (beyond the beat at the front), a longer one for the new topic.
+    const pauses = items.slice(1).filter((i) => i.kind === "pause").map((i) => i.ms);
+    assert.ok(pauses.length >= 1, JSON.stringify(items));
+    assert.ok(pauses.includes(500), `topic pause in ${JSON.stringify(pauses)}`);
+    // The AI was asked with spoken style v2 and the question hint, not the fixed wording.
+    assert.match(asked[0], /Never invent a fact/);
+    assert.match(asked[0], /one to three short sentences/);
+    assert.match(asked[0], /no laughing/);
+    // Transcript is the words only.
+    const said = (await live(e, c.id)).lines.filter((x) => x.who === "maus").at(-1).text;
+    assert.ok(!/[{}]/.test(said) && /Thursday at 10/.test(said), said);
+  } finally {
+    await done();
+  }
+});
