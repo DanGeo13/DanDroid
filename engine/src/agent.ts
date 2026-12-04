@@ -31,10 +31,12 @@ import { recordUsage } from "./usage-ledger.ts";
 import { cacheKey, cachedTurn, rememberTurn } from "./savings/response-cache.ts";
 import { compactToolResults } from "./savings/tool-compact.ts";
 import { randomBytes } from "node:crypto";
+import { ESCALATE, LOCAL_RULES, isEscalation, localFirstPrefs, logDecision, noteLocalTurn, phoneProvider, route, takeCatchUp } from "./local-first.ts";
+import { coreBlock } from "./memory-layers/core.ts";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
-type Queued = { text: string; source: string; attachments?: Attachment[]; tag?: string };
+type Queued = { text: string; source: string; attachments?: Attachment[]; tag?: string; /** What the person said, without added instructions (for phone-model-first routing). */ raw?: string };
 const queues = new Map<string, Queued[]>();
 /** How a turn ended: which tagged requests it covered (e.g. routine runs), and whether it failed or was stopped. */
 export interface TurnInfo {
@@ -242,7 +244,7 @@ export function sendToBot(botId: string, text: string, source = "you", attachmen
   emit("message", { botId, message: msg });
   const q = queues.get(botId) ?? [];
   const full = instructions ? `${text}\n\n${instructions}` : text;
-  q.push({ text: source === "you" ? full : `[${source}] ${full}`, source, attachments, tag });
+  q.push({ text: source === "you" ? full : `[${source}] ${full}`, source, attachments, tag, raw: text });
   queues.set(botId, q);
   if (!running.has(botId)) void drain(botId);
   return msg;
@@ -283,7 +285,9 @@ async function drain(botId: string) {
         }
       }
       try {
-        await runWithBackups(bot, chainFor(resolveProvider(bot)), batch, ctl.signal);
+        const own = resolveProvider(bot);
+        // Phone model first: the on-phone model answers when it can; otherwise (or if it passes it on) the bot's own AI.
+        if (!(await tryPhoneFirst(bot, own, batch, ctl.signal))) await runWithBackups(bot, chainFor(own), batch, ctl.signal);
       } catch (e) {
         if (ctl.signal.aborted) break;
         // One alert per failed turn: an API turn has already shown its error in the chat.
@@ -363,7 +367,9 @@ function announceSwitch(bot: Bot, st: Attempt, from: ProviderConfig, to: Provide
  */
 async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal) {
   const st: Attempt = { quiet: chain.length > 1, visible: false, pushed: false, needsNote: false };
-  const text = batch.map((b) => b.text).join("\n\n");
+  // Turns the phone model answered meanwhile, for a subscription AI that keeps its own copy of the chat.
+  const catchUp = chain.some((p) => p.kind === "subscription") ? takeCatchUp(bot.id) : "";
+  const text = [catchUp, batch.map((b) => b.text).join("\n\n")].filter(Boolean).join("\n\n");
   const res = await runChain({
     chain,
     signal,
@@ -685,4 +691,135 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
   }
   const b = getBot(bot.id);
   if (b) updateBot(bot.id, { unread: b.unread + 1, lastMessageAt: new Date().toISOString() });
+}
+
+// ---------------- Phone model first (local-first.ts) ----------------
+
+let phoneState: { at: number; ready: boolean; ctx: number } = { at: 0, ready: false, ctx: 4096 };
+/** Whether the on-phone model is loaded and answering (asked of the app at most every 10 s). */
+async function phoneReady(): Promise<{ ready: boolean; ctx: number }> {
+  if (Date.now() - phoneState.at < 10_000) return phoneState;
+  try {
+    const st = await (await import("./local-model.ts")).status();
+    phoneState = { at: Date.now(), ready: st.state === "ready", ctx: st.contextSize ?? 4096 };
+  } catch {
+    phoneState = { at: Date.now(), ready: false, ctx: 4096 };
+  }
+  return phoneState;
+}
+
+/** Short instructions for the phone model: the bot's personality, a little memory, the escalation rule; the clock last. */
+function phoneSystem(bot: Bot): string {
+  const s = settings();
+  const style = speechPrefs().humanStyle ? "Sound like a real, warm, direct person: say the point first, use contractions, keep it short unless they want detail, and match their mood. No filler like \"Great question!\"." : "Reply in plain, friendly language.";
+  const core = clip(coreBlock(bot.id).text, 2000);
+  return [bot.persona || `You are ${bot.name}, a helpful assistant.`, `You are ${bot.name}, one of the person's bots in DanDroid on their Android phone.`, style, LOCAL_RULES, core, `It is ${fmtLong(new Date())} (${s.timeZone}).`].filter(Boolean).join("\n\n");
+}
+
+/** The recent chat as plain text turns (the phone model gets no tool history). */
+function phoneHistory(botId: string, skipUserTurns: number): Msg[] {
+  const all = messages(botId, undefined, 40).filter((m) => (m.role === "user" || m.role === "assistant") && m.text?.trim() && m.status !== "streaming");
+  // The newest user messages are this request (sent separately, with any call instructions).
+  let skip = skipUserTurns;
+  while (skip > 0 && all.length && all[all.length - 1].role === "user") (all.pop(), skip--);
+  const out: Msg[] = [];
+  let chars = 0;
+  for (const m of all.reverse()) {
+    const t = clip(m.text, 700);
+    if (chars + t.length > 4000 || out.length >= 8) break;
+    chars += t.length;
+    out.unshift({ role: m.role as "user" | "assistant", content: [{ type: "text", text: t }] });
+  }
+  while (out.length && out[0].role !== "user") out.shift();
+  return out;
+}
+
+/**
+ * Tries the on-phone model first. True = it answered (or you stopped it); false = the bot's own AI should answer.
+ * Nothing is shown until the reply is clearly not the escalation word, so a passed-on request leaves no trace.
+ */
+async function tryPhoneFirst(bot: Bot, own: ProviderConfig, batch: Queued[], signal: AbortSignal): Promise<boolean> {
+  const p = phoneProvider();
+  if (!p || !localFirstPrefs().on || own.id === p.id) return false;
+  const raw = batch.map((b) => b.raw ?? b.text).join("\n\n");
+  const source = batch[0]?.source ?? "you";
+  const attachments = batch.reduce((n, b) => n + (b.attachments?.length ?? 0), 0);
+  const { ready, ctx } = await phoneReady();
+  const system = phoneSystem(bot);
+  const hist = phoneHistory(bot.id, batch.length);
+  const prompt = batch.map((b) => b.text).join("\n\n");
+  const promptTokens = Math.ceil((system.length + prompt.length + hist.reduce((n, m) => n + JSON.stringify(m.content).length, 0)) / 3.5);
+  const r = route({ text: raw, attachments, source, own, ready, promptTokens, contextSize: ctx });
+  if (!r.local) {
+    if (ready) logDecision({ bot: bot.name, local: false, reason: r.reason });
+    return false;
+  }
+  const started = Date.now();
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  signal.addEventListener("abort", stop);
+  // No first words in time (it reads slowly on the phone's CPU): the bot's own AI answers instead.
+  const firstWait = Number(process.env.MAUSDROID_LOCAL_FIRST_MS) || (source === "call" ? 10_000 : 45_000);
+  let timer: NodeJS.Timeout | null = setTimeout(stop, firstWait);
+  let held = "";
+  let full = "";
+  let bubble: ChatMessage | null = null;
+  const release = () => {
+    bubble = addMessage(bot.id, { role: "assistant", text: "", status: "streaming" });
+    emit("message", { botId: bot.id, message: bubble });
+    emit("message.delta", { botId: bot.id, messageId: bubble.id, delta: held });
+  };
+  const onText = (d: string) => {
+    full += d;
+    if (timer) (clearTimeout(timer), (timer = null));
+    if (bubble) return void emit("message.delta", { botId: bot.id, messageId: (bubble as ChatMessage).id, delta: d });
+    held += d;
+    const head = held.trim().toUpperCase();
+    // Still could be the escalation word: keep holding.
+    if (head.length <= ESCALATE.length && ESCALATE.startsWith(head.replace(/^\W+/, ""))) return;
+    if (isEscalation(held)) return;
+    release();
+  };
+  const finish = (escalated?: string) => logDecision({ bot: bot.name, local: true, reason: r.reason, ms: Date.now() - started, ...(escalated ? { escalated } : {}) });
+  try {
+    const turn = await modelTurn(p, p.defaultModel, system, [...hist, { role: "user", content: [{ type: "text", text: prompt }] }], [], ctl.signal, onText, taskKind({ hasTools: false }), { bot: bot.name, turnId: newTurnId(), source: source === "routine" ? "automation" : "you" });
+    const text = (turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("") || full).replace(new RegExp(`\\s*${ESCALATE}\\W*$`), "").trim();
+    if (!bubble && (isEscalation(full) || !text)) {
+      finish(isEscalation(full) ? "the phone model passed it on" : "the phone model gave no answer");
+      return false;
+    }
+    if (!bubble) release();
+    const b = bubble as unknown as ChatMessage;
+    patchMessage(bot.id, b.id, { text, status: "done" });
+    emit("message.updated", { botId: bot.id, messageId: b.id, text, status: "done" });
+    lastReply.set(bot.id, text);
+    // The bot's own memory of the chat keeps up: API AIs share this history; subscription AIs are caught up later.
+    const h = history(bot.id);
+    h.push({ role: "user", content: [{ type: "text", text: raw }] }, { role: "assistant", content: [{ type: "text", text }] });
+    setHistory(bot.id, h);
+    if (own.kind === "subscription") noteLocalTurn(bot.id, raw, text);
+    const report: ProviderReport = { provider: p.id, model: p.defaultModel, fallback: false, failed: [] };
+    lastReport.set(bot.id, report);
+    updateSettings((s) => void (s.lastProvider[bot.id] = { ...report, at: new Date().toISOString() }));
+    const cur = getBot(bot.id);
+    if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
+    finish();
+    return true;
+  } catch (e) {
+    if (signal.aborted) {
+      if (bubble) patchMessage(bot.id, (bubble as ChatMessage).id, { text: full, status: "stopped" });
+      return true;
+    }
+    // Didn't answer in time or failed: the words so far (if any) stay, and the bot's own AI answers properly.
+    if (bubble) {
+      patchMessage(bot.id, (bubble as ChatMessage).id, { role: "note", text: "The phone model stopped part-way, so your usual AI is answering.", status: "done" } as Partial<ChatMessage>);
+      emit("message.updated", { botId: bot.id, messageId: (bubble as ChatMessage).id });
+    }
+    finish(ctl.signal.aborted ? "the phone model was too slow to start" : `the phone model failed (${classifyFailure(e).kind})`);
+    phoneState.at = 0;
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
 }

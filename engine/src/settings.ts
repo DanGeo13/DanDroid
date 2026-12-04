@@ -54,6 +54,8 @@ export interface Settings {
   tailscale: { enabled: boolean; hostname: string };
   /** The on-phone AI model (local-model.ts): which file, its context size, and whether to start it with DanDroid. */
   localModel?: { model?: string; contextSize?: number; autoStart?: boolean };
+  /** Phone model first (local-first.ts): on by default; "calls" also uses it in voice calls. */
+  localFirst?: { on?: boolean; calls?: boolean };
   onboardingDone: boolean;
   timeZone: string;
   quietHours: { start: string; end: string } | null;
