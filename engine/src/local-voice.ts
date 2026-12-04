@@ -53,6 +53,13 @@ export async function download(id: string) {
   return m;
 }
 
+/** Copies voice files picked on the phone (content:// links from its file picker); the app recognises each by its fingerprint. */
+export async function importFiles(uris: string[]) {
+  if (!Array.isArray(uris) || !uris.length) throw new Error("No files were picked.");
+  if (uris.some((u) => !/^content:\/\//.test(String(u)))) throw new Error("Pick the files with the phone's file picker.");
+  return bridge<{ ok: boolean; loading: string[]; skipped: string[]; needsVoiceDetection: boolean }>("/local-voice/import", { uris: uris.map(String) });
+}
+
 export async function remove(id: string) {
   const m = modelId(id);
   await bridge("/local-voice/delete", { id: m });

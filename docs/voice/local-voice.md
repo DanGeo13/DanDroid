@@ -49,3 +49,13 @@ model's folder.
   for all three voices (Piper 0.2 s, Kitten 0.9 s, Kokoro 2.3 s to speak it on the test computer).
 - The APK builds with the libraries. `engine/test/local-voice.test.mjs` covers the engine side with a pretend phone.
 - **Not yet tried on a real phone.** The first time, check: download Listening, switch it on, say something to a bot.
+
+## Loading voice files from the phone (no Wi-Fi needed)
+
+Download the files on a computer, copy them to the phone (e.g. into Downloads), then in
+Settings → Voice → On-phone voice tap **Load voice files from this phone** and pick them (several at once is fine).
+Keep them exactly as downloaded; don't unzip. Each file is recognised by its size and SHA-256 fingerprint,
+so the name doesn't matter, and anything else is refused.
+
+- Speech recognition: `sherpa-onnx-moonshine-tiny-en-int8.tar.bz2` **and** `silero_vad.onnx` (from the sherpa-onnx `asr-models` release)
+- Voices: `kokoro-int8-en-v0_19.tar.bz2`, `kitten-nano-en-v0_1-fp16.tar.bz2` or `vits-piper-en_US-amy-low.tar.bz2` (from the `tts-models` release)

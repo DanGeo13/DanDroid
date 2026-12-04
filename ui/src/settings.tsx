@@ -1706,7 +1706,22 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
   const [st, reload] = useLoad<any>("local-voice");
   useEffect(() => {
     const t = setInterval(reload, 2000);
-    return () => clearInterval(t);
+    // The phone's file picker answers here with the chosen files (content:// links).
+    (window as any).mausdroidVoicePicked = (uris: string[] | null, error: string | null) => {
+      if (error) return alert(error);
+      if (!uris?.length) return;
+      run(async () => {
+        const r: any = await api("local-voice/import", { method: "POST", body: { uris } });
+        reload();
+        const notes = [...(r?.skipped ?? [])];
+        if (r?.needsVoiceDetection) notes.push("Speech recognition also needs silero_vad.onnx. Load that file too.");
+        if (notes.length) alert(notes.join("\n\n"));
+      }, "Copying the voice files into DanDroid")();
+    };
+    return () => {
+      clearInterval(t);
+      delete (window as any).mausdroidVoicePicked;
+    };
   }, []);
   if (!st) return null;
   const mb = (b?: number) => (b ? `${Math.round(b / 1e6)} MB` : "?");
@@ -1745,6 +1760,12 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
         <p class="muted">This app version has no on-phone speech library. Update the app.</p>
       ) : (
         <>
+          {(window as any).MausDroidShell?.pickVoiceFiles ? (
+            <p>
+              <button class="btn" disabled={Boolean(st.download)} onClick={() => (window as any).MausDroidShell.pickVoiceFiles()}>Load voice files from this phone</button>
+              <span class="help" style={{ display: "block" }}>For files you downloaded elsewhere and copied over. Pick one or more, exactly as downloaded (don't unzip them). Speech recognition needs both the Moonshine file and silero_vad.onnx.</span>
+            </p>
+          ) : null}
           <div class="kv"><span>Listening with</span><strong>{listening ? "On-phone recognizer" : "The phone's speech service"}</strong></div>
           {st.lastListenError ? <p class="help">Last on-phone listening problem: {st.lastListenError}</p> : null}
           {row(
