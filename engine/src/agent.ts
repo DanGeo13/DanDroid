@@ -31,12 +31,13 @@ import { recordUsage } from "./usage-ledger.ts";
 import { cacheKey, cachedTurn, rememberTurn } from "./savings/response-cache.ts";
 import { compactToolResults } from "./savings/tool-compact.ts";
 import { randomBytes } from "node:crypto";
+import { catchUp, hasMark, markSeen, otherChats } from "./shared-context.ts";
 import { ESCALATE, LOCAL_RULES, isEscalation, localFirstPrefs, logDecision, noteLocalTurn, phoneProvider, route, takeCatchUp } from "./local-first.ts";
 import { coreBlock } from "./memory-layers/core.ts";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
-type Queued = { text: string; source: string; attachments?: Attachment[]; tag?: string; /** What the person said, without added instructions (for phone-model-first routing). */ raw?: string };
+type Queued = { text: string; source: string; attachments?: Attachment[]; tag?: string; /** What the person said, without added instructions (for phone-model-first routing). */ raw?: string; /** The chat message this is (left out of catch-ups: it's sent as itself). */ msgId?: string };
 const queues = new Map<string, Queued[]>();
 /** How a turn ended: which tagged requests it covered (e.g. routine runs), and whether it failed or was stopped. */
 export interface TurnInfo {
@@ -143,7 +144,8 @@ export function systemPrompt(bot: Bot, extra = ""): string {
     memoryContext(bot.id),
     playbookContext(bot),
     extra,
-    ...(stableClock ? [`${VOLATILE_HEADING}It is ${when} (${s.timeZone}).`] : []),
+    // Recent chats with the other bots change often: kept after the cached part (with the clock).
+    ...(stableClock ? [`${VOLATILE_HEADING}${otherChats(bot.id).trim()}${otherChats(bot.id) ? "\n\n" : ""}It is ${when} (${s.timeZone}).`] : [otherChats(bot.id)]),
   ].join(" ");
 }
 
@@ -244,7 +246,7 @@ export function sendToBot(botId: string, text: string, source = "you", attachmen
   emit("message", { botId, message: msg });
   const q = queues.get(botId) ?? [];
   const full = instructions ? `${text}\n\n${instructions}` : text;
-  q.push({ text: source === "you" ? full : `[${source}] ${full}`, source, attachments, tag, raw: text });
+  q.push({ text: source === "you" ? full : `[${source}] ${full}`, source, attachments, tag, raw: text, msgId: msg.id });
   queues.set(botId, q);
   if (!running.has(botId)) void drain(botId);
   return msg;
@@ -365,11 +367,11 @@ function announceSwitch(bot: Bot, st: Attempt, from: ProviderConfig, to: Provide
  * The history is kept between tries, so a finished tool action is reported to the next AI, never run again,
  * and an approval card waiting for an answer stays exactly as it is.
  */
-async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal) {
+async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[], signal: AbortSignal) {
   const st: Attempt = { quiet: chain.length > 1, visible: false, pushed: false, needsNote: false };
-  // Turns the phone model answered meanwhile, for a subscription AI that keeps its own copy of the chat.
-  const catchUp = chain.some((p) => p.kind === "subscription") ? takeCatchUp(bot.id) : "";
-  const text = [catchUp, batch.map((b) => b.text).join("\n\n")].filter(Boolean).join("\n\n");
+  const text = batch.map((b) => b.text).join("\n\n");
+  // The messages being answered now: every other message the answering AI hasn't seen is caught up (shared-context.ts).
+  const exclude = batch.map((b) => b.msgId).filter((x): x is string => Boolean(x));
   const res = await runChain({
     chain,
     signal,
@@ -384,12 +386,12 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: { text: 
       if (p.kind === "subscription") {
         const note = handoff(bot.id);
         try {
-          await runCliTurn(bot, p, note ? `${text}\n\n${note}` : text, signal, batch.flatMap((b) => b.attachments ?? []), { foreign: p.subId !== chain[0].subId, st });
+          await runCliTurn(bot, p, note ? `${text}\n\n${note}` : text, signal, batch.flatMap((b) => b.attachments ?? []), { foreign: p.subId !== chain[0].subId, st, exclude });
         } catch (e) {
           if (note || (completed.get(bot.id) ?? []).length) st.needsNote = true;
           throw e;
         }
-      } else await runApiTurn(bot, p, batch, signal, st, i === 0);
+      } else await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
     },
   });
   const report: ProviderReport = { provider: res.used.id, model: st.model, fallback: res.used.id !== chain[0].id, failed: res.failed };
@@ -412,10 +414,17 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: { text: 
   throw new ShownError(msg);
 }
 
-async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal, st: Attempt, primary: boolean) {
+async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal, st: Attempt, primary: boolean, exclude: string[] = []) {
   const h = history(bot.id);
+  // DanDroid's shared history now holds everything in the chat up to here.
+  const save = () => (setHistory(bot.id, h), markSeen(bot.id, "api"));
   if (!st.pushed) {
     const content: Block[] = [];
+    // What happened in this chat without this history (a subscription AI answered, notes, cards), or the whole
+    // conversation so far when this history is empty (the bot used other AIs until now).
+    const fresh = h.length === 0;
+    const caught = fresh || hasMark(bot.id, "api") ? catchUp(bot.id, "api", { fresh, exclude }) : "";
+    if (caught) content.push({ type: "text", text: caught });
     for (const b of batch) {
       content.push({ type: "text", text: b.text || "(see attached)" });
       content.push(...toBlocks(b.attachments ?? []));
@@ -494,12 +503,12 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
       if (st.quiet && !signal.aborted && !text) {
         // Another AI may take over: keep the empty bubble for the note, say nothing yet.
         st.bubble = reply.id;
-        setHistory(bot.id, h);
+        save();
         throw e;
       }
       patchMessage(bot.id, reply.id, { text: text || `⚠️ ${shown}`, status: signal.aborted ? "stopped" : "error" });
       emit("message.updated", { botId: bot.id, messageId: reply.id });
-      setHistory(bot.id, h);
+      save();
       if (signal.aborted) return;
       if (st.quiet) throw e;
       throw new ShownError(shown);
@@ -522,9 +531,9 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     const results: Block[] = [];
     for (const call of calls) results.push(await runTool(bot, tools, call, signal));
     h.push({ role: "user", content: results });
-    setHistory(bot.id, h);
+    save();
   }
-  setHistory(bot.id, h);
+  save();
   const b = getBot(bot.id);
   if (b) updateBot(bot.id, { unread: b.unread + 1, lastMessageAt: new Date().toISOString() });
 }
@@ -583,18 +592,51 @@ function cliModel(bot: Bot, p: ProviderConfig, text: string, attachments: number
   return c ? { model: c.model, effort: c.effort } : { model: p.defaultModel };
 }
 
-async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = [], o: { foreign?: boolean; st?: Attempt } = {}) {
+/** The saved conversation this program has for this bot (each program keeps its own). */
+function sessionFor(bot: Bot, subId: string, primary: boolean): string | undefined {
+  // Older saves don't say which program the conversation belongs to: it's the bot's own AI's.
+  if (bot.cliSession && (bot.cliSessionSub ?? (primary ? subId : undefined)) === subId) return bot.cliSession;
+  return bot.cliSessions?.[subId];
+}
+function saveSession(botId: string, subId: string, primary: boolean, session: string | undefined) {
+  const b = getBot(botId);
+  if (!b) return;
+  const others = { ...(b.cliSessions ?? {}) };
+  if (primary) {
+    // Switched program (e.g. Claude → ChatGPT): the old conversation is kept for its own program.
+    if (b.cliSession && b.cliSessionSub && b.cliSessionSub !== subId) others[b.cliSessionSub] = b.cliSession;
+    delete others[subId];
+    updateBot(botId, { cliSession: session, cliSessionSub: session ? subId : undefined, cliSessions: others });
+  } else {
+    if (session) others[subId] = session;
+    else delete others[subId];
+    updateBot(botId, { cliSessions: others });
+  }
+}
+
+async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = [], o: { foreign?: boolean; st?: Attempt; exclude?: string[] } = {}) {
   // On the phone the program reaches DanDroid locally; a computer reaches it over Tailscale.
   const onPhone = p.runOn !== "computer" && isSignedIn(p.subId!);
   const mcpBase = onPhone || !settings().tailscale.enabled ? `http://127.0.0.1:${config.port}` : `http://${settings().tailscale.hostname}`;
+  const primary = !o.foreign;
+  const consumer = `cli:${p.subId}` as const;
+  const resume = sessionFor(bot, p.subId!, primary);
+  // One conversation whoever answers: what this program hasn't seen goes first (all of it when it has no
+  // conversation for this chat yet, e.g. after switching from Claude to ChatGPT or a key AI).
+  const legacy = takeCatchUp(bot.id); // phone-model turns noted before seen-marks existed
+  const withCatchUp = (fresh: boolean) => {
+    const c = fresh ? catchUp(bot.id, consumer, { fresh: true, exclude: o.exclude }) : hasMark(bot.id, consumer) ? catchUp(bot.id, consumer, { fresh: false, exclude: o.exclude }) : legacy;
+    return c ? `${c}\n\n${text}` : text;
+  };
+  const prompt = withCatchUp(!resume);
   const run = {
     attachments,
-    prompt: p.subId === "chatgpt" && bot.cliSession
-      ? `[Current DanDroid tool access: ${cliToolContext} ${approvalContext(bot)} Use the current tools even if older turns reported an approval failure.]\n\n${text}`
-      : text,
+    prompt: p.subId === "chatgpt" && resume
+      ? `[Current DanDroid tool access: ${cliToolContext} ${approvalContext(bot)} Use the current tools even if older turns reported an approval failure.]\n\n${prompt}`
+      : prompt,
     ...cliModel(bot, p, text, attachments.length),
-    // A saved conversation belongs to its own program: a backup AI (Claude vs ChatGPT) starts fresh and leaves it alone.
-    resume: o.foreign ? undefined : bot.cliSession,
+    // Each program resumes only its own conversation (Claude's and ChatGPT's are kept separately).
+    resume,
     mcpUrl: `${mcpBase}/mcp/${bot.id}`,
     mcpToken: mcpTokenFor(bot.id),
     systemPrompt: systemPrompt(bot, cliToolContext),
@@ -615,7 +657,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       if (o.st) o.st.visible = true;
     }
     if (ev.kind === "session" && ev.sessionId) {
-      if (!o.foreign) updateBot(bot.id, { cliSession: ev.sessionId });
+      saveSession(bot.id, p.subId!, primary, ev.sessionId);
     } else if (ev.kind === "delta" && ev.text) {
       if (!streaming) {
         streaming = addMessage(bot.id, { role: "assistant", text: "", status: "streaming" });
@@ -667,9 +709,10 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
     } catch (e) {
       // The earlier conversation can't be continued (Codex / Claude no longer has it): start a fresh one once.
       if (!run.resume || produced || signal.aborted || !STALE_SESSION.test(errorText(e))) throw e;
-      updateBot(bot.id, { cliSession: undefined });
+      saveSession(bot.id, p.subId!, primary, undefined);
       run.resume = undefined;
-      run.prompt = text;
+      // The fresh conversation starts with the chat so far, so nothing is forgotten.
+      run.prompt = withCatchUp(true);
       const note = addMessage(bot.id, { role: "note", text: "Started a fresh conversation — the earlier one couldn't be continued.", status: "done" });
       emit("message", { botId: bot.id, message: note });
       await pass();
@@ -689,6 +732,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       if (streamed) lastReply.set(bot.id, streamed);
     }
   }
+  markSeen(bot.id, consumer);
   const b = getBot(bot.id);
   if (b) updateBot(bot.id, { unread: b.unread + 1, lastMessageAt: new Date().toISOString() });
 }
@@ -713,24 +757,36 @@ function phoneSystem(bot: Bot): string {
   const s = settings();
   const style = speechPrefs().humanStyle ? "Sound like a real, warm, direct person: say the point first, use contractions, keep it short unless they want detail, and match their mood. No filler like \"Great question!\"." : "Reply in plain, friendly language.";
   const core = clip(coreBlock(bot.id).text, 2000);
-  return [bot.persona || `You are ${bot.name}, a helpful assistant.`, `You are ${bot.name}, one of the person's bots in DanDroid on their Android phone.`, style, LOCAL_RULES, core, `It is ${fmtLong(new Date())} (${s.timeZone}).`].filter(Boolean).join("\n\n");
+  const others = otherChats(bot.id, { maxChars: 900, perItem: 160, hours: 48 }).trim();
+  return [bot.persona || `You are ${bot.name}, a helpful assistant.`, `You are ${bot.name}, one of the person's bots in DanDroid on their Android phone.`, style, LOCAL_RULES, core, others, `It is ${fmtLong(new Date())} (${s.timeZone}).`].filter(Boolean).join("\n\n");
 }
 
-/** The recent chat as plain text turns (the phone model gets no tool history). */
-function phoneHistory(botId: string, skipUserTurns: number): Msg[] {
-  const all = messages(botId, undefined, 40).filter((m) => (m.role === "user" || m.role === "assistant") && m.text?.trim() && m.status !== "streaming");
+/**
+ * The recent chat as plain text turns (the phone model gets no tool history), as much as its memory (context size)
+ * comfortably holds: about half of it, the rest is for instructions, the new message and the reply. Replies from any
+ * AI count: it's one conversation.
+ */
+export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096): Msg[] {
+  const all = messages(botId, undefined, 80).filter((m) => (m.role === "user" || m.role === "assistant") && m.text?.trim() && m.status !== "streaming" && m.status !== "error");
   // The newest user messages are this request (sent separately, with any call instructions).
   let skip = skipUserTurns;
   while (skip > 0 && all.length && all[all.length - 1].role === "user") (all.pop(), skip--);
+  const budget = Math.max(2500, Math.min(24_000, Math.floor((ctx - 1500) * 3.5 * 0.5)));
   const out: Msg[] = [];
   let chars = 0;
-  for (const m of all.reverse()) {
-    const t = clip(m.text, 700);
-    if (chars + t.length > 4000 || out.length >= 8) break;
+  let dropped = false;
+  for (let i = all.length - 1; i >= 0; i--) {
+    const t = clip(all[i].text, 1500);
+    if (chars + t.length > budget || out.length >= 30) {
+      dropped = true;
+      break;
+    }
     chars += t.length;
-    out.unshift({ role: m.role as "user" | "assistant", content: [{ type: "text", text: t }] });
+    out.unshift({ role: all[i].role as "user" | "assistant", content: [{ type: "text", text: t }] });
   }
-  while (out.length && out[0].role !== "user") out.shift();
+  while (out.length && out[0].role !== "user") (out.shift(), (dropped = true));
+  // Tells it there's more it can't see, so it passes on questions about older parts instead of guessing.
+  if (dropped && out[0]) out[0] = { role: "user", content: [{ type: "text", text: "(Older messages in this chat aren't shown here.)" }, ...out[0].content] };
   return out;
 }
 
@@ -746,7 +802,7 @@ async function tryPhoneFirst(bot: Bot, own: ProviderConfig, batch: Queued[], sig
   const attachments = batch.reduce((n, b) => n + (b.attachments?.length ?? 0), 0);
   const { ready, ctx } = await phoneReady();
   const system = phoneSystem(bot);
-  const hist = phoneHistory(bot.id, batch.length);
+  const hist = phoneHistory(bot.id, batch.length, ctx);
   const prompt = batch.map((b) => b.text).join("\n\n");
   const promptTokens = Math.ceil((system.length + prompt.length + hist.reduce((n, m) => n + JSON.stringify(m.content).length, 0)) / 3.5);
   const r = route({ text: raw, attachments, source, own, ready, promptTokens, contextSize: ctx });
@@ -795,8 +851,12 @@ async function tryPhoneFirst(bot: Bot, own: ProviderConfig, batch: Queued[], sig
     lastReply.set(bot.id, text);
     // The bot's own memory of the chat keeps up: API AIs share this history; subscription AIs are caught up later.
     const h = history(bot.id);
-    h.push({ role: "user", content: [{ type: "text", text: raw }] }, { role: "assistant", content: [{ type: "text", text }] });
+    const fresh = h.length === 0;
+    const exclude = [...batch.map((x) => x.msgId).filter((x): x is string => Boolean(x)), b.id];
+    const caught = fresh || hasMark(bot.id, "api") ? catchUp(bot.id, "api", { fresh, exclude }) : "";
+    h.push({ role: "user", content: [...(caught ? [{ type: "text", text: caught } as Block] : []), { type: "text", text: raw }] }, { role: "assistant", content: [{ type: "text", text }] });
     setHistory(bot.id, h);
+    markSeen(bot.id, "api");
     if (own.kind === "subscription") noteLocalTurn(bot.id, raw, text);
     const report: ProviderReport = { provider: p.id, model: p.defaultModel, fallback: false, failed: [] };
     lastReport.set(bot.id, report);
