@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Screen Helper",
-  "version": "0.7.0",
+  "name": "Screen Helper (Gemini)",
+  "version": "0.7.1",
   "description": "Gemini reads the current tab and answers the questions on it.",
   "permissions": ["sidePanel", "storage", "tabs"],
   "host_permissions": ["<all_urls>"],

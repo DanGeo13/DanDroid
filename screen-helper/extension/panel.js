@@ -93,10 +93,23 @@ async function loadModels() {
 
 modelSelect.onchange = () => chrome.storage.local.set({ model: modelSelect.value });
 
+class CaptureError extends Error {}
+
 async function captureTab() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
-  return dataUrl.split(",")[1];
+  const url = tab?.url ?? "";
+  if (/^(chrome|edge|about|chrome-extension|devtools|view-source):/.test(url) || url.startsWith("https://chromewebstore.google.com")) {
+    throw new CaptureError(`Chrome doesn't let extensions see this page (${url.split("?")[0] || "a Chrome page"}). Switch to the tab with your questions, then click 'Look at this tab'.`);
+  }
+  try {
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
+    return dataUrl.split(",")[1];
+  } catch (err) {
+    if (url.startsWith("file:")) {
+      throw new CaptureError("This is a file on your computer. In chrome://extensions, click Details on Screen Helper and turn on 'Allow access to file URLs'.");
+    }
+    throw new CaptureError(`Couldn't take a screenshot of this tab: ${err.message}`);
+  }
 }
 
 async function* sseData(res) {
@@ -167,8 +180,8 @@ async function lookAtTab() {
   let imageBase64;
   try {
     imageBase64 = await captureTab();
-  } catch {
-    addBubble("a", "Couldn't capture this tab. Chrome blocks screenshots of some pages (like chrome:// pages and the Web Store). Try a normal web page.");
+  } catch (err) {
+    addBubble("a", err instanceof CaptureError ? err.message : `Couldn't take a screenshot: ${err.message}`);
     return;
   }
   await ask([
@@ -191,6 +204,8 @@ document.getElementById("form").onsubmit = (e) => {
   addBubble("q", q);
   ask([{ text: q }]);
 };
+
+document.getElementById("version").textContent = `v${chrome.runtime.getManifest().version}`;
 
 (async () => {
   await loadModels();

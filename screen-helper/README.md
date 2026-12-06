@@ -6,9 +6,10 @@ order. Ask follow-ups underneath. It only sees the visible part of the current C
 
 ## Install (once)
 
-1. On GitHub, open the `claude/busy-dirac-feib75` branch, click **Code → Download ZIP**, and unzip it.
+1. Download https://github.com/DanGeo13/MausDroid/archive/refs/heads/claude/busy-dirac-feib75.zip and unzip it.
 2. In Chrome, go to `chrome://extensions` and turn on **Developer mode** (top right).
-3. If an older Screen Helper is there, click **Remove** on it.
+3. If an older Screen Helper is there, click **Remove** on it. The new one is called
+   **Screen Helper (Gemini)** and its panel says **Gemini v0.7.1** at the top.
 4. Click **Load unpacked** and choose the `screen-helper/extension` folder.
 5. Pin it: click the puzzle-piece icon in the toolbar, then the pin next to **Screen Helper**.
 6. Get a free Gemini API key at https://aistudio.google.com/apikey (it starts with `AIza`).

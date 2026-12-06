@@ -11,6 +11,8 @@
   button { border:0; border-radius:8px; padding:8px 12px; font:inherit; cursor:pointer; background:var(--card); color:var(--fg); }
   button.primary { background:var(--accent); color:#fff; }
   input { flex:1; min-width:0; border-radius:8px; border:1px solid var(--card); padding:8px; font:inherit; background:var(--bg); color:var(--fg); }
+  .title { padding:12px 12px 0; font-weight:600; }
+  #version { color:var(--muted); font-weight:400; font-size:12px; }
   .opts { display:flex; gap:8px; padding:0 12px 8px; color:var(--muted); font-size:12px; }
   .opts label { flex:1; display:flex; flex-direction:column; gap:2px; }
   select { border-radius:8px; border:1px solid var(--card); padding:6px; font:inherit; font-size:13px; background:var(--bg); color:var(--fg); }
@@ -20,6 +22,7 @@
 </style>
 </head>
 <body>
+  <div class="title">Screen Helper · Gemini <span id="version"></span></div>
   <header>
     <button class="primary" id="look">Look at this tab</button>
     <button id="key">API key</button>
