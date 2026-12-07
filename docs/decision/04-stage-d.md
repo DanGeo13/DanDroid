@@ -10,8 +10,8 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
 | Check-in mail: interrupt now / later / keep quietly | `decisions.checkinMail` | Merged (#107) |
 | Reply Desk: second opinion on needs-reply | `decisions.replyDesk` | Merged (#108) |
 | Morning Brief: which events need preparation? | `decisions.prep` | Merged (#109) |
-| Money: new spending worth a look (plain code keeps all arithmetic) | `decisions.unusualSpending` | This PR |
-| Travel: does this disruption matter for this trip? | — | Planned |
+| Money: new spending worth a look (plain code keeps all arithmetic) | `decisions.unusualSpending` | Merged (#110) |
+| Travel: does a smaller incident matter for this trip? | `decisions.travel` | This PR |
 | Conversations: commitment / worth remembering | — | Planned |
 | Phone model first: escalate or not | — | Planned |
 
@@ -63,3 +63,14 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
   Disabled behaves the same.
 - No answer, unsure, error or too slow: not flagged.
 - Tests: `engine/test/decision-unusual.test.mjs`.
+
+## Traffic that matters (`engine/src/journeys.ts`)
+
+- After a leave alert, Journeys sends at most one extra alert per trip. Plain code still decides first: a new
+  incident adding **10+ minutes** always gets it, exactly as before, without asking the model.
+- With the switch on, `incidentWorthAlert()` asks the fixed `travel-alert` question about smaller or unknown-delay
+  incidents (at most 3), with the incident kind, road, short description, delay and the trip's drive time, minutes
+  until start and lateness as `state`. "Alert" sends the extra alert as "Heads-up: … on your way to …", saying the
+  Decision model thought it mattered: quiet in Advisory, normal priority in Assisted/Proactive.
+- No answer, unsure, error or more than 20 seconds: no alert, as before.
+- Tests: `engine/test/decision-travel.test.mjs`; the existing `journey-incidents` and `journeys` tests still pass.
