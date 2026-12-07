@@ -19,7 +19,7 @@ import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
 import { Improve } from "./improve.tsx";
-import { Jobs } from "./jobs.tsx";
+const Jobs = lazyScreen(() => import("./jobs.tsx").then((m) => m.Jobs));
 import { CallScreen } from "./call.tsx";
 import { ReplyDesk } from "./reply.tsx";
 import { ArrangeTime } from "./arrange.tsx";

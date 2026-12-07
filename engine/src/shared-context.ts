@@ -21,7 +21,9 @@ import { clip } from "./util.ts";
 /** Which AI family's memory: "api" (DanDroid's shared history) or "cli:<subscription id>". */
 export type Consumer = "api" | `cli:${string}`;
 
-const marks = collection<Record<string, Record<string, string>>>("chat-sync", {});
+/** Seen up to message `at`, except `waiting` (messages still queued then, not yet answered). Older saves: just the id. */
+type Mark = string | { at: string; waiting?: string[] };
+const marks = collection<Record<string, Record<string, Mark>>>("chat-sync", {});
 
 export const allMessages = (botId: string): ChatMessage[] => chatMessages(botId, undefined, Number.MAX_SAFE_INTEGER);
 const usable = (m: ChatMessage) => m.status !== "streaming";
@@ -45,7 +47,9 @@ export function lineFor(m: ChatMessage, botName: string, max = 1500): string | n
   switch (m.role) {
     case "user": {
       const via = m.source && m.source !== "you" ? ` (via ${m.source})` : "";
-      return text || files ? `Person${via}: ${clip(text, max)}${files}` : null;
+      // A request that was stopped: context only, never something to do now.
+      const cancelled = m.status === "stopped" ? " [stopped before it was done; don't act on it unless asked again]" : "";
+      return text || files ? `Person${via}${cancelled}: ${clip(text, max)}${files}` : null;
     }
     case "assistant":
       if (!text) return null;
@@ -93,14 +97,18 @@ export function catchUp(botId: string, consumer: Consumer, o: { fresh: boolean; 
   const all = allMessages(botId);
   const skip = new Set(o.exclude ?? []);
   let from = 0;
+  let waiting = new Set<string>();
   if (!o.fresh) {
     const mark = marks.get()[botId]?.[consumer];
     if (!mark) return "";
-    const i = all.findIndex((m) => m.id === mark);
+    const at = typeof mark === "string" ? mark : mark.at;
+    waiting = new Set(typeof mark === "string" ? [] : mark.waiting ?? []);
+    const i = all.findIndex((m) => m.id === at);
     if (i < 0) return "";
     from = i + 1;
   }
-  const list = all.slice(from).filter((m) => usable(m) && !skip.has(m.id));
+  // Messages that were still waiting when it last caught up come back in, in their place in the chat.
+  const list = all.filter((m, i) => (i >= from || waiting.has(m.id)) && usable(m) && !skip.has(m.id));
   const text = transcript(name, list, o.maxChars ?? (o.fresh ? 16_000 : 10_000));
   if (!text.trim()) return "";
   return o.fresh
@@ -108,12 +116,12 @@ export function catchUp(botId: string, consumer: Consumer, o: { fresh: boolean; 
     : `[Since you last replied in this chat, these happened (answered by another AI as ${name}, or added by DanDroid). Treat them as part of the conversation:\n${text}\n]`;
 }
 
-/** This AI family has now seen everything in the chat. */
-export function markSeen(botId: string, consumer: Consumer) {
+/** This AI family has now seen everything in the chat, except `waiting` (still queued, answered in a later turn). */
+export function markSeen(botId: string, consumer: Consumer, waiting: string[] = []) {
   const last = allMessages(botId).filter(usable).at(-1);
   marks.update((s) => {
     const b = (s[botId] ??= {});
-    if (last) b[consumer] = last.id;
+    if (last) b[consumer] = waiting.length ? { at: last.id, waiting } : last.id;
     else delete b[consumer];
   });
 }

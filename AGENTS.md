@@ -150,12 +150,22 @@ his phone.
 
 ### Current status
 
+- Release of main (engine 0.17.47, app 0.19.4: Decision Stages B–C, shared context, chat privacy, saved chats) was
+  started on 7 Dec 2026 (run 47745246724) and waits for Dan's approval.
+- Work list (PR #102, merged; engine 0.17.48, rebuilt after the first attempt was never pushed): give a bot a
+  task from the Jobs screen, behind the `agent.workList` switch (off by default). Code: `engine/src/work-list.ts`,
+  `ui/src/jobs.tsx`, routes `/api/work*`. Each task is its own turn (`nextBatch()` in `agent.ts` never batches
+  `task:` tags), can be stopped alone (`stopQueued`, `stopCurrentTurn`), shows "Needs you" while an approval or
+  question is open, is saved at once, and is marked Interrupted after a restart (never re-run by itself; Run again
+  makes a new task). Messages still queued are kept out of catch-ups (`waitingIds`, marks remember them), and a
+  stopped request is labelled in the chat and in the shared history so no AI continues it. Test:
+  `engine/test/work-list.test.mjs`. Not tested on the phone. Next: bot-to-bot handoffs (a bot gives another bot a
+  task, keeping each bot's permissions), then tasks on a schedule through the routine engine.
 - Personal decisions, first piece (branch `personal-decisions`, engine 0.17.49): the `compare_options` tool behind
   Settings → Features → "Compare options" (off by default). It compares 2–10 options against a budget and weighted
   criteria in plain arithmetic: money in whole cents, points 0–100 relative to the options, a weighted average, and
-  "what would change the answer". Missing numbers are asked for, never guessed. It never buys or pays. Tests:
-  `engine/test/compare.test.mjs`. Not tested on the phone. If it merges after the work list (#102), set the flag
-  count in `token-savings.test.mjs` to 27 and the engine version above both.
+  "what would change the answer". Missing numbers are asked for, never guessed. It never buys or pays. Code:
+  `engine/src/compare.ts`; test: `engine/test/compare.test.mjs`. Not tested on the phone.
 
 - The chat-memory follow-up adds an explicit save-and-start-new-chat action. Saved chats remain searchable by
   permitted bots, with dated message references. Search uses existing local text matching. Clear chat still

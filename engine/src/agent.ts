@@ -95,6 +95,31 @@ export function stopBot(botId: string) {
   if (waiting.length) announceEnd(botId, "", { tags: waiting, failed: true, aborted: true });
 }
 
+/** Takes one waiting request (by its tag) off a bot's queue. True if it was still waiting. */
+export function stopQueued(botId: string, tag: string): boolean {
+  const q = queues.get(botId) ?? [];
+  const i = q.findIndex((x) => x.tag === tag);
+  if (i < 0) return false;
+  q.splice(i, 1);
+  return true;
+}
+
+/** Stops only the turn a bot is working on now; requests waiting behind it still run. */
+export function stopCurrentTurn(botId: string) {
+  running.get(botId)?.abort();
+}
+
+/** Work-list tasks run as their own turn, never batched with other messages (so each can be stopped on its own). */
+const solo = (q: Queued) => Boolean(q.tag?.startsWith("task:"));
+function nextBatch(q: Queued[]): Queued[] {
+  if (!q.length) return [];
+  if (solo(q[0])) return q.splice(0, 1);
+  const n = q.findIndex(solo);
+  return q.splice(0, n < 0 ? q.length : n);
+}
+/** Chat messages still waiting their turn: not shown to the AI as if they'd already been said. */
+const waitingIds = (botId: string) => (queues.get(botId) ?? []).map((x) => x.msgId).filter((x): x is string => Boolean(x));
+
 export function resolveProvider(bot: Bot): ProviderConfig {
   const s = settings();
   const id = renamedProvider(bot.providerId) ?? s.defaultProvider ?? s.providers.find((p) => p.enabled)?.id;
@@ -260,7 +285,7 @@ async function drain(botId: string) {
   let tags: string[] = [];
   try {
     while ((queues.get(botId) ?? []).length && !ctl.signal.aborted) {
-      const batch = queues.get(botId)!.splice(0);
+      const batch = nextBatch(queues.get(botId)!);
       const bot = getBot(botId);
       if (!bot) break;
       lastReply.delete(botId);
@@ -337,6 +362,8 @@ interface Attempt {
   bubble?: string;
   /** The history has the person's message in it already. */
   pushed: boolean;
+  /** Where that message is in the history (a stopped request is marked there). */
+  userAt?: number;
   /** The next API try is told what an earlier program-run try already finished. */
   needsNote: boolean;
   model?: string;
@@ -371,7 +398,7 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
   const st: Attempt = { quiet: chain.length > 1, visible: false, pushed: false, needsNote: false };
   const text = batch.map((b) => b.text).join("\n\n");
   // The messages being answered now: every other message the answering AI hasn't seen is caught up (shared-context.ts).
-  const exclude = batch.map((b) => b.msgId).filter((x): x is string => Boolean(x));
+  const exclude = [...batch.map((b) => b.msgId).filter((x): x is string => Boolean(x)), ...waitingIds(bot.id)];
   const res = await runChain({
     chain,
     signal,
@@ -417,7 +444,16 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
 async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal, st: Attempt, primary: boolean, exclude: string[] = []) {
   const h = history(bot.id);
   // DanDroid's shared history now holds everything in the chat up to here.
-  const save = () => (setHistory(bot.id, h), markSeen(bot.id, "api"));
+  let stopNoted = false;
+  const save = () => {
+    // Stopped by the person: the history says so, so no AI later carries on with it by itself.
+    if (signal.aborted && !stopNoted && st.userAt !== undefined && h[st.userAt]?.role === "user") {
+      h[st.userAt].content.push({ type: "text", text: "[The person stopped this before it was finished: don't continue it unless they ask again.]" });
+      stopNoted = true;
+    }
+    setHistory(bot.id, h);
+    markSeen(bot.id, "api", waitingIds(bot.id));
+  };
   if (!st.pushed) {
     const content: Block[] = [];
     // What happened in this chat without this history (a subscription AI answered, notes, cards), or the whole
@@ -431,6 +467,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     }
     h.push({ role: "user", content });
     st.pushed = true;
+    st.userAt = h.length - 1;
   }
   // An earlier try used the program-run AI: tell this one what it already finished.
   const note = st.needsNote ? handoff(bot.id) : "";
@@ -732,7 +769,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       if (streamed) lastReply.set(bot.id, streamed);
     }
   }
-  markSeen(bot.id, consumer);
+  markSeen(bot.id, consumer, waitingIds(bot.id));
   const b = getBot(bot.id);
   if (b) updateBot(bot.id, { unread: b.unread + 1, lastMessageAt: new Date().toISOString() });
 }
@@ -766,8 +803,9 @@ function phoneSystem(bot: Bot): string {
  * comfortably holds: about half of it, the rest is for instructions, the new message and the reply. Replies from any
  * AI count: it's one conversation.
  */
-export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096): Msg[] {
-  const all = messages(botId, undefined, 80).filter((m) => (m.role === "user" || m.role === "assistant") && m.text?.trim() && m.status !== "streaming" && m.status !== "error");
+export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096, exclude: string[] = []): Msg[] {
+  const skipIds = new Set(exclude);
+  const all = messages(botId, undefined, 80).filter((m) => (m.role === "user" || m.role === "assistant") && m.text?.trim() && m.status !== "streaming" && m.status !== "error" && m.status !== "stopped" && !skipIds.has(m.id));
   // The newest user messages are this request (sent separately, with any call instructions).
   let skip = skipUserTurns;
   while (skip > 0 && all.length && all[all.length - 1].role === "user") (all.pop(), skip--);
@@ -802,7 +840,7 @@ async function tryPhoneFirst(bot: Bot, own: ProviderConfig, batch: Queued[], sig
   const attachments = batch.reduce((n, b) => n + (b.attachments?.length ?? 0), 0);
   const { ready, ctx } = await phoneReady();
   const system = phoneSystem(bot);
-  const hist = phoneHistory(bot.id, batch.length, ctx);
+  const hist = phoneHistory(bot.id, batch.length, ctx, waitingIds(bot.id));
   const prompt = batch.map((b) => b.text).join("\n\n");
   const promptTokens = Math.ceil((system.length + prompt.length + hist.reduce((n, m) => n + JSON.stringify(m.content).length, 0)) / 3.5);
   const r = route({ text: raw, attachments, source, own, ready, promptTokens, contextSize: ctx });
@@ -852,11 +890,11 @@ async function tryPhoneFirst(bot: Bot, own: ProviderConfig, batch: Queued[], sig
     // The bot's own memory of the chat keeps up: API AIs share this history; subscription AIs are caught up later.
     const h = history(bot.id);
     const fresh = h.length === 0;
-    const exclude = [...batch.map((x) => x.msgId).filter((x): x is string => Boolean(x)), b.id];
+    const exclude = [...batch.map((x) => x.msgId).filter((x): x is string => Boolean(x)), ...waitingIds(bot.id), b.id];
     const caught = fresh || hasMark(bot.id, "api") ? catchUp(bot.id, "api", { fresh, exclude }) : "";
     h.push({ role: "user", content: [...(caught ? [{ type: "text", text: caught } as Block] : []), { type: "text", text: raw }] }, { role: "assistant", content: [{ type: "text", text }] });
     setHistory(bot.id, h);
-    markSeen(bot.id, "api");
+    markSeen(bot.id, "api", waitingIds(bot.id));
     if (own.kind === "subscription") noteLocalTurn(bot.id, raw, text);
     const report: ProviderReport = { provider: p.id, model: p.defaultModel, fallback: false, failed: [] };
     lastReport.set(bot.id, report);

@@ -87,6 +87,7 @@ async function main() {
   const { ensureImprover, startImprover } = await import("./improve.ts");
   await step("improver", () => ensureImprover());
   await step("scheduler", () => startScheduler());
+  await step("work list", async () => (await import("./work-list.ts")).startWorkList());
   const { startWeather } = await import("./weather.ts");
   await step("weather", () => startWeather());
   const { startJourneys } = await import("./journeys.ts");
