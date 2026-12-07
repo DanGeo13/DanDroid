@@ -48,6 +48,13 @@ function when(iso?: string) {
 /** Every screen, from the navigation registry (nav/registry.ts). */
 type View = Route;
 
+/** Bottom-bar destinations other than Home: they show the bottom bar too, and swap in place. */
+const TAB_HOMES = new Set<string>(["today", "resources", "more"]);
+const viewKey = (v: View) => JSON.stringify(v);
+/** The scrolling area of a screen: the bot list on Home, the page on other screens (chats scroll themselves). */
+const scroller = (v: View): HTMLElement | null =>
+  v.kind === "list" ? document.querySelector(".sidebar .list") : v.kind === "chat" || v.kind === "call" ? null : document.querySelector(".main .page");
+
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
  * next one (a bot's question or approval first, then a message to reply to, then notifications).
@@ -135,28 +142,45 @@ function Home({ poll }: { poll: boolean }) {
   const newScreens = useFlag("ui.nebula");
   const [view, setViewState] = useState<View>({ kind: "list" });
   const depth = useRef(0);
+  /** The screens behind the current one (stack[depth] is the current screen), mirroring the browser history. */
+  const stack = useRef<View[]>([{ kind: "list" }]);
+  /** Where each screen was scrolled to, so Back and tab switches return to the same place (NAVIGATION_RULES.md 9). */
+  const scrolls = useRef(new Map<string, number>());
+  const restoreFor = useRef<string | null>(null);
+  const remember = () => {
+    const el = scroller(viewRef.current);
+    if (el) scrolls.current.set(viewKey(viewRef.current), el.scrollTop);
+  };
   /** Opens a screen and records it, so Back returns to the previous one. */
   const setView = (v: View) => {
+    remember();
     if (v.kind === "list") {
       // Going home: unwind instead of stacking more screens.
+      restoreFor.current = viewKey(v);
       if (depth.current > 0) history.go(-depth.current);
       else setViewState(v);
       return;
     }
+    restoreFor.current = null;
     depth.current += 1;
+    stack.current = [...stack.current.slice(0, depth.current), v];
     history.pushState({ v, depth: depth.current }, "");
     setViewState(v);
     const f = featureFor(v);
     if (f) noteVisit(f.id);
   };
-  /** Changes the current screen without adding a Back step (e.g. switching settings tabs). */
-  const replaceView = (v: View) => {
+  /** Changes the current screen without adding a Back step (switching settings tabs, or between bottom-bar tabs). */
+  const replaceView = (v: View, restore = false) => {
+    remember();
+    restoreFor.current = restore ? viewKey(v) : null;
+    stack.current[depth.current] = v;
     history.replaceState({ v, depth: depth.current }, "");
     setViewState(v);
   };
+  /** Back always means the previous screen; with nothing behind, Home. Never a hard-coded screen. */
   const goBack = () => {
     if (depth.current > 0) history.back();
-    else setViewState({ kind: "list" });
+    else setView({ kind: "list" });
   };
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [onboarding, setOnboarding] = useState(false);
@@ -254,12 +278,34 @@ function Home({ poll }: { poll: boolean }) {
     if (view.kind === "chat") void loadMsgs(view.botId);
   }, [view.kind === "chat" ? view.botId : null]);
 
+  // Coming back to a screen: put it where it was scrolled to, once its content has loaded (up to 2 seconds).
+  useEffect(() => {
+    const k = viewKey(view);
+    if (restoreFor.current !== k) return;
+    restoreFor.current = null;
+    const y = scrolls.current.get(k);
+    if (!y) return;
+    let tries = 0;
+    let timer = 0;
+    const tick = () => {
+      const el = scroller(view);
+      if (el && (el.scrollHeight - el.clientHeight >= y || ++tries >= 40)) el.scrollTop = y;
+      else if (tries < 40) timer = window.setTimeout(tick, 50);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [view]);
+
   // Back (phone navigation bar / gesture, or the browser's Back) moves one screen back.
   useEffect(() => {
     if (!history.state) history.replaceState({ v: { kind: "list" }, depth: 0 }, "");
     const onPop = (e: PopStateEvent) => {
+      remember();
+      const v: View = e.state?.v ?? { kind: "list" };
       depth.current = e.state?.depth ?? 0;
-      setViewState(e.state?.v ?? { kind: "list" });
+      stack.current = [...stack.current.slice(0, depth.current), v];
+      restoreFor.current = viewKey(v);
+      setViewState(v);
     };
     window.addEventListener("popstate", onPop);
     // Called by the Android app; returns false when already on the home screen.
@@ -285,10 +331,20 @@ function Home({ poll }: { poll: boolean }) {
   const openFeature = (f: Feature) => {
     if (f.route) setView(f.route);
   };
+  /** After a call: back to the bot's chat (to read what was said); back where you were when there's no bot. */
+  const endCall = (botId?: string) => {
+    const prev = stack.current[depth.current - 1];
+    if (!botId) return goBack();
+    if (prev?.kind === "chat" && prev.botId === botId) return goBack();
+    replaceView({ kind: "chat", botId });
+  };
   /** The bottom bar: tapping the tab you're on does nothing; Talk calls your pinned bot. */
   const goPrimary = (f: Feature) => {
     if (f.id === "talk") return setView({ kind: "call", botId: (bots.find((b) => b.pinned) ?? bots[0])?.id });
-    if (f.route && f.route.kind !== view.kind) setView(f.route);
+    if (!f.route || f.route.kind === view.kind) return;
+    // Between Today, Saved and More the tab swaps in place, so Back from any of them goes Home (like Android apps).
+    if (f.route.kind !== "list" && TAB_HOMES.has(view.kind)) replaceView(f.route, true);
+    else setView(f.route);
   };
 
   if (onboarding) return <Onboarding onDone={() => (setOnboarding(false), void api("settings/general", { method: "PUT", body: { onboardingDone: true } }))} />;
@@ -441,7 +497,7 @@ function Home({ poll }: { poll: boolean }) {
             }}
           />
         ) : view.kind === "call" ? (
-          <CallScreen callId={view.callId} botId={view.botId} onEnd={() => setView(view.botId ? { kind: "chat", botId: view.botId } : { kind: "list" })} />
+          <CallScreen callId={view.callId} botId={view.botId} onEnd={() => endCall(view.botId)} />
         ) : view.kind === "replydesk" ? (
           <ReplyDesk focusId={view.id} onBack={goBack} openBot={openBot} />
         ) : view.kind === "alerts" ? (
@@ -463,21 +519,21 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "resources" ? (
           <Resources onBack={goBack} />
         ) : view.kind === "improve" ? (
-          <Improve onBack={() => setView({ kind: "list" })} openBot={(id) => setView({ kind: "chat", botId: id })} openJobs={(key) => setView({ kind: "jobs", focus: key })} focus={view.focus} />
+          <Improve onBack={goBack} openBot={(id) => setView({ kind: "chat", botId: id })} openJobs={(key) => setView({ kind: "jobs", focus: key })} focus={view.focus} />
         ) : view.kind === "goals" ? (
-          <Goals onBack={() => setView({ kind: "list" })} openActivity={() => setView({ kind: "activity" })} openAutomations={() => setView({ kind: "automations" })} />
+          <Goals onBack={goBack} openActivity={() => setView({ kind: "activity" })} openAutomations={() => setView({ kind: "automations" })} />
         ) : view.kind === "activity" ? (
-          <ActivityLog onBack={() => setView({ kind: "goals" })} />
+          <ActivityLog onBack={goBack} />
         ) : view.kind === "automations" ? (
-          <Automations onBack={() => setView(newScreens ? { kind: "list" } : { kind: "goals" })} />
+          <Automations onBack={goBack} />
         ) : view.kind === "approvals" ? (
-          <Approvals onBack={() => setView({ kind: "list" })} />
+          <Approvals onBack={goBack} />
         ) : view.kind === "memory" ? (
-          <MemoryScreen onBack={() => setView({ kind: "list" })} />
+          <MemoryScreen onBack={goBack} />
         ) : view.kind === "usage" ? (
-          <Usage onBack={() => setView({ kind: "list" })} />
+          <Usage onBack={goBack} />
         ) : view.kind === "jobs" ? (
-          <Jobs onBack={() => setView({ kind: "list" })} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
+          <Jobs onBack={goBack} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
           <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "more" ? (
@@ -497,6 +553,7 @@ function Home({ poll }: { poll: boolean }) {
             </div>
           </div>
         )}
+        {TAB_HOMES.has(view.kind) ? <PrimaryNav route={view} go={goPrimary} badges={{ more: pendingReplies }} /> : null}
       </div>
       <ApprovalTray cards={cards} bots={bots} hideBotId={view.kind === "chat" ? view.botId : undefined} onDone={() => void loadState()} />
     </div>

@@ -583,3 +583,6 @@ html, body { overflow: hidden; }
 .pin-btn[aria-pressed="true"] { color: var(--text); }
 .pin-btn[aria-pressed="true"] svg { fill: currentColor; }
 .more-tip { margin: .4rem .2rem 1.2rem; }
+/* Today, Saved and More keep the bottom bar on phones; on wide screens the sidebar already shows it. */
+.main > .signnav { flex: none; }
+@media (min-width: 801px) { .main > .signnav { display: none; } }
