@@ -3,6 +3,7 @@ import { api } from "./api.ts";
 import { copyText, toast } from "./actions.tsx";
 import { IconBack, IconBell, IconCar, IconClock, IconShare, IconArrow } from "./icons.tsx";
 import { SignRow } from "./places.tsx";
+import { ScreenHeader } from "./nav/header.tsx";
 
 type Option = { tolls: boolean; minutes: number; delayMinutes: number; km: number; arrive: string; leaveBy: string; lateMinutes: number };
 type Drive = { key: string; title: string; start: string; destination: string; origin: string; bufferMinutes: number; options: Option[]; incidents?: { id: string; kind: string; road: string; description: string; delayMinutes?: number; route: "toll" | "no-toll" | "both" }[]; live: boolean; checkedAt: string; mapsUrl: string; lateMessage: string };
@@ -18,21 +19,7 @@ const hm = (iso: string) => {
 };
 const fail = (e: unknown) => toast(`Couldn't do that: ${(e as Error).message}`);
 
-function Header({ title, sub, onBack }: { title: string; sub: string; onBack: () => void }) {
-  return (
-    <div class="topbar">
-      <button class="icon-btn" onClick={onBack} aria-label="Back">
-        <IconBack />
-      </button>
-      <h1>
-        <span>
-          {title}
-          <span class="sub">{sub}</span>
-        </span>
-      </h1>
-    </div>
-  );
-}
+const Header = ScreenHeader;
 
 /** Journeys: today's trips with a venue, and the keys for driving and public transport. */
 export function Journeys({ onBack, openJourney, openPlaces }: { onBack: () => void; openJourney: (key: string) => void; openPlaces: () => void }) {

@@ -3,6 +3,7 @@ import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
 import { toast } from "./actions.tsx";
 import { IconArrow, IconBack, IconBell, IconCloudRain, IconPlus, IconRing } from "./icons.tsx";
+import { ScreenHeader } from "./nav/header.tsx";
 
 type Stop = { key: string; start: string; title: string; venue?: string; place?: { id: string; name: string; district?: string }; confidence: "confirmed" | "likely" | "unknown"; ambiguous?: string[]; note: string; home?: boolean; calendar?: string };
 type Day = { day: "today" | "tomorrow"; date: string; stops: Stop[]; checkedAt: string; unchecked: string[]; problem?: string };
@@ -24,21 +25,7 @@ const when = (iso: string) => (isToday(iso) ? hm(iso) : `Tomorrow ${hm(iso)}`);
 const confidenceLabel = { confirmed: "confirmed", likely: "likely", unknown: "to confirm" } as const;
 const fail = (e: unknown) => toast(`Couldn't do that: ${(e as Error).message}`);
 
-function Header({ title, sub, onBack }: { title: string; sub: string; onBack: () => void }) {
-  return (
-    <div class="topbar">
-      <button class="icon-btn" onClick={onBack} aria-label="Back">
-        <IconBack />
-      </button>
-      <h1>
-        <span>
-          {title}
-          <span class="sub">{sub}</span>
-        </span>
-      </h1>
-    </div>
-  );
-}
+const Header = ScreenHeader;
 
 /** A destination row in the sign world: drawn pictogram in a black square, title and note, arrow at the edge. */
 export function SignRow({ icon, title, note, onClick, href, urgent }: { icon: ComponentChildren; title: ComponentChildren; note?: ComponentChildren; onClick?: () => void; href?: string; urgent?: boolean }) {

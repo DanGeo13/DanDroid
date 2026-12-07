@@ -1,6 +1,7 @@
 # DanDroid: handoff for coding agents
 
-Read this whole file before changing anything. It describes the project, how to build and test it, the house
+Read this whole file before changing anything. For UI or navigation work also read [NAVIGATION_RULES.md](NAVIGATION_RULES.md)
+and [DESIGN.md](DESIGN.md); [CLAUDE.md](CLAUDE.md) lists everything to read first. It describes the project, how to build and test it, the house
 rules, and exactly where work stopped (7 Dec 2026).
 
 ## 1. What DanDroid is
