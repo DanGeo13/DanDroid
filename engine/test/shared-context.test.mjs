@@ -81,11 +81,13 @@ test("one conversation across ChatGPT, a key AI, Claude, the phone model and oth
     await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: phone.url, defaultModel: "Phone-Q4" });
     const [maus, researcher] = (await e.call("/api/state")).data.bots;
     const chat = async (b) => (await e.call(`/api/bots/${b.id}/messages`)).data;
+    // A tool-only step can finish with an empty message before the bot replies.
+    const finishedReplies = (items) => items.filter((m) => m.role === "assistant" && m.status === "done" && m.text.trim());
     const ask = async (b, text) => {
-      const before = (await chat(b)).filter((m) => m.role === "assistant" && m.status === "done").length;
+      const before = finishedReplies(await chat(b)).length;
       await e.call(`/api/bots/${b.id}/messages`, "POST", { text });
       return until(async () => {
-        const done = (await chat(b)).filter((m) => m.role === "assistant" && m.status === "done");
+        const done = finishedReplies(await chat(b));
         return done.length > before && done.at(-1);
       }, `reply to "${text}"`);
     };
