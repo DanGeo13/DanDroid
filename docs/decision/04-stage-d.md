@@ -9,8 +9,8 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
 |---|---|---|
 | Check-in mail: interrupt now / later / keep quietly | `decisions.checkinMail` | Merged (#107) |
 | Reply Desk: second opinion on needs-reply | `decisions.replyDesk` | Merged (#108) |
-| Morning Brief: which events need preparation? | `decisions.prep` | This PR |
-| Money: is this transaction unusual? (plain code keeps all arithmetic) | — | Planned |
+| Morning Brief: which events need preparation? | `decisions.prep` | Merged (#109) |
+| Money: new spending worth a look (plain code keeps all arithmetic) | `decisions.unusualSpending` | This PR |
 | Travel: does this disruption matter for this trip? | — | Planned |
 | Conversations: commitment / worth remembering | — | Planned |
 | Phone model first: escalate or not | — | Planned |
@@ -48,3 +48,18 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
   Disabled; nothing is created or changed.
 - No answer, unsure, error or more than 30 seconds: no label.
 - Tests: `engine/test/decision-prep.test.mjs`.
+
+## Spending worth a look (`engine/src/frollo-import.ts`)
+
+- Runs after a transaction import that adds new rows (Frollo CSV, by hand or from email). Only purchases from the
+  last 14 days; never income, transfers or excluded rows.
+- **Plain code** works out, per purchase: times bought at that place before, the usual (median) amount there, how
+  many times the usual this is, and a likely **duplicate** (same amount, same place, same account, within 3 days).
+  Duplicates are flagged by plain code alone and never sent to the model.
+- **The Decision model** answers the fixed `unusual-transaction` question from those facts (place, category, amount,
+  date, weekday, history; never account numbers), at most 15 per import, within 60 seconds.
+- Anything flagged goes into one low-priority notification ("N transactions worth a look") that says nothing has
+  been changed or reported, and into `GET /api/payday/transactions/checks`. A label only, so every mode except
+  Disabled behaves the same.
+- No answer, unsure, error or too slow: not flagged.
+- Tests: `engine/test/decision-unusual.test.mjs`.
