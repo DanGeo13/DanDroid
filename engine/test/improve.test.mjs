@@ -52,7 +52,7 @@ test("improver: setup, max 5, refusals, approve / not now / dismiss, code hand-o
     const routine = (await e.call("/api/routines")).data.find((r) => r.system === "self-improve");
     assert.equal(routine.botId, imp.id);
     assert.equal(routine.timeoutMinutes, 10);
-    assert.equal(routine.scheduleText.startsWith("Once a day"), true, routine.scheduleText);
+    assert.equal(routine.scheduleText.startsWith("Every day"), true, routine.scheduleText);
     assert.match(routine.scheduleText, /2:30 am/);
     // Existing bots untouched; only the Improver gets improve_* tools.
     const maus = st.bots.find((b) => b.name === "Maus");

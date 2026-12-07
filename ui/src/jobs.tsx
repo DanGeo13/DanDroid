@@ -313,7 +313,7 @@ export function Jobs({ onBack, openImprove, focus }: { onBack: () => void; openI
         <button class="icon-btn" onClick={onBack} aria-label="Back">
           <IconBack />
         </button>
-        <h1>Jobs</h1>
+        <h1>Work list</h1>
       </div>
       <div class="page">
         <WorkList nowMs={nowMs} />

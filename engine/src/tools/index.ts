@@ -479,7 +479,7 @@ export type { Tool };
 // ---------------- Routines ----------------
 
 const scheduleSchema = {
-  kind: { type: "string", enum: ["daily", "weekly", "alert", "custom", "once", "interval"], description: "daily = Once a Day; weekly = Once a Week; alert = Upon Alert; custom = intervals / specific dates / recurring" },
+  kind: { type: "string", enum: ["daily", "weekly", "alert", "custom", "once", "interval"], description: "daily = Every day; weekly = Certain days (e.g. weekdays); alert = Upon Alert; custom = intervals / specific dates / recurring" },
   time: str("daily/weekly: local time HH:MM"),
   days: { type: "array", items: { type: "number" }, description: "weekly (or custom recurring): weekdays 0=Sun..6=Sat" },
   time_zone: str('IANA time zone, e.g. "Australia/Sydney" (default: the phone\'s)'),
@@ -526,7 +526,7 @@ function routineTools(): Tool[] {
       group: "core",
       spec: {
         name: "routine_create",
-        description: "Create a routine: Once a Day, Once a Week, Upon Alert, or Custom (intervals of 15+ minutes, specific dates, recurring). Write the prompt as instructions to yourself, including when to call notify_user.",
+        description: "Create a routine: Every day, Certain days (e.g. weekdays), Upon Alert, or Custom (intervals of 15+ minutes, specific dates, recurring). Write the prompt as instructions to yourself, including when to call notify_user.",
         inputSchema: obj({ title: str("Short name"), prompt: str("What to do each time"), ...scheduleSchema }, ["title", "prompt", "kind"]),
       },
       run: async (c, i) => {

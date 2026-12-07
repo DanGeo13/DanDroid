@@ -75,7 +75,7 @@ function WaitingItem({ w, act }: { w: Waiting; act: (p: Promise<unknown>) => voi
   );
 }
 
-export function Automations({ onBack }: { onBack: () => void }) {
+export function Automations({ onBack, openRoutines }: { onBack: () => void; openRoutines?: () => void }) {
   const [d, setD] = useState<Data | null>(null);
   const [limits, setLimits] = useState<{ limit: string; budget: string; every: string } | null>(null);
   const load = () =>
@@ -128,6 +128,27 @@ export function Automations({ onBack }: { onBack: () => void }) {
             ) : null}
 
             <section class="section">
+              <h2>Your automations ({d.automations.length})</h2>
+              {crud ? <button class="btn small" style={{ marginBottom: "8px" }} onClick={() => setSheet({})}>+ New routine</button> : openRoutines ? <button class="btn small" style={{ marginBottom: "8px" }} onClick={openRoutines}>+ New routine</button> : null}
+              {d.automations.length ? d.automations.map((i) => (
+                <div class={crud ? "payday-line auto-line" : "payday-line"} key={`${i.kind}:${i.id}`}>
+                  <div>
+                    <strong>{i.name}</strong>
+                    <small>{i.kind === "routine" ? "Routine" : "Workflow"} · {i.when}{i.usesAi ? " · uses AI" : " · no AI"}</small>
+                    <small>Next: {i.enabled ? when(i.nextRunAt) : "paused"} · Last: {i.last ? `${i.last.status} ${when(i.last.at)}` : "never ran"}</small>
+                    {i.last?.note ? <small class="muted">{i.last.note}</small> : null}
+                  </div>
+                  <div class="auto-actions">
+                    <button class="btn secondary small" onClick={() => pause(i)}>{i.enabled ? "Pause" : "Resume"}</button>
+                    {crud && i.kind === "routine" ? <button class="btn secondary small" onClick={() => setSheet({ routine: routines.find((r) => r.id === i.id) })} disabled={!routines.some((r) => r.id === i.id)}>Edit</button> : null}
+                    {crud ? <button class="btn secondary small" onClick={() => remove(i)}>Delete</button> : null}
+                  </div>
+                </div>
+              )) : <p class="muted">None yet. Make one on the Goals screen, ask a bot for a routine, or add a suggestion below.</p>}
+              <p class="help">{crud ? "Workflows are changed on the Goals screen (Change)." : "To change one: routines in Settings → Routines & alerts; workflows on the Goals screen (Change)."}</p>
+            </section>
+
+            <section class="section">
               <h2>Guard rails</h2>
               <label class="toggle" style={{ alignItems: "flex-start" }}>
                 <span>Use guard rails for everything automatic<br /><span class="help">Consent per action, a daily limit, quiet hours and a daily AI budget, with every decision logged. Also switches on webhook and new-file triggers.</span></span>
@@ -176,27 +197,6 @@ export function Automations({ onBack }: { onBack: () => void }) {
                   {d.heartbeat.lastSummary ? <pre style={{ whiteSpace: "pre-wrap", fontSize: "13px" }}>{d.heartbeat.lastSummary}</pre> : null}
                 </>
               ) : null}
-            </section>
-
-            <section class="section">
-              <h2>Your automations ({d.automations.length})</h2>
-              {crud ? <button class="btn small" style={{ marginBottom: "8px" }} onClick={() => setSheet({})}>+ New routine</button> : null}
-              {d.automations.length ? d.automations.map((i) => (
-                <div class={crud ? "payday-line auto-line" : "payday-line"} key={`${i.kind}:${i.id}`}>
-                  <div>
-                    <strong>{i.name}</strong>
-                    <small>{i.kind === "routine" ? "Routine" : "Workflow"} · {i.when}{i.usesAi ? " · uses AI" : " · no AI"}</small>
-                    <small>Next: {i.enabled ? when(i.nextRunAt) : "paused"} · Last: {i.last ? `${i.last.status} ${when(i.last.at)}` : "never ran"}</small>
-                    {i.last?.note ? <small class="muted">{i.last.note}</small> : null}
-                  </div>
-                  <div class="auto-actions">
-                    <button class="btn secondary small" onClick={() => pause(i)}>{i.enabled ? "Pause" : "Resume"}</button>
-                    {crud && i.kind === "routine" ? <button class="btn secondary small" onClick={() => setSheet({ routine: routines.find((r) => r.id === i.id) })} disabled={!routines.some((r) => r.id === i.id)}>Edit</button> : null}
-                    {crud ? <button class="btn secondary small" onClick={() => remove(i)}>Delete</button> : null}
-                  </div>
-                </div>
-              )) : <p class="muted">None yet. Make one on the Goals screen, ask a bot for a routine, or add a suggestion below.</p>}
-              <p class="help">{crud ? "Workflows are changed on the Goals screen (Change)." : "To change one: routines in Settings → Routines & alerts; workflows on the Goals screen (Change)."}</p>
             </section>
 
             {crud ? (

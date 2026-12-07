@@ -8,8 +8,8 @@ import type { Bot } from "./types.ts";
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const OPTIONS = [
   { kind: "alert", label: "Upon Alert", hint: "When an alert or event arrives" },
-  { kind: "daily", label: "Once a Day", hint: "At a set time" },
-  { kind: "weekly", label: "Once a Week", hint: "On chosen weekdays" },
+  { kind: "daily", label: "Every day", hint: "At a set time" },
+  { kind: "weekly", label: "Certain days", hint: "Weekdays, weekends or days you pick" },
   { kind: "custom", label: "Custom", hint: "Intervals, dates, repeats" },
   { kind: "decision", label: "Decision", hint: "Ask Decision Intelligence during a check-in" },
   { kind: "context", label: "Context", hint: "Ask only when a fact is old enough" },
@@ -391,7 +391,7 @@ export function Routines({ bots }: { bots: Bot[] }) {
               </div>
             </div>
             <div class="muted" style={{ fontSize: ".78rem", marginTop: ".2rem" }}>
-              <b>{r.mode === "script" ? "Runs by script (no AI)" : "Runs by AI"}</b>
+              <b>{r.mode === "script" ? "Runs by script (no AI)" : "Runs by AI (needs an AI set up in Settings → AI)"}</b>
               {r.scriptNote ? ` · ${r.scriptNote}` : ""}
             </div>
             {r.script ? (

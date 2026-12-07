@@ -4,7 +4,7 @@
  * User-facing options:
  *   - "alert"   Upon Alert: when a matching alert/event happens.
  *   - "daily"   Once a Day at a local time.
- *   - "weekly"  Once a Week on one or more weekdays at a local time.
+ *   - "weekly"  On certain days (one or more weekdays) at a local time.
  *   - "custom"  Intervals (15 min or more), specific dates/times, or
  *               recurring every N days at several times; optional
  *               execution window and conditions.
@@ -278,9 +278,9 @@ export function describeSchedule(s: Schedule): string {
         return `At check-in, ask about ${source}${age}${tz}${win}${cond}`;
       }
       case "daily":
-        return `Once a day at ${time12(s.time!)}${tz}${win}${cond}`;
+        return `Every day at ${time12(s.time!)}${tz}${win}${cond}`;
       case "weekly":
-        return `Once a week: ${dayList(s.days ?? [])} at ${time12(s.time!)}${tz}${win}${cond}`;
+        return `On ${dayList(s.days ?? [])} at ${time12(s.time!)}${tz}${win}${cond}`;
       case "once":
         return `Once on ${new Date(s.at!).toLocaleString()}${cond}`;
       case "interval":
