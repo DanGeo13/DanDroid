@@ -201,7 +201,7 @@ export function ReplyCard({ id, item, focus = false, openBot, onChange }: { id: 
           {it.subject ? <div style={{ fontWeight: 600, marginTop: ".2rem" }}>{it.subject}</div> : null}
           <div class="reply-text">{it.text}</div>
           <div class="muted" style={{ fontSize: ".78rem" }}>
-            {it.preview ? <span class="pill">Preview</span> : null} {it.likely ? `May need a reply — ${it.reason}` : it.reason}
+            {it.preview ? <span class="pill">Preview</span> : null} {it.likely ? `May need a reply — ${it.reason}` : it.reason}{it.secondOpinion && !it.secondOpinion.applied ? <span class="help"> · Decision model: {it.secondOpinion.key === "yes" ? "probably needs a reply" : "probably no reply needed"}</span> : null}
             {it.openedAt && !done ? " · opened, still pending" : ""}
             {it.copiedAt && !done ? " · copied, still pending" : ""}
             {done ? ` · ${statusLabel[it.status] ?? it.status}` : ""}
