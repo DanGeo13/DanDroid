@@ -129,7 +129,7 @@ export function Usage({ onBack }: { onBack: () => void }) {
 
               <section class="section">
                 <h2>Saved by each setting</h2>
-                <p class="help">Estimated input tokens not paid for in full. Turn settings on in Settings → AI → Token savings.</p>
+                <p class="help">Estimated input tokens not paid for in full. Turn settings on in Settings → AI → Optional features.</p>
                 <Bars rows={Object.entries(SAVERS).map(([k, v]) => ({ label: v.label, value: Math.round(d.savings[k] ?? 0), note: flags[k] ? "on" : "off" }))} />
                 {d.responseCacheHits ? <p class="help">{d.responseCacheHits} answers reused without calling the AI.</p> : null}
               </section>

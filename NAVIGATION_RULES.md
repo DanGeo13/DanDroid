@@ -30,7 +30,8 @@ categories, routes, visibility or order.
 3. **Categories.** Everything else lives in More, grouped as: Needs you, Your day, Money, Bots and talking,
    Automations, Saved and memory, Settings. *Checked (every listed feature is in a category).*
 4. **Progressive disclosure.** Screens show the common thing first; details and rare options sit one tap deeper
-   (a section, a "More options" row, a detail screen), never on the first screen.
+   (a section, a "More options" row, a detail screen), never on the first screen. Example: Settings → AI →
+   Optional features shows six groups with "Off" or "2 of 5 on"; the switches open on tap.
 5. **Shared components.** Use `ScreenHeader` (nav/header.tsx) for every screen header, `SignRow` for destination
    rows, `PrimaryNav` for the bottom bar and `MoreScreen` for the directory. Don't hand-draw new versions.
    *Checked for the bottom bar.*
@@ -80,6 +81,9 @@ Duplicate IDs, routes, owners and link prefixes · unregistered screens and sett
 hand-drawn bottom bar · jargon in labels · icon buttons without an accessible name · navigation touch targets
 under 48dp · More keeps its state and survives missing storage · hard-coded Back · tabs that don't swap in place
 or lose the bottom bar · screens that don't remember their scroll.
+
+`engine/test/settings-switches.test.mjs` keeps Settings → AI → Optional features tidy: every switch in exactly one
+plain group (a new one shows under Other, never hidden), and no developer terms in what people read.
 
 ## Manual checklist (every release)
 

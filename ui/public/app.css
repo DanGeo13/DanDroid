@@ -586,3 +586,10 @@ html, body { overflow: hidden; }
 /* Today, Saved and More keep the bottom bar on phones; on wide screens the sidebar already shows it. */
 .main > .signnav { flex: none; }
 @media (min-width: 801px) { .main > .signnav { display: none; } }
+/* Settings → AI → Optional features: one tappable group per kind of switch. */
+.feature-group > summary { display: grid; grid-template-columns: 1fr auto; gap: .1rem .6rem; align-items: baseline; min-height: 3rem; padding: .5rem 0; }
+.feature-group .fg-title { font-weight: 700; }
+.feature-group .fg-count { font-size: .86rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.feature-group .fg-about { grid-column: 1 / -1; margin: 0; }
+.feature-group .fg-needs { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin: .2rem 0 .4rem; }
+.feature-group .fg-needs .help { margin: 0; flex: 1 1 14rem; }

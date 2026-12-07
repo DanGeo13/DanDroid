@@ -1,4 +1,5 @@
 import { lazyScreen } from "./lazy.tsx";
+import { groupFeatures, shown } from "./feature-groups.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { api } from "./api.ts";
@@ -255,7 +256,7 @@ function DecisionIntelligence() {
     reload();
   };
   return (
-    <div class="section">
+    <div class="section" id="decision-intelligence">
       <h2>Decision Intelligence</h2>
       <p class="help">A small on-phone model (Decision-4B) that only chooses between options DanDroid gives it: interrupt you or not, what kind of email this is, is this worth remembering. It never writes replies or does anything by itself. Free and offline. Money, dates and permissions are always worked out by plain code, not by the model.</p>
       <div class="field">
@@ -795,44 +796,65 @@ function SmartModels({ providers }: { providers: Provider[] }) {
   );
 }
 
-/** Settings → AI → Token savings: the update-plan flags (all off by default) and the usage ledger (always on, numbers only). */
+/**
+ * Settings → AI → Optional features: every switch (all off by default), sorted into plain groups that open on tap
+ * (ui/src/feature-groups.ts), plus the AI usage numbers (always on, numbers only).
+ */
 function TokenSavings() {
   const [f, reloadF] = useLoad<any>("features");
   const [u] = useLoad<any>("usage-ledger");
   if (!f) return null;
   const set = (name: string, on: boolean) => run(async () => (await api("features", { method: "PUT", body: { name, on } }), reloadF(), void refreshFlags()))();
-  const ready = f.features.filter((x: any) => x.available);
-  const later = f.features.filter((x: any) => !x.available);
+  const { groups, planned } = groupFeatures<any>(f.features);
   const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
-  return (
-    <div class="section">
-      <h2>Token savings</h2>
-      <p class="help">Ways to send the AI less. All are off until you switch them on; with all off, DanDroid works exactly as before.</p>
-      {ready.map((x: any) => (
-        <label class="toggle" style={{ alignItems: "flex-start" }}>
-          <span>
-            {x.label}
-            <br />
-            <span class="help">{x.note}</span>
-          </span>
-          <input type="checkbox" checked={x.on} onChange={() => set(x.name, !x.on)} />
-        </label>
+  const usage = u ? (
+    <>
+      <div class="kv"><span>AI calls with a key (30 days)</span><strong>{u.calls}</strong></div>
+      <div class="kv"><span>Sent / received (tokens)</span><strong>{k(u.tokensIn)} / {k(u.tokensOut)}</strong></div>
+      <div class="kv"><span>Reused from the AI's cache</span><strong>{k(u.cacheRead)}</strong></div>
+      <div class="kv"><span>Reused answers</span><strong>{u.responseCacheHits}</strong></div>
+      {Object.entries(u.savings ?? {}).map(([name, n]: any) => (
+        <div class="kv"><span>Saved by {name === "layerCache" ? "prompt caching" : name === "contextGuru" ? "shrinking old tool output" : "reused answers"} (estimate)</span><strong>{k(n)} tokens</strong></div>
       ))}
-      {u ? (
-        <>
-          <div class="kv"><span>AI calls with a key (30 days)</span><strong>{u.calls}</strong></div>
-          <div class="kv"><span>Input / output tokens</span><strong>{k(u.tokensIn)} / {k(u.tokensOut)}</strong></div>
-          <div class="kv"><span>Read from prompt cache</span><strong>{k(u.cacheRead)}</strong></div>
-          <div class="kv"><span>Reused answers</span><strong>{u.responseCacheHits}</strong></div>
-          {Object.entries(u.savings ?? {}).map(([name, n]: any) => (
-            <div class="kv"><span>Saved by {name === "layerCache" ? "prompt caching" : name === "contextGuru" ? "shrinking old tool output" : "reused answers"} (estimate)</span><strong>{k(n)} tokens</strong></div>
-          ))}
-          <p class="help">Subscription programs (Claude, ChatGPT sign-in) report only how much of their limit is used, so they aren't counted here.</p>
-        </>
-      ) : null}
+      <p class="help">Subscription programs (Claude, ChatGPT sign-in) report only how much of their limit is used, so they aren't counted here.</p>
+    </>
+  ) : null;
+  return (
+    <div class="section" id="optional-features">
+      <h2>Optional features</h2>
+      <p class="help">Extra things DanDroid can do. All are off until you switch them on. Tap a group to see its switches.</p>
+      {groups.map((g) => {
+        const on = g.items.filter((x: any) => x.on).length;
+        return (
+          <details class="row-detail feature-group" key={g.id}>
+            <summary>
+              <span class="fg-title">{g.title}</span>
+              <span class="fg-count">{on ? `${on} of ${g.items.length} on` : "Off"}</span>
+              <span class="help fg-about">{g.about}</span>
+            </summary>
+            {g.needs ? (
+              <div class="fg-needs">
+                <p class="help">{g.needs.text}</p>
+                <button class="btn secondary small" onClick={() => document.getElementById(g.needs!.target)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{g.needs.button}</button>
+              </div>
+            ) : null}
+            {g.items.map((x: any) => (
+              <label class="toggle" style={{ alignItems: "flex-start" }} key={x.name}>
+                <span>
+                  {shown(g, x).label}
+                  <br />
+                  <span class="help">{shown(g, x).note}</span>
+                </span>
+                <input type="checkbox" checked={x.on} onChange={() => set(x.name, !x.on)} />
+              </label>
+            ))}
+            {g.id === "savings" ? usage : null}
+          </details>
+        );
+      })}
       <details class="row-detail">
-        <summary>Planned, not available yet ({later.length})</summary>
-        {later.map((x: any) => (
+        <summary>Planned, not available yet ({planned.length})</summary>
+        {planned.map((x: any) => (
           <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
         ))}
       </details>

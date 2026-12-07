@@ -21,7 +21,7 @@ What stays the same:
 ## The Improver: testing new features
 
 Ask the Improver ("turn on X so I can try it", "release it"):
-- `improve_features`: lists DanDroid's feature switches (all off by default), switches one on to try it, and switches it off again (or **all off**) if anything misbehaves. You can also undo it yourself in Settings → AI → Token savings → Turn all off.
+- `improve_features`: lists DanDroid's feature switches (all off by default), switches one on to try it, and switches it off again (or **all off**) if anything misbehaves. You can also undo it yourself in Settings → AI → Optional features → Turn all off.
 - `improve_release`: starts the gated release from `main`.
   - **test** channel: builds, tests and previews without touching the phone.
   - **live** channel: the real update.
