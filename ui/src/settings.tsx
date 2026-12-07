@@ -69,6 +69,22 @@ function PhoneFirst() {
   );
 }
 
+/** One conversation across AIs and bots (engine shared-context.ts). */
+function SharedContext() {
+  const [st, reload] = useLoad<any>("shared-context");
+  if (!st) return null;
+  return (
+    <label class="toggle" style={{ alignItems: "flex-start" }}>
+      <span>
+        Bots know your other chats
+        <br />
+        <span class="help">Each bot sees your recent chats with your other bots and can look up older ones, so you never have to repeat yourself. Within one chat, every AI (the phone model, Claude, ChatGPT or any other) always gets the whole conversation, whichever one answered before.</span>
+      </span>
+      <input type="checkbox" checked={st.acrossBots} onChange={() => run(async () => (await api("shared-context", { method: "PUT", body: { acrossBots: !st.acrossBots } }), reload()))()} />
+    </label>
+  );
+}
+
 /** The on-phone AI model: pick, download (Wi-Fi), start / stop. When running it's the "On this phone" provider. */
 function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
   const [st, reload] = useLoad<any>("local-model");
@@ -644,6 +660,10 @@ function AiTab({ bots }: { bots: Bot[] }) {
         const p = subProviders.find((x: Provider) => x.id === sub.id);
         return p ? <SubscriptionCard key={sub.id} sub={sub} p={p} isDefault={s.defaultProvider === p.id} reload={reload} /> : null;
       })}
+      <div class="section">
+        <h2>One conversation</h2>
+        <SharedContext />
+      </div>
       <OnPhoneModel reloadSettings={reload} />
       <DecisionIntelligence />
       <h2 style={{ fontSize: "1rem", margin: "1.2rem 0 .3rem" }}>Other models</h2>

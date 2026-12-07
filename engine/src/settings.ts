@@ -58,6 +58,8 @@ export interface Settings {
   decision?: Partial<import("./decision/manager.ts").DecisionPrefs>;
   /** Phone model first (local-first.ts): on by default; "calls" also uses it in voice calls. */
   localFirst?: { on?: boolean; calls?: boolean };
+  /** One conversation across AIs and bots (shared-context.ts): "acrossBots" off hides other bots' chats. */
+  sharedContext?: { acrossBots?: boolean };
   onboardingDone: boolean;
   timeZone: string;
   quietHours: { start: string; end: string } | null;

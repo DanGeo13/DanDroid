@@ -1,0 +1,177 @@
+// One conversation whoever answers: a chat moves between the ChatGPT subscription, an AI with a key, the Claude
+// subscription, back to ChatGPT and the phone's model, and every one of them sees what the others said. Another bot
+// sees the chat too (recent chats in its instructions, chat_search for more), unless that's switched off.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
+import { fakeModel, startEngine } from "./_engine.mjs";
+
+async function fakePhone() {
+  const server = http.createServer((req, res) => {
+    let b = "";
+    req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      const body = b ? JSON.parse(b) : {};
+      const send = (o) => (res.writeHead(200, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
+      if (req.url === "/secret/encrypt") return send({ cipher: Buffer.from(body.plain).toString("base64") });
+      if (req.url === "/secret/decrypt") return send({ plain: Buffer.from(body.cipher, "base64").toString() });
+      if (req.url === "/local-model/status") return send({ available: true, state: "ready", model: "Phone-Q4.gguf", models: [{ name: "Phone-Q4.gguf", size: 1 }], contextSize: 8192, download: null, downloadError: null });
+      if (req.url === "/local-model/start") return send({ ok: true });
+      return send({});
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+}
+
+/** Stand-in Claude Code and Codex, signed in, that log every call's arguments. */
+function fakePrograms(dir) {
+  const subs = path.join(dir, "subs");
+  for (const d of ["bin", "lib", "home/claude/.claude", "home/chatgpt/.codex"]) fs.mkdirSync(path.join(subs, d), { recursive: true });
+  fs.writeFileSync(path.join(subs, "lib", "ld-musl-aarch64.so.1"), "");
+  fs.writeFileSync(path.join(subs, "lib", "libstdc++.so.6"), "");
+  fs.writeFileSync(path.join(subs, "home/claude/.claude/.credentials.json"), "{}");
+  fs.writeFileSync(path.join(subs, "home/chatgpt/.codex/auth.json"), "{}");
+  const log = (name) => path.join(dir, `${name}-calls.log`);
+  const record = (name) => `for a in "$@"; do printf '%s\\n' "$a"; done >> "${log(name)}"; printf '===END===\\n' >> "${log(name)}"`;
+  fs.writeFileSync(path.join(subs, "bin", "codex"), `#!/bin/sh
+${record("codex")}
+echo '{"type":"thread.started","thread_id":"t1"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"ChatGPT reply number '"$(grep -c ===END=== "${log("codex")}")"'"}}'
+echo '{"type":"turn.completed"}'
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(subs, "bin", "claude"), `#!/bin/sh
+${record("claude")}
+echo '{"type":"system","subtype":"init","session_id":"c1"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Claude reply here"}]}}'
+echo '{"type":"result","is_error":false,"session_id":"c1"}'
+`, { mode: 0o755 });
+  const calls = (name) => (fs.existsSync(log(name)) ? fs.readFileSync(log(name), "utf8").split("===END===\n").filter(Boolean) : []);
+  return { calls };
+}
+
+const until = async (f, what, ms = 20000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+};
+
+test("one conversation across ChatGPT, a key AI, Claude, the phone model and other bots", { timeout: 180000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "md-shared-"));
+  const progs = fakePrograms(dir);
+  let phoneReply = { chunks: ["ESCAL", "ATE"] };
+  const phone = await fakeModel(() => phoneReply);
+  let ownReply = () => ({ text: "Key AI reply here" });
+  const own = await fakeModel((body, n) => ownReply(body, n));
+  const ph = await fakePhone();
+  const e = await startEngine({ dir, env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x", MAUSDROID_PHONE_MODEL_URL: phone.url.replace(/^http:\/\//, "").replace(/\/v1$/, "") } });
+  try {
+    const id = (await e.call("/api/endpoints", "POST", { label: "Own", baseUrl: own.url.replace(/\/v1$/, ""), needsKey: false })).data.id;
+    await e.call(`/api/settings/providers/${id}`, "PUT", { enabled: true, defaultModel: "fake" });
+    for (const s of ["claude", "chatgpt"]) await e.call(`/api/settings/providers/${s}`, "PUT", { enabled: true });
+    await e.call("/api/settings/general", "PUT", { providerOrder: [id] });
+    await e.call("/api/local-model/start", "POST", { name: "Phone-Q4.gguf" });
+    await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: phone.url, defaultModel: "Phone-Q4" });
+    const [maus, researcher] = (await e.call("/api/state")).data.bots;
+    const chat = async (b) => (await e.call(`/api/bots/${b.id}/messages`)).data;
+    // A tool-only step can finish with an empty message before the bot replies.
+    const finishedReplies = (items) => items.filter((m) => m.role === "assistant" && m.status === "done" && m.text.trim());
+    const ask = async (b, text) => {
+      const before = finishedReplies(await chat(b)).length;
+      await e.call(`/api/bots/${b.id}/messages`, "POST", { text });
+      return until(async () => {
+        const done = finishedReplies(await chat(b));
+        return done.length > before && done.at(-1);
+      }, `reply to "${text}"`);
+    };
+    const use = (b, providerId, model = null) => e.call(`/api/bots/${b.id}`, "PATCH", { providerId, model });
+
+    // 1. ChatGPT subscription first.
+    await use(maus, "chatgpt");
+    let r = await ask(maus, "My dog's name is Biscuit.");
+    assert.equal(r.text, "ChatGPT reply number 1");
+    assert.ok(!progs.calls("codex")[0].includes("\nresume\n"), "a new conversation");
+
+    // 2. An AI with a key takes over: it gets the conversation so far, ChatGPT's reply included.
+    await use(maus, id, "fake");
+    r = await ask(maus, "What's my dog called?");
+    assert.equal(r.text, "Key AI reply here");
+    let sent = JSON.stringify(own.seen.at(-1).messages);
+    assert.match(sent, /Biscuit/, "the key AI sees what was said to ChatGPT");
+    assert.match(sent, /ChatGPT reply number 1/, "…and ChatGPT's reply");
+
+    // 3. Claude subscription (no conversation of its own yet): starts with the whole chat.
+    await use(maus, "claude");
+    r = await ask(maus, "And what did you say first?");
+    assert.equal(r.text, "Claude reply here");
+    let call = progs.calls("claude").at(-1);
+    assert.ok(!call.includes("--resume"), "Claude starts its own conversation");
+    for (const said of ["Biscuit", "ChatGPT reply number 1", "Key AI reply here", "And what did you say first?"]) assert.ok(call.includes(said), `Claude sees "${said}"`);
+
+    // 4. Back to ChatGPT: it resumes its own conversation and is told only what happened since.
+    await use(maus, "chatgpt");
+    r = await ask(maus, "Back to you.");
+    call = progs.calls("codex").at(-1);
+    assert.match(call, /\nresume\nt1\n/, "ChatGPT's conversation was kept while Claude answered");
+    assert.ok(call.includes("Key AI reply here") && call.includes("Claude reply here"), "it's caught up on the other AIs' replies");
+    assert.ok(!call.includes("My dog's name is Biscuit."), "…without repeating what it already has");
+    const state = (await e.call("/api/state")).data.bots.find((b) => b.id === maus.id);
+    assert.equal(state.cliSession, "t1");
+    assert.equal(state.cliSessions?.claude, "c1", "Claude's conversation is kept for next time");
+
+    // 5. The phone's model answers: it sees the chat, whoever answered.
+    phoneReply = { text: "Biscuit, of course." };
+    r = await ask(maus, "quick one: dog's name again?");
+    assert.equal(r.text, "Biscuit, of course.");
+    sent = JSON.stringify(phone.seen.at(-1).messages);
+    assert.ok(sent.includes("My dog's name is Biscuit.") && sent.includes("Claude reply here"), "the phone model sees the whole recent chat");
+
+    // 6. ChatGPT again: it hears about the phone model's turn.
+    phoneReply = { chunks: ["ESCAL", "ATE"] };
+    r = await ask(maus, "thanks, write me a long poem about it");
+    call = progs.calls("codex").at(-1);
+    assert.ok(call.includes("quick one: dog's name again?") && call.includes("Biscuit, of course."), "the phone model's turn reaches ChatGPT");
+
+    // 7. Another bot knows about this chat, and can search it.
+    await use(researcher, id, "fake");
+    let searched = "";
+    ownReply = (body) => {
+      const last = body.messages.at(-1);
+      if (last.role === "tool") {
+        searched = String(last.content);
+        return { text: "Found it." };
+      }
+      return /search my chats/.test(JSON.stringify(last)) ? { tool: "chat_search", args: { query: "Biscuit" } } : { text: "Key AI reply here" };
+    };
+    r = await ask(researcher, "what's new?");
+    const system = own.seen.at(-1).messages[0];
+    assert.equal(system.role, "system");
+    assert.match(system.content, /recent chats with their other bots/);
+    assert.match(system.content, /With Maus[^\n]*Biscuit/, "the other bot sees the person's chat with Maus");
+    r = await ask(researcher, "search my chats for the dog");
+    assert.equal(r.text, "Found it.");
+    assert.match(searched, /Maus chat · Person: My dog's name is Biscuit\./, "chat_search finds it in Maus's chat");
+
+    // 8. Switched off: other bots' chats stay private.
+    assert.equal((await e.call("/api/shared-context")).data.acrossBots, true, "on by default");
+    await e.call("/api/shared-context", "PUT", { acrossBots: false });
+    ownReply = () => ({ text: "ok" });
+    await ask(researcher, "hello again");
+    assert.doesNotMatch(own.seen.at(-1).messages[0].content, /other bots/);
+  } catch (err) {
+    console.error(e.log().slice(-4000));
+    throw err;
+  } finally {
+    await e.stop();
+    phone.close();
+    own.close();
+    ph.close();
+  }
+});

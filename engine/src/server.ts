@@ -1253,6 +1253,12 @@ route("POST", "/api/local-model/start", async (req) => {
 });
 route("POST", "/api/local-model/stop", async () => (await localModel.stop(), json({ ok: true })));
 route("POST", "/api/local-model/delete", async (req) => (await localModel.remove(String(req.body?.name ?? "")), json({ ok: true })));
+route("GET", "/api/shared-context", () => json({ acrossBots: settings().sharedContext?.acrossBots !== false }));
+route("PUT", "/api/shared-context", (req) => {
+  const b = req.body ?? {};
+  if (typeof b.acrossBots === "boolean") updateSettings((s) => void (s.sharedContext = { ...(s.sharedContext ?? {}), acrossBots: b.acrossBots }));
+  return json({ acrossBots: settings().sharedContext?.acrossBots !== false });
+});
 // The AIModels folder (granted once with Android's folder picker; read only).
 route("GET", "/api/local-model/folder", async () => json(await localModel.folderList()));
 route("PUT", "/api/local-model/folder", async (req) => {
