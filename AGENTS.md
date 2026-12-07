@@ -252,7 +252,8 @@ The core is `engine/src/shared-context.ts`, which `engine/src/agent.ts` uses:
 
 1. **Stage D:** check-in mail sorting (`decisions.checkinMail`, PR #107, merged) and the Reply Desk second opinion
    (`decisions.replyDesk`, PR #108, merged) and Morning Brief preparation labels (`decisions.prep`, PR #109,
-   merged) and spending worth a look (`decisions.unusualSpending`, branch `decision-d-unusual`, engine 0.17.56); see `docs/decision/04-stage-d.md` for the hook list and status. Remaining hooks into email (`reply-desk.ts`), notifications (`phone-notifications.ts`, `notify.ts`),
+   merged) and spending worth a look (`decisions.unusualSpending`, PR #110, merged) and traffic that matters (`decisions.travel`,
+   branch `decision-d-travel`, engine 0.17.57); see `docs/decision/04-stage-d.md` for the hook list and status. Remaining hooks into email (`reply-desk.ts`), notifications (`phone-notifications.ts`, `notify.ts`),
    calendar, money (`payday*.ts`, `frollo-*.ts`; plain-code arithmetic only), travel (`journeys.ts`),
    conversations, tasks and phone-model-first escalation. Each sits behind its own switch.
 2. **Stage E:** feedback without retraining (review, reset and disable controls); a full decision history showing

@@ -3,6 +3,10 @@ import { emit } from "./events.ts";
 import { clip, now } from "./util.ts";
 import { getSecret, hasSecret, setSecret } from "./secrets.ts";
 import { notifyUser } from "./notify.ts";
+import { feature } from "./features.ts";
+import { TASKS } from "./decision/tasks.ts";
+import type { Result } from "./decision/decide.ts";
+import { decisionPrefs } from "./decision/manager.ts";
 import { cachedDay, expectedDay, homePlace, listPlaces, placeAt, type ExpectedStop, type Place } from "./places.ts";
 import { getLocation } from "./location.ts";
 import { bridgeAvailable } from "./bridge.ts";
@@ -549,17 +553,19 @@ export async function checkDepartures(at = Date.now()) {
       const extra = `${stop.key}|traffic`;
       if (!fresh.length || st.alerted.includes(extra)) continue;
       markSeen();
-      const big = fresh.filter((i) => (i.delayMinutes ?? 0) >= 10).sort((a, b) => (b.delayMinutes ?? 0) - (a.delayMinutes ?? 0))[0];
-      if (!big) continue;
+      const pick = await incidentWorthAlert(fresh, { title: r.title, minutes: best.minutes, lateMinutes: best.lateMinutes, minutesToStart: Math.round((Date.parse(r.start) - at) / 60_000) });
+      if (!pick) continue;
+      const big = pick.incident;
       store.update((x) => void x.alerted.push(extra));
+      const advisory = pick.by === "model" && decisionPrefs().mode === "advisory";
       await notifyUser({
-        title: `New: ${incidentText(big)}, leave now`,
-        body: `${big.description}. ${r.title} at ${hm(r.start)}, ${r.destination}.`,
+        title: pick.by === "rule" ? `New: ${incidentText(big)}, leave now` : `Heads-up: ${incidentText(big)} on your way to ${r.title}`,
+        body: `${big.description}. ${r.title} at ${hm(r.start)}, ${r.destination}.${pick.by === "model" ? " (The on-phone Decision model thinks this matters for your trip.)" : ""}`,
         type: "journey",
         source: "Journeys",
         eventId: `journey:${extra}`,
         link: `journey:${stop.key}`,
-        priority: s.sound ? "high" : "normal",
+        priority: pick.by === "rule" ? (s.sound ? "high" : "normal") : advisory ? "low" : "normal",
       }).catch(() => {});
       sent.push(extra);
       continue;
@@ -585,6 +591,51 @@ export async function checkDepartures(at = Date.now()) {
     sent.push(id);
   }
   return sent;
+}
+
+// ---------------- Decision Intelligence: smaller incidents that still matter (switch decisions.travel) ----------------
+
+type TravelDecider = (state: Record<string, unknown>) => Promise<Pick<Result, "key" | "fallback">>;
+let travelDecider: TravelDecider = async (state) => {
+  const { decide } = await import("./decision/manager.ts");
+  // Incident and trip facts as data; the options are the fixed travel-alert ones in tasks.ts.
+  return decide(TASKS["travel-alert"](state), { source: "journeys", urgent: true });
+};
+let travelBudgetMs = 20_000;
+/** Tests replace the decision model and the time limit. */
+export const setTravelDeciderForTests = (f: TravelDecider, ms = 20_000) => void ((travelDecider = f), (travelBudgetMs = ms));
+
+/**
+ * Which new incident (if any) gets the one extra alert. Plain code first: one adding 10+ minutes always does (as
+ * before). With the switch on, the Decision model is asked about the smaller or unknown-delay ones (at most 3);
+ * no answer, unsure or slow = no alert, as before.
+ */
+export async function incidentWorthAlert(fresh: DriveIncident[], trip: { title: string; minutes: number; lateMinutes: number; minutesToStart: number }): Promise<{ incident: DriveIncident; by: "rule" | "model" } | null> {
+  const big = fresh.filter((i) => (i.delayMinutes ?? 0) >= 10).sort((a, b) => (b.delayMinutes ?? 0) - (a.delayMinutes ?? 0))[0];
+  if (big) return { incident: big, by: "rule" };
+  if (!fresh.length || !feature("decisions.travel") || decisionPrefs().mode === "disabled") return null;
+  const ask = (async () => {
+    for (const i of fresh.slice(0, 3)) {
+      const state = {
+        incident: i.kind,
+        road: i.road.slice(0, 80),
+        description: i.description.slice(0, 160),
+        delay: i.delayMinutes === undefined ? "unknown" : `${i.delayMinutes} min`,
+        trip: { driveMinutes: trip.minutes, minutesUntilStart: trip.minutesToStart, lateMinutes: trip.lateMinutes },
+      };
+      try {
+        const r = await travelDecider(state);
+        if (!r.fallback && r.key === "alert") return { incident: i, by: "model" as const };
+      } catch {
+        /* no answer: next one */
+      }
+    }
+    return null;
+  })();
+  let timer: NodeJS.Timeout | undefined;
+  const out = await Promise.race([ask, new Promise<null>((res) => (timer = setTimeout(() => res(null), travelBudgetMs)))]);
+  clearTimeout(timer);
+  return out;
 }
 
 let timer: NodeJS.Timeout | null = null;
