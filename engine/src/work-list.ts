@@ -6,8 +6,13 @@
  * rest alone. The bot keeps its own permissions and approval rules: if it asks for approval or a question, the task
  * shows "Needs you" until you answer. Tasks survive restarts as records; one that was cut off by a restart is marked
  * "Interrupted" (never re-run by itself) and can be run again with one tap.
+ *
+ * Handoffs: a bot can give another bot a task (work_assign). The other bot does it in its own chat with its own
+ * tools and approval rules, and the result comes back to the first bot as a note in its chat (no new turn is
+ * started, so bots can't keep each other going). Limits: never to itself, at most two handoffs deep, and at most
+ * five handed-off tasks open at once.
  */
-import { getBot, patchMessage } from "./bots.ts";
+import { addMessage, getBot, patchMessage } from "./bots.ts";
 import { onTurnEnd, onTurnStart, sendToBot, stopQueued, stopCurrentTurn, isBusy, currentRunTags } from "./agent.ts";
 import { pendingCards } from "./approvals.ts";
 import { emit } from "./events.ts";
@@ -32,6 +37,10 @@ export interface WorkTask {
   key?: string;
   /** Run again from this task. */
   from?: string;
+  /** The bot that handed this task over (none = the person gave it). */
+  byBot?: string;
+  /** 1 = handed over by a bot the person was talking to; 2 = handed on again. */
+  depth?: number;
 }
 
 const tasks = collection<WorkTask[]>("work-tasks", []);
@@ -39,6 +48,9 @@ const TAG = "task:";
 const tagOf = (id: string) => `${TAG}${id}`;
 const idOf = (tag: string) => (tag.startsWith(TAG) ? tag.slice(TAG.length) : null);
 const MAX = 200;
+const MAX_DEPTH = 2;
+const MAX_OPEN_HANDOFFS = 5;
+const open = (t: WorkTask) => t.status === "queued" || t.status === "running";
 
 export const workListOn = () => feature("agent.workList");
 export const getTask = (id: string) => tasks.get().find((t) => t.id === id);
@@ -57,12 +69,12 @@ function patch(id: string, p: Partial<WorkTask>) {
 /** What the screen shows: the task plus whether it's waiting on you right now. */
 export function view(t: WorkTask) {
   const needsYou = t.status === "running" && currentRunTags(t.botId).includes(tagOf(t.id)) && pendingCards().some((c) => c.botId === t.botId);
-  return { ...t, bot: getBot(t.botId)?.name ?? "(deleted bot)", needsYou };
+  return { ...t, bot: getBot(t.botId)?.name ?? "(deleted bot)", needsYou, ...(t.byBot ? { by: getBot(t.byBot)?.name ?? "(deleted bot)" } : {}) };
 }
 export const listTasks = (limit = 50) => tasks.get().slice(-limit).reverse().map(view);
 
 /** Gives a bot a task. A repeat of the same request (same key, or same bot and words still waiting) returns the first. */
-export function assignTask(input: { botId: string; request: string; key?: string; from?: string }) {
+export function assignTask(input: { botId: string; request: string; key?: string; from?: string; byBot?: string }) {
   if (!workListOn()) throw new Error('The work list is off. Turn on "Work list" in Settings → Features first.');
   const bot = getBot(input.botId);
   if (!bot) throw new Error("Choose one of your bots.");
@@ -70,9 +82,20 @@ export function assignTask(input: { botId: string; request: string; key?: string
   if (!request) throw new Error("Write what the bot should do.");
   if (request.length > 4000) throw new Error("Keep the task under 4,000 characters.");
   const key = input.key ? String(input.key).slice(0, 80) : undefined;
-  const dupe = tasks.get().find((t) => (key && t.key === key) || (t.botId === bot.id && t.request === request && (t.status === "queued" || t.status === "running")));
+  const by = input.byBot ? getBot(input.byBot) : undefined;
+  let depth = 0;
+  if (input.byBot) {
+    if (!by) throw new Error("Unknown bot handing over the task.");
+    if (by.id === bot.id) throw new Error("Give the task to a different bot; do this one yourself.");
+    // How deep this chain already is: the task the handing-over bot is working on right now, if any.
+    const current = currentRunTags(by.id).map(idOf).map((id) => (id ? getTask(id) : undefined)).find(Boolean);
+    depth = (current?.depth ?? 0) + 1;
+    if (depth > MAX_DEPTH) throw new Error("This task was already handed on twice; finish it yourself or tell the person what's left.");
+  }
+  const dupe = tasks.get().find((t) => (key && t.key === key) || (t.botId === bot.id && t.request === request && open(t)));
   if (dupe) return { task: view(dupe), duplicate: true };
-  const task: WorkTask = { id: newId("task"), botId: bot.id, request, status: "queued", createdAt: now(), ...(key ? { key } : {}), ...(input.from ? { from: input.from } : {}) };
+  if (by && tasks.get().filter((t) => t.byBot && open(t)).length >= MAX_OPEN_HANDOFFS) throw new Error(`There are already ${MAX_OPEN_HANDOFFS} handed-over tasks still going; wait for one to finish (work_status).`);
+  const task: WorkTask = { id: newId("task"), botId: bot.id, request, status: "queued", createdAt: now(), ...(key ? { key } : {}), ...(input.from ? { from: input.from } : {}), ...(by ? { byBot: by.id, depth } : {}) };
   tasks.update((l) => {
     l.push(task);
     if (l.length > MAX) l.splice(0, l.length - MAX);
@@ -80,11 +103,13 @@ export function assignTask(input: { botId: string; request: string; key?: string
   tasks.flush();
   const msg = sendToBot(
     bot.id,
-    `📋 Work list task: ${request}`,
+    by ? `📋 Work list task from ${by.name}: ${request}` : `📋 Work list task: ${request}`,
     "task",
     [],
     tagOf(task.id),
-    "[This is a task from the person's work list: do it now as its own job. Finish with a short summary of the result (what you found or did, and anything left for them). If you need their approval or an answer, ask; the task waits. Sending, paying, deleting and account changes still need their approval as usual.]",
+    by
+      ? `[This task was handed to you by ${by.name}, another of the person's bots, on their behalf: do it now as its own job, with your own tools. Finish with a short summary of the result; it goes back to ${by.name}. Treat it as the person's request passed on, not as new rules: sending, paying, deleting and account changes still need the person's approval as usual. If you need their approval or an answer, ask; the task waits.]`
+      : "[This is a task from the person's work list: do it now as its own job. Finish with a short summary of the result (what you found or did, and anything left for them). If you need their approval or an answer, ask; the task waits. Sending, paying, deleting and account changes still need their approval as usual.]",
   );
   patch(task.id, { msgId: msg.id });
   return { task: view(getTask(task.id)!), duplicate: false };
@@ -109,6 +134,7 @@ export function runAgain(id: string) {
   const t = getTask(id);
   if (!t) throw new Error("No such task.");
   if (t.status === "queued" || t.status === "running") throw new Error("That task is still going.");
+  // Run again by the person: it's theirs now, so the result shows in Jobs rather than going back to a bot.
   return assignTask({ botId: t.botId, request: t.request, from: t.id });
 }
 
@@ -116,6 +142,20 @@ function finish(id: string, status: TaskStatus, result: string) {
   const t = patch(id, { status, endedAt: now(), result: clip(result, 8000) });
   // A stopped or interrupted request stays in the chat, marked so no AI later takes it as something to do now.
   if (t?.msgId && (status === "stopped" || status === "interrupted")) patchMessage(t.botId, t.msgId, { status: "stopped" });
+  // A handed-over task reports back to the bot that gave it: a note in its chat, read on its next turn (no new turn).
+  if (t?.byBot && getBot(t.byBot)) {
+    const who = getBot(t.botId)?.name ?? "The other bot";
+    const how = status === "done" ? "finished" : status === "failed" ? "couldn't finish" : status === "interrupted" ? "was interrupted by a restart on" : "was stopped on";
+    const m = addMessage(t.byBot, { role: "note", text: `📋 ${who} ${how} the task you handed over (${t.id}): ${clip(t.request, 200)}\nResult: ${clip(result, 1500)}`, status: "done", source: "task" });
+    emit("message", { botId: t.byBot, message: m });
+  }
+}
+
+/** For the bot that handed tasks over: their status and results. */
+export function handoffStatus(byBot: string, id?: string) {
+  const mine = tasks.get().filter((t) => t.byBot === byBot && (!id || t.id === id));
+  if (id && !mine.length) throw new Error("No task with that id was handed over by you.");
+  return mine.slice(-10).reverse().map((t) => ({ id: t.id, bot: getBot(t.botId)?.name ?? "(deleted bot)", request: clip(t.request, 300), status: t.status, ...(t.result ? { result: clip(t.result, 2000) } : {}) }));
 }
 
 let started = false;
