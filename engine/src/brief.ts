@@ -7,6 +7,10 @@ import * as calendar from "./calendar.ts";
 import { listAlerts, notifyUser } from "./notify.ts";
 import { itemAttention, listItems, replyCardPreview } from "./reply-desk.ts";
 import { listRoutines } from "./routines.ts";
+import { feature } from "./features.ts";
+import { TASKS } from "./decision/tasks.ts";
+import type { Result } from "./decision/decide.ts";
+import { decisionPrefs } from "./decision/manager.ts";
 
 type CalendarEntry = Briefing["schedule"][number];
 interface AttentionItem {
@@ -62,7 +66,8 @@ export interface Briefing {
   createdAt: string;
   day: DayStatus;
   summary: string;
-  schedule: { time: string; title: string; calendar: string; link?: string }[];
+  /** prep: the Decision model thinks it needs preparation (switch decisions.prep). */
+  schedule: { time: string; title: string; calendar: string; link?: string; prep?: boolean }[];
   staffUpdate: { name: string; link?: string; modified: string; summary?: string } | null;
   sport: { sheet: string | null; header: string[]; rows: string[][]; source?: string } | null;
   notices: string[];
@@ -278,6 +283,38 @@ function staffDeadlines(input: { title: string; date: string; excerpt: string }[
 const drafts = new Map<string, Awaited<ReturnType<typeof prepareBrief>>>();
 
 /** Everything the brief needs for a date, with warnings and source links. Nothing is guessed. */
+// ---------------- Decision Intelligence: which events need preparation (switch decisions.prep) ----------------
+
+const PREP_MAX = 8;
+type PrepDecider = (e: CalendarEntry) => Promise<Pick<Result, "key" | "fallback">>;
+let prepDecider: PrepDecider = async (e) => {
+  const { decide } = await import("./decision/manager.ts");
+  // The event's title, time and calendar name as data; the options are the fixed prep ones in tasks.ts.
+  return decide(TASKS.prep({ title: clip(e.title, 120), time: e.time, calendar: clip(e.calendar, 60) }), { source: "morning brief" });
+};
+let prepBudgetMs = 30_000;
+/** Tests replace the decision model and the time limit. */
+export const setPrepDeciderForTests = (f: PrepDecider, ms = 30_000) => void ((prepDecider = f), (prepBudgetMs = ms));
+
+/** Marks today's events the Decision model thinks need preparation. A label only; no answer = no label. */
+export async function markPrep(entries: CalendarEntry[]): Promise<CalendarEntry[]> {
+  if (!feature("decisions.prep") || decisionPrefs().mode === "disabled" || !entries.length) return entries;
+  const yes = new Set<number>();
+  const ask = Promise.all(entries.slice(0, PREP_MAX).map(async (e, i) => {
+    try {
+      const r = await prepDecider(e);
+      if (!r.fallback && r.key === "yes") yes.add(i);
+    } catch {
+      /* no answer: no label */
+    }
+  }));
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([ask, new Promise((res) => (timer = setTimeout(res, prepBudgetMs)))]);
+  clearTimeout(timer);
+  const marked = new Set(yes); // answers after the time limit don't change this brief
+  return entries.map((e, i) => (marked.has(i) ? { ...e, prep: true } : e));
+}
+
 export async function prepareBrief(dateStr?: string) {
   const date = dateStr ? new Date(`${dateStr}T08:00:00`) : new Date();
   const { prefs, terms } = briefSettings();
@@ -307,7 +344,7 @@ export async function prepareBrief(dateStr?: string) {
     date: day.date,
     day,
     prefs: { ...prefs, assumed: Object.keys(DEFAULT_PREFS).filter((k) => k !== "confirmed" && !prefs.confirmed.includes(k)) },
-    schedule: cal.events,
+    schedule: await markPrep(cal.events),
     upcomingCalendar: cal.upcoming,
     staffUpdate: pick.best ? { name: pick.best.name, link: pick.best.webViewLink, modified: pick.best.modifiedTime, id: pick.best.id, account: pick.best.account } : null,
     staffUpdateAlternatives: pick.alternatives.map((f) => ({ name: f.name, link: f.webViewLink, modified: f.modifiedTime })),
@@ -385,7 +422,7 @@ export const MORNING_BRIEF_PROMPT = `Prepare today's Morning Brief.
 2. If it's not a school day, follow the holiday preference (short brief or skip).
 3. If a Staff Update was found, read it (Google Docs/Drive through connected apps, or web_fetch its link) and pick out what matters for me today and this week. Don't use an older Staff Update if this week's is missing — say it's missing.
 4. Use only the sport rows returned (never last week's). If the sport sheet is missing, say so.
-5. Write the brief following my content preference, in plain words.
+5. Write the brief following my content preference, in plain words. Events marked prep: true may need preparation (the on-phone Decision model's view): mention them briefly.
 6. For dated items that should be in my calendar, propose events (don't create them).
 7. Call morning_brief_publish with the summary, a short Staff Update summary, notices and proposed events. Include staff_deadlines for deadlines explicitly dated in the current Staff Update, with a short exact excerpt. Include those even if calendar proposals are turned off. Mention every warning honestly.`;
 

@@ -8,8 +8,8 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
 | Hook | Switch | Status |
 |---|---|---|
 | Check-in mail: interrupt now / later / keep quietly | `decisions.checkinMail` | Merged (#107) |
-| Reply Desk: second opinion on needs-reply | `decisions.replyDesk` | This PR |
-| Calendar: does this event need preparation? | — | Planned |
+| Reply Desk: second opinion on needs-reply | `decisions.replyDesk` | Merged (#108) |
+| Morning Brief: which events need preparation? | `decisions.prep` | This PR |
 | Money: is this transaction unusual? (plain code keeps all arithmetic) | — | Planned |
 | Travel: does this disruption matter for this trip? | — | Planned |
 | Conversations: commitment / worth remembering | — | Planned |
@@ -39,3 +39,12 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
   moves a soft question to "other" (no reminder). Their reminder waits for the answer, at most 30 seconds.
 - No answer, unsure, error, too slow, or a newer message in the meantime: the card stays as the word rules left it.
 - Tests: `engine/test/decision-reply-desk.test.mjs`.
+
+## Morning Brief preparation (`engine/src/brief.ts`)
+
+- `markPrep()` asks the `prep` question for up to 8 of today's events, with only the title, time and calendar name as
+  `state` (on the phone). "Yes" adds `prep: true` to the event: the Briefing screen shows "📝 may need preparation"
+  and the bot writing the brief is asked to mention them. A label only, so it's the same in every mode except
+  Disabled; nothing is created or changed.
+- No answer, unsure, error or more than 30 seconds: no label.
+- Tests: `engine/test/decision-prep.test.mjs`.

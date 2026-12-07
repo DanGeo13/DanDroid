@@ -610,6 +610,7 @@ export function Briefing({ initialId, audioId, onBack, openReply, openRoutines }
                   <div class="toggle">
                     <span>
                       <strong>{e.time}</strong> {e.title}
+                      {e.prep ? <span class="pill warn" title="The on-phone Decision model thinks this needs preparation"> 📝 may need preparation</span> : null}
                     </span>
                     <span class="muted" style={{ fontSize: ".75rem" }}>
                       {e.calendar}
