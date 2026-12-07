@@ -150,6 +150,8 @@ his phone.
 
 ### Current status
 
+- A follow-up branch fixes named-bot chat search when cross-bot access is switched off. Engine 0.17.46.
+
 - PRs #95 (audit and plan), #96 (Decision Engine and app runner), and #97 (shared conversation context) are on main.
 - PR #98 contains the original handoff. This branch carries the handoff forward with the Stage C update.
 - Stage C is on `decision-stage-c` for Dan to review. It bumps the engine to 0.17.45 and uses the existing

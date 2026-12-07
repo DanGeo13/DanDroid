@@ -162,6 +162,15 @@ test("one conversation across ChatGPT, a key AI, Claude, the phone model and oth
     // 8. Switched off: other bots' chats stay private.
     assert.equal((await e.call("/api/shared-context")).data.acrossBots, true, "on by default");
     await e.call("/api/shared-context", "PUT", { acrossBots: false });
+    let privacyResult = "";
+    ownReply = (body) => {
+      const last = body.messages.at(-1);
+      if (last.role === "tool") { privacyResult = String(last.content); return { text: "Checked." }; }
+      return { tool: "chat_search", args: { query: "Biscuit", bot: "Maus" } };
+    };
+    await ask(researcher, "Search Maus for Biscuit");
+    assert.match(privacyResult, /switched off/);
+    assert.doesNotMatch(privacyResult, /My dog's name/);
     ownReply = () => ({ text: "ok" });
     await ask(researcher, "hello again");
     assert.doesNotMatch(own.seen.at(-1).messages[0].content, /other bots/);
