@@ -13,7 +13,7 @@
 
 **Read it:**
 - `GET /api/usage-ledger?days=30`, a read-only summary: totals, billed-equivalent input, savings per step, by day, recent rows
-- Settings → AI → Token savings
+- Settings → AI → Optional features → Saving AI use
 
 **Not counted:** subscription programs (Claude / ChatGPT sign-in) report only "% of limit used", which `usage-limits.ts` already tracks.
 

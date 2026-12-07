@@ -1465,14 +1465,14 @@ function adminTools(): Tool[] {
       spec: {
         name: "improve_features",
         description:
-          "Try new DanDroid features: list the feature switches (all off by default, so DanDroid works as before), switch one on to test it with the person, and switch it off again (or all off) if it misbehaves. Tell the person what changed and how to undo it (Settings → AI → Token savings / Turn all off).",
+          "Try new DanDroid features: list the feature switches (all off by default, so DanDroid works as before), switch one on to test it with the person, and switch it off again (or all off) if it misbehaves. Tell the person what changed and how to undo it (Settings → AI → Optional features → Turn all off).",
         inputSchema: obj({ action: { type: "string", enum: ["list", "set", "all_off"] }, name: str("Feature name, e.g. compress.contextGuru"), on: { type: "boolean" } }, ["action"]),
       },
       run: async (_c, i) => {
         if (i.action === "all_off") return (features.disableAllFeatures(), "All feature switches are off: DanDroid works as before the update plan.");
         if (i.action === "set") {
           features.setFeature(String(i.name), Boolean(i.on));
-          return `${i.name} is now ${i.on ? "ON" : "off"}. Undo: improve_features set on=false, or Settings → AI → Token savings.`;
+          return `${i.name} is now ${i.on ? "ON" : "off"}. Undo: improve_features set on=false, or Settings → AI → Optional features.`;
         }
         return features
           .listFeatures()

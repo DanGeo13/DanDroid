@@ -103,7 +103,7 @@ export interface Feature {
 
 /** Settings pages, in the order the Settings screen shows them (must match SETTINGS_TABS in settings.tsx). */
 export const SETTINGS_PAGES: { tab: string; id: string; description: string; icon: IconKey; keywords: string[]; needs?: string[]; category?: CategoryId }[] = [
-  { tab: "AI", id: "settings-ai", description: "Sign in to Claude or ChatGPT, the free on-phone AI, backups and optional features", icon: "spark", keywords: ["sign in", "login", "claude", "chatgpt", "model", "brain", "free", "on-phone", "decision", "features", "switches", "options"] },
+  { tab: "AI", id: "settings-ai", description: "Sign in to Claude or ChatGPT, the free on-phone AI, backups and optional features", icon: "spark", keywords: ["sign in", "login", "claude", "chatgpt", "model", "brain", "free", "on-phone", "decision", "decisions", "optional features", "switches", "options", "check-ins", "swipe", "save ai use"] },
   { tab: "Voice & assistant", id: "settings-voice", description: "Voices, speech, calls and the phone's assistant button", icon: "mic", keywords: ["voice", "speech", "speak", "listen", "assistant", "calls", "hands-free"] },
   { tab: "Appearance", id: "settings-appearance", description: "Text size and light or dark", icon: "doc", keywords: ["text size", "bigger", "font", "zoom", "dark", "light", "theme", "look"] },
   { tab: "Connected apps", id: "settings-apps", description: "Google Calendar, Gmail and other apps your bots can use", icon: "link", keywords: ["calendar", "gmail", "google", "composio", "apps", "connect", "integrations"] },

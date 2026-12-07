@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
 
-/** Which update-plan switches are on (Settings → AI → Token savings / Memory). Read once, refreshed when asked. */
+/** Which update-plan switches are on (Settings → AI → Optional features). Read once, refreshed when asked. */
 let cache: Record<string, boolean> | null = null;
 const listeners = new Set<() => void>();
 
