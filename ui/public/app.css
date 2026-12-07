@@ -46,7 +46,9 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { font-size: calc(16px * var(--scale, 1)); }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "Hind", Roboto, "Noto Sans", sans-serif; font-size: 1.03rem; line-height: 1.45; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "Hind", Roboto, "Noto Sans", sans-serif; line-height: 1.45; }
+/* Body text sits a touch above 1rem. Only on body: on html it would replace the text-size setting above. */
+body { font-size: 1.03rem; }
 #app { height: 100%; }
 button { font: inherit; color: inherit; cursor: pointer; }
 input, textarea, select { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid transparent; border-radius: var(--radius); padding: .7rem .85rem; width: 100%; outline: none; transition: border-color .15s, background .15s; }
