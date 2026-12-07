@@ -1,0 +1,12 @@
+name: first-chat
+description: >
+  You just installed DanDroid. Get past any setup and ask the assistant
+  "What can you help me with?" and get an answer (or understand clearly why you can't yet).
+start_url: /
+success_criteria:
+  navigation_target: a chat with the main assistant
+  interaction_targets:
+    - message box and send button
+  completion_signal: >
+    A reply appears, or the app clearly says what to do to get replies (e.g. sign in to an AI).
+difficulty: easy

@@ -1,0 +1,11 @@
+name: find-loose-ends
+description: >
+  A friend said DanDroid can suggest saving things you say you'll do (like "I'll call the plumber Friday").
+  Find that option and turn it on.
+start_url: /
+success_criteria:
+  navigation_target: Settings, the list of optional features
+  interaction_targets:
+    - the "Decisions: loose ends and things to remember" switch
+  completion_signal: The switch shows as on.
+difficulty: hard

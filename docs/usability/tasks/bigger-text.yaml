@@ -1,0 +1,10 @@
+name: bigger-text
+description: >
+  The writing is too small for you. Make the text in the app bigger.
+start_url: /
+success_criteria:
+  navigation_target: Settings, text size
+  interaction_targets:
+    - a text size control
+  completion_signal: The text on screen becomes visibly larger.
+difficulty: easy

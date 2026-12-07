@@ -1,0 +1,11 @@
+name: weekday-reminder
+description: >
+  Set up something that reminds you every weekday at 7:30 am to check your email.
+start_url: /
+success_criteria:
+  navigation_target: Automations / routines / jobs screen
+  interaction_targets:
+    - a way to create a repeating reminder with days and a time
+  completion_signal: >
+    A saved item shows it will run on weekdays at 7:30 am.
+difficulty: moderate
