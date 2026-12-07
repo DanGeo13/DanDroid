@@ -16,7 +16,15 @@
  * daylight saving). A time that doesn't exist on a DST-start day moves
  * forward; a repeated time on a DST-end day runs once.
  */
-export type ScheduleKind = "alert" | "daily" | "weekly" | "custom" | "geofence" | "once" | "interval";
+export type ScheduleKind = "alert" | "daily" | "weekly" | "custom" | "geofence" | "once" | "interval" | "decision" | "context";
+
+export type DecisionSource = "routine-failure" | "pending-approval";
+export interface DecisionTrigger {
+  source: DecisionSource;
+  question: string;
+  allowed?: boolean;
+  minAgeMinutes?: number;
+}
 
 export interface AlertTrigger {
   /** e.g. "bot-alert", "app-event", "phone-notification", "external". Empty = any. */
@@ -65,6 +73,7 @@ export interface Schedule {
   /** Plain-language condition the bot checks before acting (e.g. "only if it will rain"). */
   conditions?: string;
   alert?: AlertTrigger;
+  decision?: DecisionTrigger;
   geofence?: GeofenceTrigger;
   /** What to do when a run was missed (phone off, app closed): run once late, or skip. */
   missedPolicy?: "run-once" | "skip";
@@ -106,7 +115,7 @@ const parseHM = (s: string) => {
 const minutesOf = (d: Date) => d.getHours() * 60 + d.getMinutes();
 const localKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}@${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-function inWindow(d: Date, w?: Schedule["window"]): boolean {
+export function inWindow(d: Date, w?: Schedule["window"]): boolean {
   if (!w) return true;
   if (w.days?.length && !w.days.includes(d.getDay())) return false;
   const [sh, sm] = parseHM(w.start);
@@ -146,6 +155,14 @@ export function validateSchedule(s: Schedule): string[] {
       parseHM(s.window.end);
     }
     if (s.kind === "alert" && !s.alert) errs.push("Say which alerts should start it.");
+    if (s.kind === "decision" || s.kind === "context") {
+      const d = s.decision;
+      if (d?.source !== "routine-failure" && d?.source !== "pending-approval") errs.push("Choose a source for Decision Intelligence.");
+      if (typeof d?.question !== "string" || !d.question.trim() || d.question.length > 300) errs.push("Enter a decision question of 1 to 300 characters.");
+      if (d?.allowed !== undefined && typeof d.allowed !== "boolean") errs.push("Choose whether Decision Intelligence may start this routine.");
+      const age = d?.minAgeMinutes;
+      if (s.kind === "context" && (typeof age !== "number" || !Number.isInteger(age) || age < 0 || age > 720)) errs.push("Choose a minimum age between 0 and 720 minutes.");
+    }
     if (s.kind === "geofence") {
       const g = s.geofence;
       if (!g || Math.abs(g.lat) > 90 || Math.abs(g.lng) > 180) errs.push("Give a valid place (latitude/longitude).");
@@ -166,6 +183,8 @@ export function nextOccurrence(s: Schedule, from: Date): Occurrence | null {
 function next(s: Schedule, from: Date): Occurrence | null {
   switch (s.kind) {
     case "alert":
+    case "decision":
+    case "context":
     case "geofence":
       return null;
     case "once": {
@@ -250,6 +269,13 @@ export function describeSchedule(s: Schedule): string {
         const a = s.alert ?? {};
         const what = [a.type && `${a.type} alerts`, a.source && `from "${a.source}"`, a.contains && `mentioning "${a.contains}"`, a.minPriority && a.minPriority !== "low" && `${a.minPriority}+ priority`].filter(Boolean).join(" ");
         return `Upon alert: ${what || "any alert"}${cond}`;
+      }
+      case "decision":
+      case "context": {
+        const d = s.decision!;
+        const source = d.source === "routine-failure" ? "a failed routine" : "a pending approval";
+        const age = s.kind === "context" && d.minAgeMinutes ? ` at least ${d.minAgeMinutes} minutes old` : "";
+        return `At check-in, ask about ${source}${age}${tz}${win}${cond}`;
       }
       case "daily":
         return `Once a day at ${time12(s.time!)}${tz}${win}${cond}`;

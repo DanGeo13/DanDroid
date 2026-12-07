@@ -259,8 +259,13 @@ function DecisionIntelligence() {
       <p class="help">A small on-phone model (Decision-4B) that only chooses between options DanDroid gives it: interrupt you or not, what kind of email this is, is this worth remembering. It never writes replies or does anything by itself. Free and offline. Money, dates and permissions are always worked out by plain code, not by the model.</p>
       <div class="field">
         <label>Mode</label>
-        {seg("mode", [["disabled", "Disabled"], ["advisory", "Advisory"]])}
-        <p class="help">{p.mode === "disabled" ? "Off: DanDroid works exactly as before." : "Advisory: its choices are suggestions only; nothing runs because of them. (Assisted and Proactive come with a later update.)"}</p>
+        {seg("mode", [["disabled", "Disabled"], ["advisory", "Advisory"], ["assisted", "Assisted"], ["proactive", "Proactive"]])}
+        <p class="help">{({
+          disabled: "DanDroid skips Decision Intelligence at check-ins.",
+          advisory: "Check-ins can suggest routines.",
+          assisted: "Check-ins can start Decision routines you allow, subject to your approval settings.",
+          proactive: "Check-ins can also start allowed Context routines when their minimum age is met.",
+        } as Record<string, string>)[p.mode]}{" "}Set up triggers in Routines and turn on Check-ins in Automations.</p>
       </div>
       {st.needsAppUpdate ? <p class="muted">Update the DanDroid app to run a Decision model.</p> : null}
       {!st.available && !st.needsAppUpdate ? <p class="muted">Needs the DanDroid app on the phone.</p> : null}

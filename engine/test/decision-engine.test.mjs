@@ -4,7 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { startEngine, wait } from "./_engine.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fakeModel, startEngine, useModel, wait } from "./_engine.mjs";
 import { load } from "./_load.mjs";
 
 const d = await load("src/decision/decide.ts");
@@ -152,10 +155,10 @@ async function fakePhone(llm, opts = {}) {
   return { url: `http://127.0.0.1:${server.address().port}`, st, close: () => server.close() };
 }
 
-async function rig(phoneOpts = {}, chooser, env = {}) {
+async function rig(phoneOpts = {}, chooser, env = {}, dir) {
   const llm = await fakeDecisionServer(chooser);
   const ph = await fakePhone(llm, phoneOpts);
-  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x", ...env } });
+  const e = await startEngine({ dir, env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x", ...env } });
   return { llm, ph, e, done: async () => (await e.stop(), ph.close(), llm.close()) };
 }
 
@@ -269,4 +272,173 @@ test("an older app (no decision slot) is reported, not crashed; the AIModels fol
   } finally {
     await done();
   }
+});
+
+const failureDir = (ageMinutes) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "md-decision-routine-"));
+  const date = new Date(Date.now() - ageMinutes * 60_000).toISOString();
+  fs.writeFileSync(path.join(dir, "routine-runs.json"), JSON.stringify([
+    { id: "run-example", routineId: "rt-example", botId: "example", key: "example", trigger: "schedule", status: "failed", queuedAt: date, finishedAt: date, attempt: 1, error: "Private failure detail" },
+  ]));
+  return dir;
+};
+
+async function configureDecisionRoutine(e, { mode, kind = "decision", allowed = true, age = 0, model = true, consent = "auto", quiet = false }) {
+  await e.call("/api/features", "PUT", { name: "proactive.heartbeats", on: true });
+  await e.call("/api/decision", "PUT", { mode, ...(model ? { model: "decision-4b-Q4_K_M.gguf" } : {}) });
+  await e.call("/api/automations/policy", "PUT", { consent: { "routine-run": consent } });
+  if (quiet) {
+    const time = (offset) => {
+      const d = new Date(Date.now() + offset * 60_000);
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    };
+    await e.call("/api/settings/general", "PUT", { quietHours: { start: time(-60), end: time(60) } });
+  }
+  const botId = (await e.call("/api/state")).data.bots[0].id;
+  const routine = await e.call("/api/routines", "POST", {
+    botId, title: "Review failures", prompt: "Write a short note.",
+    schedule: { kind, decision: { source: "routine-failure", question: "Does this failure need a review?", allowed, minAgeMinutes: age } },
+  });
+  assert.equal(routine.status, 200);
+  return routine.data.id;
+}
+
+const decisionsForRoutine = async (e) => (await e.call("/api/automations")).data.decisions.filter((d) => d.name === "Review failures");
+const runHistory = async (e, rid) => (await e.call(`/api/routines/${rid}/runs`)).data;
+const checkIn = async (e) => assert.equal((await e.call("/api/automations/heartbeat", "POST", {})).status, 200);
+const chooseStart = () => "start";
+
+test("Stage C: Advisory suggests with sourced facts, never dispatches an alert routine, and remembers an event across restart", { timeout: 30000 }, async () => {
+  const dir = failureDir(10);
+  const first = await rig({}, chooseStart, {}, dir);
+  let rid;
+  try {
+    rid = await configureDecisionRoutine(first.e, { mode: "advisory", allowed: false });
+    const botId = (await first.e.call("/api/state")).data.bots[0].id;
+    const alertRoutine = (await first.e.call("/api/routines", "POST", {
+      botId, title: "React to suggestion", prompt: "Write a short note.",
+      schedule: { kind: "alert", alert: { type: "decision-suggestion" } },
+    })).data.id;
+    await checkIn(first.e);
+    await first.e.until(async () => (await decisionsForRoutine(first.e)).some((d) => d.outcome === "suggested"), "suggestion");
+    assert.deepEqual(await runHistory(first.e, rid), []);
+    assert.deepEqual(await runHistory(first.e, alertRoutine), []);
+    const request = JSON.parse(first.llm.seen[0].messages[1].content);
+    const state = JSON.parse(request.state);
+    assert.deepEqual(Object.keys(state), ["source", "status", "timestamp", "ageMinutes"]);
+    assert.equal(state.source, "routine-failure");
+    assert.equal(state.status, "failed");
+    assert.equal(state.ageMinutes, 10);
+    assert.ok(!JSON.stringify(request).includes("Private failure detail"));
+  } finally {
+    await first.done();
+  }
+  const restarted = await rig({}, chooseStart, {}, dir);
+  try {
+    await checkIn(restarted.e);
+    await wait(250);
+    assert.equal(restarted.llm.seen.length, 0);
+    assert.equal((await decisionsForRoutine(restarted.e)).length, 1);
+    assert.deepEqual(await runHistory(restarted.e, rid), []);
+  } finally {
+    await restarted.done();
+  }
+});
+
+test("Stage C: Disabled, missing model, Assisted without permission, and unmatched Context do not call the chooser", async (t) => {
+  const cases = [
+    ["disabled", { mode: "disabled" }, 10],
+    ["missing model", { mode: "proactive", model: false }, 10],
+    ["routine has no opt-in", { mode: "assisted", allowed: false }, 10],
+    ["Assisted does not start a Context routine", { mode: "assisted", kind: "context" }, 10],
+    ["Context minimum age is unmet", { mode: "proactive", kind: "context", age: 60 }, 10],
+    ["fact is stale", { mode: "proactive" }, 1441],
+  ];
+  for (const [name, options, age] of cases) await t.test(name, async () => {
+    const { e, llm, done } = await rig({}, chooseStart, {}, failureDir(age));
+    try {
+      const rid = await configureDecisionRoutine(e, options);
+      await checkIn(e);
+      assert.equal(llm.seen.length, 0);
+      assert.deepEqual(await runHistory(e, rid), []);
+    } finally {
+      await done();
+    }
+  });
+});
+
+test("Stage C: approval policy still applies when ordinary automation guard rails are off", async (t) => {
+  const cases = [
+    ["Assisted starts an allowed Decision routine", { mode: "assisted" }, "queued"],
+    ["Proactive Context requests approval", { mode: "proactive", kind: "context", age: 5, consent: "ask" }, "asked"],
+    ["never blocks a strong model answer", { mode: "proactive", consent: "never" }, "blocked-consent"],
+    ["quiet hours defer a strong model answer", { mode: "proactive", quiet: true }, "deferred-quiet"],
+  ];
+  for (const [name, options, outcome] of cases) await t.test(name, async () => {
+    const { e, done } = await rig({}, chooseStart, {}, failureDir(10));
+    const model = await fakeModel(() => ({ text: "Reviewed." }));
+    try {
+      await useModel(e, model.url);
+      await e.call("/api/features", "PUT", { name: "proactive.codo", on: false });
+      const rid = await configureDecisionRoutine(e, options);
+      await checkIn(e);
+      await e.until(async () => (await decisionsForRoutine(e)).some((d) => d.outcome === outcome), outcome);
+      if (outcome !== "queued") assert.deepEqual(await runHistory(e, rid), []);
+      if (outcome === "asked") {
+        const card = (await e.call("/api/cards")).data.find((c) => c.toolLabel === "Decision Intelligence");
+        assert.ok(card);
+        assert.equal(card.tool, undefined, "there is no standing permission");
+        await e.call(`/api/cards/${card.id}`, "POST", { allow: true });
+      }
+      if (outcome === "queued" || outcome === "asked") {
+        const run = await e.until(async () => (await runHistory(e, rid)).find((r) => r.status === "succeeded"), "successful routine");
+        assert.equal(run.trigger, options.kind ?? "decision");
+      }
+    } finally {
+      await done();
+      model.close();
+    }
+  });
+});
+
+test("Stage C: a late approval cannot start a routine whose permission was withdrawn", async () => {
+  const { e, done } = await rig({}, chooseStart, {}, failureDir(10));
+  try {
+    const rid = await configureDecisionRoutine(e, { mode: "assisted", consent: "ask" });
+    await checkIn(e);
+    const card = await e.until(async () => (await e.call("/api/cards")).data.find((c) => c.toolLabel === "Decision Intelligence"), "approval card");
+    await e.call(`/api/routines/${rid}/pause`, "POST", {});
+    await e.call(`/api/cards/${card.id}`, "POST", { allow: true });
+    await e.until(async () => (await decisionsForRoutine(e)).some((d) => d.outcome === "blocked-decision"), "approval no longer valid");
+    assert.deepEqual(await runHistory(e, rid), []);
+  } finally {
+    await done();
+  }
+});
+
+test("Stage C: prior activity still enforces cooldown and the hourly limit after restart", async (t) => {
+  for (const [name, count, cooldown] of [["routine cooldown", 1, true], ["hourly limit", 6, false]]) await t.test(name, async () => {
+    const dir = failureDir(10);
+    const first = await rig({}, chooseStart, {}, dir);
+    let rid;
+    try {
+      rid = await configureDecisionRoutine(first.e, { mode: "proactive" });
+    } finally {
+      await first.done();
+    }
+    const at = Date.now();
+    const activity = Object.fromEntries(Array.from({ length: count }, (_, i) => [
+      `old-${i}`, { routineId: cooldown ? rid : `other-${i}`, at, expiresAt: at + 3600_000, action: true },
+    ]));
+    fs.writeFileSync(path.join(dir, "decision-routine-events.json"), JSON.stringify(activity));
+    const restarted = await rig({}, chooseStart, {}, dir);
+    try {
+      await checkIn(restarted.e);
+      const blocked = await restarted.e.until(async () => (await decisionsForRoutine(restarted.e)).find((d) => d.outcome === "blocked-decision"), name);
+      assert.match(blocked.reason, cooldown ? /last 30 minutes/ : /hourly limit/);
+      assert.deepEqual(await runHistory(restarted.e, rid), []);
+    } finally {
+      await restarted.done();
+    }
+  });
 });

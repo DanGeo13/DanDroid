@@ -1109,8 +1109,8 @@ route("DELETE", "/api/jobs/:key/hold", (_r, [key]) => json(badRequest(() => jobs
 route("POST", "/api/jobs/:id/verified", (_r, [id]) => json(badRequest(() => jobs.verify(id))));
 route("GET", "/api/routines", (req) => json(routines.listRoutines(req.query.get("bot") ?? undefined).map(routines.routineDetails)));
 route("GET", "/api/routines/script-stats", () => json({ scriptRunsThisWeek: routines.scriptRunsThisWeek() }));
-route("POST", "/api/routines", (req) => json(routines.routineDetails(badRequest(() => routines.createRoutine(req.body)) as routines.Routine)));
-route("PATCH", "/api/routines/:id", (req, [id]) => json(routines.routineDetails(badRequest(() => routines.updateRoutine(id, req.body ?? {})) as routines.Routine)));
+route("POST", "/api/routines", (req) => json(routines.routineDetails(badRequest(() => routines.createRoutine(req.body, true)) as routines.Routine)));
+route("PATCH", "/api/routines/:id", (req, [id]) => json(routines.routineDetails(badRequest(() => routines.updateRoutine(id, req.body ?? {}, true)) as routines.Routine)));
 route("DELETE", "/api/routines/:id", (_r, [id]) => (routines.deleteRoutine(id), json({ ok: true })));
 route("POST", "/api/routines/:id/run", (_r, [id]) => json(runRoutineNow(id)));
 route("POST", "/api/routines/:id/pause", (_r, [id]) => json(routines.routineDetails(routines.pauseRoutine(id))));

@@ -11,7 +11,7 @@ import { check, policy } from "./policy.ts";
 import { linkDecision, recordResponse } from "./decisions.ts";
 
 /**
- * Check-ins (features.proactive.heartbeats): every N minutes (default 15), plain code, never an AI call.
+ * Check-ins (features.proactive.heartbeats): every N minutes (default 15). A check-in can also evaluate Decision Intelligence routines.
  * Looks at:
  *   - unread mail (Gmail, if connected): new unread since the last check-in
  *   - your calendar: events starting within the next hour
@@ -97,6 +97,9 @@ const TITLES: Record<Finding["kind"], string> = { mail: "Unread mail", calendar:
 
 /** One check-in. Returns what it found and what happened. */
 export async function heartbeat(at = new Date()) {
+  const { checkDecisionRoutines } = await import("../scheduler.ts");
+  // Check-in summaries should not wait for the phone model to load.
+  void checkDecisionRoutines().catch((e) => console.error(`[heartbeat] decision routines: ${errorText(e)}`));
   const found: Finding[] = [];
   for (const [kind, g] of Object.entries(gatherers) as [Finding["kind"], Gather][]) {
     try {

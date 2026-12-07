@@ -14,7 +14,7 @@ import { settings, updateSettings } from "../settings.ts";
 import { collection } from "../store.ts";
 import { decideWith, serverAsker, type FallbackReason, type Result, type Task } from "./decide.ts";
 
-export type Mode = "disabled" | "advisory";
+export type Mode = "disabled" | "advisory" | "assisted" | "proactive";
 export interface DecisionPrefs {
   /** Disabled: DanDroid as before. Advisory: decisions are only suggestions (default, Dan 4 Dec 2026). */
   mode: Mode;
@@ -40,7 +40,7 @@ export const CONTEXT_SIZE = 2048;
 export function saveDecisionPrefs(b: Record<string, unknown>): DecisionPrefs {
   updateSettings((s) => {
     const d: Partial<DecisionPrefs> = { ...(s.decision ?? {}) };
-    if (b.mode === "disabled" || b.mode === "advisory") d.mode = b.mode;
+    if (b.mode === "disabled" || b.mode === "advisory" || b.mode === "assisted" || b.mode === "proactive") d.mode = b.mode;
     if (typeof b.model === "string") d.model = b.model || undefined;
     if (typeof b.threads === "number") d.threads = Math.max(0, Math.min(8, Math.round(b.threads)));
     if (typeof b.idleMinutes === "number") d.idleMinutes = Math.max(1, Math.min(120, Math.round(b.idleMinutes)));

@@ -40,9 +40,9 @@ export function requestApproval(botId: string, tool: string, title: string, deta
  * A one-off approval with a phone notification but no "always allow" option: every request is asked on its own.
  * Returns the card id so the caller can expire it (settle) if what it was asked about changes.
  */
-export function requestBoundApproval(botId: string, title: string, detail: string) {
+export function requestBoundApproval(botId: string, title: string, detail: string, options?: { toolLabel: string; skipRoutineTriggers: boolean }) {
   let cardId = "";
-  const result = open({ kind: "approval", botId, title, detail }, undefined, (card) => { cardId = card.id; }, true);
+  const result = open({ kind: "approval", botId, title, detail, toolLabel: options?.toolLabel }, undefined, (card) => { cardId = card.id; }, true, options?.skipRoutineTriggers);
   return { cardId, result };
 }
 
@@ -64,7 +64,7 @@ export function askQuestion(botId: string, question: string, options: string[] |
   return open({ kind: "question", botId, title: question, detail: "", options }, signal);
 }
 
-function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSignal, userInitiated?: (card: Pending) => void, notifyAnyway = false) {
+function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSignal, userInitiated?: (card: Pending) => void, notifyAnyway = false, skipRoutineTriggers = false) {
   return new Promise<{ allow: boolean; answer?: string; always?: boolean }>((resolve) => {
     const card: Pending = { ...p, id: id("card"), createdAt: new Date().toISOString(), resolve };
     pending.set(card.id, card);
@@ -80,6 +80,7 @@ function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSi
       link: p.link,
       actions: p.kind === "approval" ? ["Allow", "Deny"] : undefined,
       priority: "high",
+      skipRoutineTriggers,
     });
     signal?.addEventListener("abort", () => settle(card.id, { allow: false, answer: "(stopped)" }), { once: true });
   });

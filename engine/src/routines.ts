@@ -75,7 +75,7 @@ export interface Run {
   routineId: string;
   botId: string;
   key: string;
-  trigger: "schedule" | "manual" | "alert" | "catch-up" | "retry" | "share";
+  trigger: "schedule" | "manual" | "alert" | "catch-up" | "retry" | "share" | "decision" | "context";
   scheduledFor?: string;
   queuedAt: string;
   startedAt?: string;
@@ -136,7 +136,10 @@ function check(schedule: Schedule) {
   if (schedule.kind === "geofence") throw new Error("Place-based (geofence) routines are prepared but not switched on in this version.");
 }
 
-export function createRoutine(input: RoutineInput): Routine {
+export function createRoutine(input: RoutineInput, userEdited = false): Routine {
+  if (input.schedule?.decision && !userEdited) {
+    input = { ...input, schedule: { ...input.schedule, decision: { ...input.schedule.decision, allowed: false } } };
+  }
   check(input.schedule);
   if (!input.title?.trim()) throw new Error("Give the routine a short title.");
   if (!input.prompt?.trim()) throw new Error("Say what the routine should do.");
@@ -158,7 +161,7 @@ export function createRoutine(input: RoutineInput): Routine {
 }
 
 /** Changes a routine in place (same id). */
-export function updateRoutine(rid: string, patch: Partial<Routine>): Routine {
+export function updateRoutine(rid: string, patch: Partial<Routine>, userEdited = false): Routine {
   let out: Routine | undefined;
   if (patch.schedule) check(patch.schedule);
   file.update((l) => {
@@ -167,6 +170,10 @@ export function updateRoutine(rid: string, patch: Partial<Routine>): Routine {
     const { id: _id, createdAt: _c, botId: _b, system: _s, ...safe } = patch;
     for (const k of SCRIPT_FIELDS) delete safe[k];
     const newJob = typeof safe.prompt === "string" && safe.prompt !== r.prompt;
+    const schedule = safe.schedule ?? r.schedule;
+    if (schedule.decision && !userEdited && (safe.schedule || newJob || safe.allowedTools !== undefined)) {
+      safe.schedule = { ...schedule, decision: { ...schedule.decision, allowed: false } };
+    }
     Object.assign(r, safe, { updatedAt: now() });
     // A different job needs a different script: start learning again.
     if (newJob && r.script) {

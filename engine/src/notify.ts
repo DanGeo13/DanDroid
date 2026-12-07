@@ -81,6 +81,8 @@ export interface AlertInput {
   silentRecord?: boolean;
   /** Recover the same alert after a scheduler restart, even if it was read. */
   durableEvent?: boolean;
+  /** Informational or approval alerts that must not dispatch automatic routines. */
+  skipRoutineTriggers?: boolean;
 }
 
 export async function notifyUser(a: AlertInput) {
@@ -113,7 +115,7 @@ export async function notifyUser(a: AlertInput) {
   });
   if (a.durableEvent) alerts.flush();
   emit("alert", { alert });
-  for (const l of alertListeners) {
+  for (const l of a.skipRoutineTriggers ? [] : alertListeners) {
     try {
       l(alert);
     } catch {
