@@ -13,7 +13,7 @@
  *  - every bot also sees a short view of the person's recent chats with the other bots, and can search or read any
  *    chat in full (chat_search / chat_read).
  */
-import { getBot, listBots, messages as chatMessages, type Bot, type ChatMessage } from "./bots.ts";
+import { archivedChats, getBot, listBots, messages as chatMessages, type Bot, type ChatMessage } from "./bots.ts";
 import { collection } from "./store.ts";
 import { settings } from "./settings.ts";
 import { clip } from "./util.ts";
@@ -186,12 +186,21 @@ export function searchChats(query: string, o: { bot?: string; limit?: number; ca
   if (!acrossBots() && (!only || only.id !== o.callerId)) return "Searching other bots' chats is switched off (Settings → AI).";
   const hits: { score: number; at: string; line: string }[] = [];
   for (const b of only ? [only] : listBots()) {
-    for (const m of allMessages(b.id)) {
-      const line = lineFor(m, b.name, 500);
-      if (!line) continue;
-      const low = line.toLowerCase();
-      const score = words.filter((w) => low.includes(w)).length;
-      if (score) hits.push({ score, at: m.at, line: `${m.at.slice(0, 16).replace("T", " ")} · ${b.name} chat · ${line}` });
+    const conversations = [
+      { label: "current", messages: allMessages(b.id) },
+      ...archivedChats(b.id).map((chat) => ({ label: `saved ${chat.id}`, messages: chat.messages })),
+    ];
+    for (const conversation of conversations) for (const m of conversation.messages) {
+      if (!usable(m)) continue;
+      const full = lineFor(m, b.name, Number.MAX_SAFE_INTEGER);
+      if (!full) continue;
+      const low = full.toLowerCase();
+      const matched = words.filter((word) => low.includes(word));
+      const score = matched.length;
+      if (!score) continue;
+      const offset = Math.max(0, low.indexOf(matched[0]) - 150);
+      const excerpt = `${offset ? "…" : ""}${full.slice(offset, offset + 500)}${offset + 500 < full.length ? "…" : ""}`;
+      hits.push({ score, at: m.at, line: `${m.at.slice(0, 16).replace("T", " ")} · ${b.name} chat · ${excerpt} [${conversation.label}, message ${m.id}]` });
     }
   }
   hits.sort((a, b) => b.score - a.score || b.at.localeCompare(a.at));
@@ -200,10 +209,21 @@ export function searchChats(query: string, o: { bot?: string; limit?: number; ca
 }
 
 /** The last messages of one bot's chat. */
-export function readChat(botName: string, count = 30, callerId?: string): string {
+export function readChat(botName: string, count = 30, callerId?: string, archiveId?: string, messageId?: string): string {
   const b = findBot(botName);
   if (!b) return `No bot called "${botName}". Bots: ${listBots().map((x) => x.name).join(", ")}.`;
   if (b.id !== callerId && !acrossBots()) return "Reading other bots' chats is switched off (Settings → AI).";
-  const list = allMessages(b.id).filter(usable).slice(-Math.max(1, Math.min(200, count)));
-  return list.length ? `${b.name}'s chat (last ${list.length}):\n${transcript(b.name, list, 20_000, 1200)}` : `${b.name}'s chat is empty.`;
+  const archive = archiveId ? archivedChats(b.id).find((chat) => chat.id === archiveId) : undefined;
+  if (archiveId && !archive) return "No saved chat with that id.";
+  const messages = (archive ? archive.messages : allMessages(b.id)).filter(usable);
+  const size = Math.max(1, Math.min(200, count));
+  const found = messageId ? messages.findIndex((m) => m.id === messageId) : -1;
+  if (messageId && found < 0) return "No message with that id in this chat.";
+  const from = found < 0 ? Math.max(0, messages.length - size) : Math.max(0, found - Math.floor(size / 2));
+  const list = messages.slice(from, from + size);
+  const lines = list.map((message) => {
+    const line = lineFor(message, b.name, 1200);
+    return line ? `${message.at} · ${message.id} · ${line}` : "";
+  }).filter(Boolean);
+  return lines.length ? `${b.name}'s ${archive ? `saved chat ${archive.id}` : "current chat"}:\n${clip(lines.join("\n"), 20_000)}` : `${b.name}'s chat is empty.`;
 }

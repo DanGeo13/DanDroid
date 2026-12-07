@@ -150,6 +150,10 @@ his phone.
 
 ### Current status
 
+- The chat-memory follow-up adds an explicit save-and-start-new-chat action. Saved chats remain searchable by
+  permitted bots, with dated message references. Search uses existing local text matching. Clear chat still
+  clears the current chat. Engine 0.17.47. Phone testing remains outstanding.
+
 - A follow-up branch fixes named-bot chat search when cross-bot access is switched off. Engine 0.17.46.
 
 - PRs #95 (audit and plan), #96 (Decision Engine and app runner), and #97 (shared conversation context) are on main.

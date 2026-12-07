@@ -5,7 +5,7 @@ import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { config } from "./config.ts";
 import * as bots from "./bots.ts";
-import { busyBots, sendToBot, stopBot } from "./agent.ts";
+import { busyBots, isBusy, sendToBot, stopBot } from "./agent.ts";
 import { currentSeq, subscribe, waitForEvents, emit } from "./events.ts";
 import { pendingCards, settle } from "./approvals.ts";
 import { clearAlerts, listAlerts, markAlertsRead, notifyUser, unreadImportant } from "./notify.ts";
@@ -283,6 +283,25 @@ route("POST", "/api/files/:id/save-to-downloads", async (_r, [id]) => {
   return json(await saveToDownloads(a));
 });
 route("POST", "/api/bots/:id/stop", (_r, [id]) => (stopBot(id), json({ ok: true })));
+route("POST", "/api/bots/:id/archive", (_r, [id]) => {
+  if (!bots.getBot(id)) throw new HttpError(404, "No such bot");
+  if (isBusy(id) || callSession.anyLiveCall()) throw new HttpError(409, "Wait until the bot and calls have finished.");
+  const chat = bots.archiveChat(id);
+  return json({ archived: Boolean(chat) });
+});
+route("GET", "/api/bots/:id/archives", (_r, [id]) => {
+  if (!bots.getBot(id)) throw new HttpError(404, "No such bot");
+  return json(bots.archivedChats(id).map(({ id, archivedAt, messages }) => ({ id, archivedAt, count: messages.length })));
+});
+route("GET", "/api/bots/:id/archives/:chat", (_r, [id, chat]) => {
+  const saved = bots.archivedChats(id).find((item) => item.id === chat);
+  if (!saved || !bots.getBot(id)) throw new HttpError(404, "No such saved chat");
+  return json(saved);
+});
+route("DELETE", "/api/bots/:id/archives/:chat", (_r, [id, chat]) => {
+  if (!bots.getBot(id) || !bots.deleteArchivedChat(id, chat)) throw new HttpError(404, "No such saved chat");
+  return json({ ok: true });
+});
 route("POST", "/api/bots/:id/clear", (_r, [id]) => (bots.clearChat(id), json({ ok: true })));
 route("POST", "/api/bots/:id/read", (_r, [id]) => json(bots.updateBot(id, { unread: 0 })));
 

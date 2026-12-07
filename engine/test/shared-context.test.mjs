@@ -184,3 +184,57 @@ test("one conversation across ChatGPT, a key AI, Claude, the phone model and oth
     ph.close();
   }
 });
+
+test("saved chats survive a restart and search respects cross-bot privacy", { timeout: 60000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "md-archived-chat-"));
+  const model = await fakeModel((body) => {
+    const last = body.messages.at(-1);
+    if (last.role === "tool") return { text: String(last.content) };
+    const text = JSON.stringify(last);
+    if (text.includes("find old detail")) return { tool: "chat_search", args: { query: "Biscuit", bot: "Maus" } };
+    if (text.includes("read old detail")) {
+      const archive = text.match(/msg_[a-f0-9]+/g) ?? [];
+      return { tool: "chat_read", args: { bot: "Maus", archive: archive[0], message: archive[1] } };
+    }
+    return { text: "I will remember." };
+  });
+  let e = await startEngine({ dir });
+  try {
+    const { useModel } = await import("./_engine.mjs");
+    await useModel(e, model.url);
+    const [maus, researcher] = (await e.call("/api/state")).data.bots;
+    const ask = async (bot, text) => {
+      const before = (await e.call(`/api/bots/${bot.id}/messages`)).data.filter((m) => m.role === "assistant" && m.text && m.status === "done").length;
+      await e.call(`/api/bots/${bot.id}/messages`, "POST", { text });
+      return e.until(async () => {
+        const items = (await e.call(`/api/bots/${bot.id}/messages`)).data.filter((m) => m.role === "assistant" && m.text && m.status === "done");
+        return items.length > before ? items.at(-1) : null;
+      }, "reply");
+    };
+    await ask(maus, "My dog's name is Biscuit.");
+    await e.until(async () => !(await e.call("/api/state")).data.busyBots?.includes(maus.id), "bot stopped");
+    const original = (await e.call(`/api/bots/${maus.id}/messages`)).data;
+    const archived = await e.call(`/api/bots/${maus.id}/archive`, "POST", {});
+    assert.equal(archived.status, 200);
+    assert.equal(archived.data.archived, true);
+    assert.equal((await e.call(`/api/bots/${maus.id}/messages`)).data.length, 0);
+    const list = (await e.call(`/api/bots/${maus.id}/archives`)).data;
+    assert.equal(list.length, 1);
+    assert.deepEqual((await e.call(`/api/bots/${maus.id}/archives/${list[0].id}`)).data.messages, original);
+    await e.stop();
+    e = await startEngine({ dir });
+    const result = await ask(researcher, "find old detail");
+    assert.match(result.text, /My dog's name is Biscuit/);
+    assert.match(result.text, new RegExp(`saved ${list[0].id}`));
+    const read = await ask(researcher, `read old detail ${list[0].id} ${original[0].id}`);
+    assert.match(read.text, /My dog's name is Biscuit/);
+    await e.call("/api/shared-context", "PUT", { acrossBots: false });
+    assert.match((await ask(researcher, "find old detail")).text, /switched off/);
+    assert.match((await ask(researcher, `read old detail ${list[0].id} ${original[0].id}`)).text, /switched off/);
+    assert.equal((await e.call(`/api/bots/${maus.id}/archives/${list[0].id}`, "DELETE")).status, 200);
+    assert.deepEqual((await e.call(`/api/bots/${maus.id}/archives`)).data, []);
+  } finally {
+    await e.stop();
+    model.close();
+  }
+});
