@@ -34,7 +34,7 @@ export const FEATURES = {
   "memory.gbrain": { available: true, label: "Markdown memory with history", note: "Keeps MEMORY.md and a dated copy each time memory changes, so you can see what changed. Git isn't on the phone; the copies are plain files you can put in Git on a computer." },
   "memory.mcpService": { available: true, label: "Shared memory for your other devices", note: "Lets AI apps on your paired devices (through MCP) search and add to shared memory (not each bot's private notes)." },
   "memory.lettaCoreBlock": { available: true, label: "Pinned core memory", note: "A small block (about you, active projects, open loops, recent decisions) sent with every message; you and the bots can edit it. Shares the 500-token cap." },
-  "ui.nebula": { available: true, label: "Approvals, Memory and Usage screens", note: "Adds Approvals (everything waiting for your OK), Memory (what your bots remember) and Usage (AI use and limits) to More, and a bar with them on the home screen. Automations is always in More." },
+  "ui.nebula": { available: true, label: "Approvals, Memory and Usage screens", note: "Adds Approvals (everything waiting for your OK), Memory (what your bots remember) and Usage (AI use and limits) to More. Automations is always in More." },
   "ui.pant": { available: true, label: "Swipe and pull gestures", note: "On those screens: swipe right to approve or left to reject, pull down to refresh, drag panels down to close. Buttons always work too." },
   "agent.adkHybrid": { available: false, label: "Hybrid cloud/local agents", note: "Phase 5." },
   "agent.koog": { available: false, label: "Agent state restore", note: "Phase 5." },

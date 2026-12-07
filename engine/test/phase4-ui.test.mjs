@@ -84,7 +84,16 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     // Off (the default): no tab bar, no screen chunks downloaded.
     await page.goto(`${e.base}/`);
     await page.waitForSelector(".signnav");
-    assert.equal(await page.locator(".tabbar").count(), 0, "nothing new shows while the flag is off");
+    // Approvals, Memory and Usage live in More (the old extra bar on Home is gone).
+    const fromMore = async (name) => {
+      if (!(await page.locator(".more-page").count())) await page.locator(".signnav button:visible", { hasText: "More" }).click();
+      await page.locator(".sign-row", { has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) }).first().click();
+    };
+    await page.locator(".signnav button:visible", { hasText: "More" }).click();
+    await page.waitForSelector(".more-page");
+    assert.equal(await page.locator(".tabbar").count(), 0, "no extra bar on Home");
+    assert.equal(await page.locator('.sign-row:has-text("Usage")').count(), 0, "nothing new shows while the flag is off");
+    await page.locator('button[aria-label="Back"]').click();
 
     // A pretend bot card and automation step (answers are captured, never sent to the engine).
     const now = new Date().toISOString();
@@ -99,12 +108,15 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
 
     for (const name of ["ui.nebula", "ui.pant"]) assert.equal((await e.call("/api/features", "PUT", { name, on: true })).status, 200);
     await page.reload();
-    await page.waitForSelector(".tabbar");
+    await page.waitForSelector(".signnav");
+    assert.equal(await page.locator(".tabbar").count(), 0, "still no extra bar on Home");
     assert.ok(!loaded.some((u) => /chunks\/(approvals|usage|memory-screen)-/.test(u)), "screens aren't downloaded until opened");
-    assert.match(await page.locator(".tabbar").innerText(), /Approvals[\s\S]*Automations[\s\S]*Memory[\s\S]*Usage/);
+    await page.locator(".signnav button:visible", { hasText: "More" }).click();
+    await page.waitForSelector(".more-page");
+    assert.match(await page.locator(".more-page").innerText(), /Approvals[\s\S]*Automations[\s\S]*Memory[\s\S]*Usage/);
 
     // Approvals: both items listed; Edit opens a sheet; approve with changes.
-    await page.locator('.tabbar button:has-text("Approvals")').click();
+    await fromMore("Approvals");
     await page.waitForSelector("text=Post the newsletter");
     assert.ok(loaded.some((u) => /chunks\/approvals-/.test(u)), "loaded on first open");
     await page.waitForSelector("text=Send the email to Sam?");
@@ -137,7 +149,7 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     await page.locator('button[aria-label="Back"]').click();
 
     // Automations: New routine sheet, schedule list.
-    await page.locator('.tabbar button:has-text("Automations")').click();
+    await fromMore("Automations");
     await page.waitForSelector("text=Schedule: next 7 days");
     await page.locator('button:has-text("New routine")').click();
     await page.waitForSelector('[role="dialog"] >> text=What should the bot do each time?');
@@ -146,10 +158,10 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     await page.locator('button[aria-label="Back"]').click();
 
     // Memory and Usage.
-    await page.locator('.tabbar button:has-text("Memory")').click();
+    await fromMore("Memory");
     await page.waitForSelector("text=Remembered facts");
     await page.locator('button[aria-label="Back"]').click();
-    await page.locator('.tabbar button:has-text("Usage")').click();
+    await fromMore("Usage");
     await page.waitForSelector("text=Saved by each setting");
     assert.match(await page.locator(".bars").nth(1).innerText(), /You \(chats\)/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 400, "no sideways scrolling on a phone");

@@ -8,8 +8,6 @@ import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconInbox, IconLink, 
 import { ActivityLog, Goals } from "./goals.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { useFlag } from "./flags.ts";
-import { TabBar } from "./mobile.tsx";
-import { IconChart, IconCheck, IconMemory } from "./icons.tsx";
 // Loaded the first time they're opened (their own small files), so the app starts no slower.
 const Automations = lazyScreen(() => import("./automations.tsx").then((m) => m.Automations));
 const Approvals = lazyScreen(() => import("./approvals.tsx").then((m) => m.Approvals));
@@ -52,9 +50,9 @@ type View = Route;
 /** Bottom-bar destinations other than Home: they show the bottom bar too, and swap in place. */
 const TAB_HOMES = new Set<string>(["today", "resources", "more"]);
 const viewKey = (v: View) => JSON.stringify(v);
-/** The scrolling area of a screen: the bot list on Home, the page on other screens (chats scroll themselves). */
+/** The scrolling area of a screen: the home column on Home, the page on other screens (chats scroll themselves). */
 const scroller = (v: View): HTMLElement | null =>
-  v.kind === "list" ? document.querySelector(".sidebar .list") : v.kind === "chat" || v.kind === "call" ? null : document.querySelector(".main .page");
+  v.kind === "list" ? document.querySelector(".sidebar .home-scroll") : v.kind === "chat" || v.kind === "call" ? null : document.querySelector(".main .page");
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -108,11 +106,7 @@ function NextBand({ cards, bots, pendingReplies, unreadAlerts, openChat, openRep
           <IconArrow />
         </span>
       </button>
-      {n && unreadAlerts ? (
-        <button class="more" onClick={openAlerts}>
-          Also {unreadAlerts} notification{unreadAlerts === 1 ? "" : "s"}
-        </button>
-      ) : null}
+      {/* Notifications have their own count on the top-bar button, so the band doesn't repeat it. */}
     </section>
   );
 }
@@ -417,6 +411,8 @@ function Home({ poll }: { poll: boolean }) {
             <span>Notifications</span>
           </button>
         </div>
+        {/* Home scrolls as one: the band and search move up out of the way, "Your bots" stays pinned at the top. */}
+        <div class="home-scroll">
         <NextBand
           cards={cards}
           bots={bots}
@@ -426,10 +422,12 @@ function Home({ poll }: { poll: boolean }) {
           openReply={(id) => setView({ kind: "replydesk", id })}
           openAlerts={() => setView({ kind: "alerts" })}
         />
-        <div class="search">
-          <IconSearch />
-          <input value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} placeholder="Search bots" />
-        </div>
+        {sorted.length > 6 || query ? (
+          <div class="search">
+            <IconSearch />
+            <input value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} placeholder="Search bots" aria-label="Search bots" />
+          </div>
+        ) : null}
         <div class="list">
           <div class="list-head">
             <span>Your bots</span>
@@ -466,18 +464,8 @@ function Home({ poll }: { poll: boolean }) {
             ) : null,
           )}
           {!shown.length ? <div class="empty">No bots match “{query}”.</div> : null}
-
         </div>
-        {newScreens ? (
-          <TabBar
-            items={[
-              { key: "approvals", label: "Approvals", icon: <IconCheck />, badge: cards.length, onClick: () => setView({ kind: "approvals" }) },
-              { key: "automations", label: "Automations", icon: <IconSpark />, onClick: () => setView({ kind: "automations" }) },
-              { key: "memory", label: "Memory", icon: <IconMemory />, onClick: () => setView({ kind: "memory" }) },
-              { key: "usage", label: "Usage", icon: <IconChart />, onClick: () => setView({ kind: "usage" }) },
-            ]}
-          />
-        ) : null}
+        </div>
         <PrimaryNav route={view} go={goPrimary} badges={{ more: pendingReplies }} />
       </div>
       <div class="main">
