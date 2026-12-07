@@ -150,6 +150,13 @@ his phone.
 
 ### Current status
 
+- Personal decisions, first piece (branch `personal-decisions`, engine 0.17.49): the `compare_options` tool behind
+  Settings → Features → "Compare options" (off by default). It compares 2–10 options against a budget and weighted
+  criteria in plain arithmetic: money in whole cents, points 0–100 relative to the options, a weighted average, and
+  "what would change the answer". Missing numbers are asked for, never guessed. It never buys or pays. Tests:
+  `engine/test/compare.test.mjs`. Not tested on the phone. If it merges after the work list (#102), set the flag
+  count in `token-savings.test.mjs` to 27 and the engine version above both.
+
 - The chat-memory follow-up adds an explicit save-and-start-new-chat action. Saved chats remain searchable by
   permitted bots, with dated message references. Search uses existing local text matching. Clear chat still
   clears the current chat. Engine 0.17.47. Phone testing remains outstanding.

@@ -18,6 +18,7 @@ import { coreBlock, updateCore, SECTIONS, type Section } from "../memory-layers/
 import { addLink, setKind, KINDS, type Kind } from "../memory-layers/layers.ts";
 import { deep, recall } from "../memory-layers/recall.ts";
 import { readChat, searchChats } from "../shared-context.ts";
+import { compareOptions, explain as explainComparison } from "../compare.ts";
 import { createRoutine, deleteRoutine, getRoutine, listRoutines, listRuns, pauseRoutine, resumeRoutine, routineDetails, updateRoutine, type Schedule } from "../routines.ts";
 import { runRoutineNow } from "../scheduler.ts";
 import { describeSchedule } from "../schedule.ts";
@@ -206,6 +207,31 @@ const builtins: Tool[] = [
   },
   {
     group: "core",
+    spec: {
+      name: "compare_options",
+      description: "Compare 2–10 options the person is choosing between (a product, plan, provider, trip) against their budget and what matters to them, with the working shown. Plain arithmetic, not your judgement: give real numbers only (ask or look up any you don't have; never guess). Money in whole cents. Show the person the result and working in plain words. This never buys, books or pays; any purchase still needs their approval.",
+      inputSchema: obj(
+        {
+          question: str("What they're deciding, in a few words"),
+          budgetCents: { type: "integer", description: "Most they want to spend, in whole cents (e.g. 150000 for $1,500.00), optional" },
+          priceWeight: { type: "integer", description: "How much price matters, 0 (ignore) to 5 (most); default 3 when every option has a price" },
+          criteria: { type: "array", description: "What matters besides price (max 8)", items: obj({ name: str("e.g. Battery life"), weight: { type: "integer", description: "0 (ignore) to 5 (matters most), default 3" }, better: { type: "string", enum: ["higher", "lower"] }, unit: str("e.g. hours, min, /5") }, ["name", "better"]) },
+          options: { type: "array", description: "The options (2–10)", items: obj({ name: str("Option name"), priceCents: { type: "integer", description: "Price in whole cents" }, scores: { type: "object", description: "One number per criterion name, e.g. {\"Battery life\": 20}", additionalProperties: { type: "number" } } }, ["name"]) },
+        },
+        ["options"],
+      ),
+    },
+    run: async (_c, i) => {
+      try {
+        const units = Object.fromEntries((Array.isArray(i.criteria) ? i.criteria : []).filter((c: any) => c?.unit).map((c: any) => [String(c.name).trim(), String(c.unit).slice(0, 12)]));
+        return explainComparison(compareOptions(i), units);
+      } catch (e) {
+        return { text: (e as Error).message, isError: true };
+      }
+    },
+  },
+  {
+    group: "core",
     spec: { name: "memory_save", description: "Remember a lasting fact or preference. scope 'me' = about the person (shared by all bots), 'bot' = only you.", inputSchema: obj({ note: str("What to remember"), scope: { type: "string", enum: ["me", "bot"] } }, ["note"]) },
     run: async (c, i) => {
       appendMemory(i.scope === "bot" ? c.bot.id : "about-me", i.note);
@@ -295,7 +321,7 @@ export async function toolsFor(bot: Bot): Promise<Tool[]> {
   const list = allBuiltins().filter((t) => t.group === "core" || bot.tools[t.group as keyof Bot["tools"]]);
   // Only the call bot (Maus) can phone the person.
   const off = new Set(bot.disabledTools ?? []);
-  const allowed = list.filter((t) => mayHave(bot, t.spec.name) && !off.has(t.spec.name));
+  const allowed = list.filter((t) => mayHave(bot, t.spec.name) && !off.has(t.spec.name) && (t.spec.name !== "compare_options" || feature("decisions.compare")));
   list.length = 0;
   list.push(...allowed);
   if (bot.tools.apps) {
