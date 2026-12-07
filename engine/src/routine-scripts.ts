@@ -210,7 +210,7 @@ const JUDGEMENT = /\b(summari[sz]e|summary|summaries|draft|compose|write|rewrite
 
 /** Whether a routine runs by script right now. */
 export function usesScript(r: Routine, trigger: Run["trigger"]): boolean {
-  return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && trigger !== "retry" && r.schedule.kind !== "alert";
+  return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && trigger !== "retry" && trigger !== "decision" && trigger !== "context" && r.schedule.kind !== "alert";
 }
 
 const HELPER_DOCS = `Helpers (all async except where noted; use await):

@@ -14,8 +14,11 @@ export type Outcome =
   | "blocked-limit" // daily action limit reached
   | "blocked-budget" // daily AI budget reached
   | "blocked-consent" // you set this kind of action to "never"
+  | "queued"
+  | "suggested"
+  | "blocked-decision"
   | "nothing-new"; // a check-in that found nothing (not counted)
-export type Response = "approved" | "rejected" | "edited";
+export type Response = "approved" | "rejected" | "edited" | "expired";
 
 export interface Decision {
   id: string;
@@ -64,7 +67,7 @@ export const listDecisions = (limit = 200) => log.get().slice(-limit).reverse();
 
 /** Proactive actions so far today (local day): things done automatically or put in front of you. */
 export function actionsToday(dayStartMs: number) {
-  return log.get().filter((d) => Date.parse(d.at) >= dayStartMs && (d.outcome === "ran" || d.outcome === "asked")).length;
+  return log.get().filter((d) => Date.parse(d.at) >= dayStartMs && ["ran", "asked", "queued", "suggested"].includes(d.outcome)).length;
 }
 
 /** Note which approval item / card a decision is waiting on (so your answer can be recorded against it). */

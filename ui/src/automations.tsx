@@ -33,7 +33,7 @@ type Data = {
 const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000).toLocaleString()}k` : String(n));
 const fail = (e: unknown) => toast((e as Error).message || "That didn't work");
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—");
-const OUTCOME: Record<string, string> = { ran: "Done automatically", asked: "Asked you", "deferred-quiet": "Held for quiet hours", "blocked-limit": "Stopped: daily limit", "blocked-budget": "Stopped: AI budget", "blocked-consent": "Stopped: you said never" };
+const OUTCOME: Record<string, string> = { ran: "Done automatically", queued: "Routine queued", suggested: "Suggested", "blocked-decision": "Stopped by Decision Intelligence rules", asked: "Asked you", "deferred-quiet": "Held for quiet hours", "blocked-limit": "Stopped: daily limit", "blocked-budget": "Stopped: AI budget", "blocked-consent": "Stopped: you said never" };
 
 function WaitingItem({ w, act }: { w: Waiting; act: (p: Promise<unknown>) => void }) {
   const [editing, setEditing] = useState(false);

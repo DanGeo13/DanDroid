@@ -3,8 +3,7 @@ import { api } from "./api.ts";
 import type { Bot } from "./types.ts";
 
 /**
- * Routines: list, create/edit with the four options (Upon Alert, Once a
- * Day, Once a Week, Custom), a live preview, and each routine's run history.
+ * Routines: list, create and edit triggers, preview schedules, and view run history.
  */
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const OPTIONS = [
@@ -12,6 +11,8 @@ const OPTIONS = [
   { kind: "daily", label: "Once a Day", hint: "At a set time" },
   { kind: "weekly", label: "Once a Week", hint: "On chosen weekdays" },
   { kind: "custom", label: "Custom", hint: "Intervals, dates, repeats" },
+  { kind: "decision", label: "Decision", hint: "Ask Decision Intelligence during a check-in" },
+  { kind: "context", label: "Context", hint: "Ask only when a fact is old enough" },
 ] as const;
 const SCHEDULE_TEMPLATES = ["Kids care routine", "Work routine"] as const;
 type ScheduleTemplate = (typeof SCHEDULE_TEMPLATES)[number];
@@ -44,7 +45,7 @@ export function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routi
   const [botId, setBotId] = useState(routine?.botId ?? bots[0]?.id);
   const [title, setTitle] = useState(routine?.title ?? template ?? "");
   const [prompt, setPrompt] = useState(routine?.prompt ?? "");
-  const [kind, setKind] = useState<string>(["daily", "weekly", "alert", "custom"].includes(sc.kind) ? sc.kind : sc.kind === "interval" ? "custom" : template ? "weekly" : "daily");
+  const [kind, setKind] = useState<string>(OPTIONS.some((option) => option.kind === sc.kind) ? sc.kind : sc.kind === "interval" ? "custom" : template ? "weekly" : "daily");
   const [time, setTime] = useState(sc.time ?? "07:30");
   const [days, setDays] = useState<number[]>(sc.days ?? [1, 2, 3, 4, 5]);
   const [tz, setTz] = useState(sc.timeZone ?? "local");
@@ -62,6 +63,11 @@ export function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routi
   const [aSource, setASource] = useState(sc.alert?.source ?? "");
   const [aContains, setAContains] = useState(sc.alert?.contains ?? "");
   const [aPriority, setAPriority] = useState(sc.alert?.minPriority ?? "low");
+  const [dSource, setDSource] = useState(sc.decision?.source ?? "routine-failure");
+  const [dQuestion, setDQuestion] = useState(sc.decision?.question ?? "");
+  const [dAllowed, setDAllowed] = useState(sc.decision?.allowed === true);
+  const [dAge, setDAge] = useState(sc.decision?.minAgeMinutes ?? 30);
+  const isDecision = kind === "decision" || kind === "context";
   const [missed, setMissed] = useState(sc.missedPolicy ?? "run-once");
   const [preview, setPreview] = useState<{ text: string | null; problems: string[]; upcoming: string[] } | null>(null);
 
@@ -70,6 +76,7 @@ export function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routi
     if (kind === "daily" || kind === "weekly") s.time = time;
     if (kind === "weekly") s.days = days;
     if (kind === "alert") s.alert = { type: aType || undefined, source: aSource || undefined, contains: aContains || undefined, minPriority: aPriority };
+    if (isDecision) s.decision = { source: dSource, question: dQuestion.trim(), allowed: dAllowed, ...(kind === "context" ? { minAgeMinutes: dAge } : {}) };
     if (kind === "custom")
       s.custom =
         mode === "interval"
@@ -84,7 +91,7 @@ export function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routi
   useEffect(() => {
     const t = setTimeout(() => void api("routines/preview", { body: { schedule: schedule() } }).then(setPreview).catch(() => {}), 250);
     return () => clearTimeout(t);
-  }, [kind, time, days.join(), tz, mode, minutes, dates, everyDays, times, cdays.join(), useWindow, wStart, wEnd, conditions, aType, aSource, aContains, aPriority]);
+  }, [kind, time, days.join(), tz, mode, minutes, dates, everyDays, times, cdays.join(), useWindow, wStart, wEnd, conditions, aType, aSource, aContains, aPriority, dSource, dQuestion, dAllowed, dAge, missed]);
 
   const save = async () => {
     try {
@@ -177,6 +184,32 @@ export function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routi
           <p class="help">The same event never starts it twice within an hour.</p>
         </>
       ) : null}
+      {isDecision ? (
+        <>
+          <div class="field">
+            <label>What should it look at?</label>
+            <select value={dSource} onChange={(e) => setDSource(v(e))}>
+              <option value="routine-failure">Recent routine failures</option>
+              <option value="pending-approval">Waiting approvals</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>What should Decision Intelligence check?</label>
+            <input value={dQuestion} maxLength={300} onInput={(e) => setDQuestion(v(e))} placeholder="e.g. Does this failed routine need attention?" />
+            <p class="help">It sees the fact’s status and age. It can suggest starting this routine during a check-in.</p>
+          </div>
+          {kind === "context" ? (
+            <div class="field">
+              <label>Minimum age of the fact (minutes)</label>
+              <input type="number" min="0" max="720" value={dAge} onInput={(e) => setDAge(Number(v(e)))} />
+            </div>
+          ) : null}
+          <label class="toggle">
+            <span>Allow Decision Intelligence to start this routine</span>
+            <input type="checkbox" checked={dAllowed} onChange={(e) => setDAllowed(e.currentTarget.checked)} />
+          </label>
+        </>
+      ) : null}
       {kind === "custom" ? (
         <>
           <div class="seg" style={{ marginBottom: ".6rem" }}>
@@ -241,13 +274,13 @@ export function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routi
               <option value="UTC">UTC</option>
             </select>
           </div>
-          <div class="field">
+          {!isDecision ? <div class="field">
             <label>If the phone misses a run</label>
             <select value={missed} onChange={(e) => setMissed(v(e))}>
               <option value="run-once">Run it once when possible (up to 12 hours late)</option>
               <option value="skip">Skip it</option>
             </select>
-          </div>
+          </div> : null}
         </>
       ) : null}
       <div class="field">
@@ -269,7 +302,7 @@ export function Editor({ bots, routine, template, onDone }: { bots: Bot[]; routi
         )}
       </div>
       <div class="inline">
-        <button class="btn" disabled={!title.trim() || !prompt.trim() || Boolean(preview?.problems.length)} onClick={save}>
+        <button class="btn" disabled={!title.trim() || !prompt.trim() || (isDecision && !dQuestion.trim()) || Boolean(preview?.problems.length)} onClick={save}>
           {routine ? "Save changes" : "Create routine"}
         </button>
         <button class="btn secondary" onClick={onDone}>
@@ -347,7 +380,7 @@ export function Routines({ bots }: { bots: Bot[] }) {
                 <strong>{r.title}</strong> <span class="muted">· {name(r.botId)}</span> {!r.enabled ? <span class="pill">paused</span> : null}
                 <div class="muted" style={{ fontSize: ".82rem" }}>{r.scheduleText}</div>
                 <div class="muted" style={{ fontSize: ".78rem" }}>
-                  Next: {r.nextRunAt ? new Date(r.nextRunAt).toLocaleString() : r.schedule.kind === "alert" ? "when an alert matches" : "—"}
+                  Next: {r.nextRunAt ? new Date(r.nextRunAt).toLocaleString() : r.schedule.kind === "alert" ? "when an alert matches" : r.schedule.decision ? "at check-ins" : "—"}
                   {r.lastResult ? (
                     <>
                       {" "}

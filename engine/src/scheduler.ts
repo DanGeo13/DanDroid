@@ -2,13 +2,17 @@ import { advance, getRoutine, getRun, listRoutines, listRuns, addRun, patchRun, 
 import { currentRunTags, onTurnEnd, onTurnStart, sendToBot, stopBot } from "./agent.ts";
 import { getBot } from "./bots.ts";
 import { notifyUser, onAlert, type Alert } from "./notify.ts";
-import { describeSchedule, withTimeZone } from "./schedule.ts";
+import { describeSchedule, inWindow, withTimeZone } from "./schedule.ts";
 import { clip } from "./util.ts";
 import { shortenInstructions } from "./request-size.ts";
 import { afterAiRun, runScript, scriptFailed, scriptSucceeded, usesScript } from "./routine-scripts.ts";
-import { check, guardsOn } from "./proactive/policy.ts";
-import { linkDecision, recordResponse } from "./proactive/decisions.ts";
-import { requestNeed } from "./approvals.ts";
+import { automationTokensToday, check, consentFor, decisionEventSeen, guardsOn, inQuiet, policy, rememberDecisionEvent } from "./proactive/policy.ts";
+import { linkDecision, recordDecision, recordResponse } from "./proactive/decisions.ts";
+import { requestBoundApproval, requestNeed, settle } from "./approvals.ts";
+import { decide, decisionPrefs, type Mode } from "./decision/manager.ts";
+import { CONTEXT_MAX_AGE, decisionContext, routineFacts } from "./decision/context.ts";
+import { feature } from "./features.ts";
+import { createHash } from "node:crypto";
 
 /**
  * Runs routines reliably:
@@ -57,7 +61,7 @@ export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: 
   // Never the same occurrence twice (retries reuse the key on purpose).
   if (trigger !== "retry" && listRuns(r.id, 200).some((x) => x.key === key && ["queued", "running", "succeeded"].includes(x.status))) return null;
   // Guard rails for automatic starts (features.proactive.codo): consent, daily limit, AI budget, quiet hours.
-  if (trigger !== "manual" && guardsOn() && !okToStart.delete(key)) {
+  if (trigger !== "manual" && !okToStart.delete(key) && guardsOn()) {
     const why = trigger === "alert" ? "An alert matched" : trigger === "retry" ? "Retry / held run" : `Scheduled${opts.scheduledFor ? ` for ${new Date(opts.scheduledFor).toLocaleString()}` : ""}`;
     const v = check({ source: "routine", name: r.title, why, proposed: `Run the routine "${r.title}"`, kind: "routine-run", usesAi: !usesScript(r, trigger) });
     const held = { routineId: r.id, botId: r.botId, key, trigger, attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor };
@@ -144,11 +148,12 @@ function finish(runId: string, status: Run["status"], text: string) {
   if (active.get(run.routineId) === runId) active.delete(run.routineId);
   const r = getRoutine(run.routineId);
   if (!r) return;
-  if (run.via !== "script" && ["succeeded", "failed", "timed_out"].includes(status)) void afterAiRun(r.id, status === "succeeded").catch(() => {});
+  const fromDecision = run.trigger === "decision" || run.trigger === "context";
+  if (!fromDecision && run.via !== "script" && ["succeeded", "failed", "timed_out"].includes(status)) void afterAiRun(r.id, status === "succeeded").catch(() => {});
   if (status === "failed" || status === "timed_out") {
     const retry = r.retry ?? { max: 1, delayMinutes: 5 };
     const late = r.deadline ? (deadlineFor(r, new Date())?.getTime() ?? Infinity) <= Date.now() + retry.delayMinutes * 60_000 : false;
-    if (run.attempt <= retry.max && !late) {
+    if (!fromDecision && run.attempt <= retry.max && !late) {
       patchRun(runId, { retryAt: new Date(Date.now() + retry.delayMinutes * 60_000).toISOString() });
     } else {
       const bot = getBot(r.botId);
@@ -205,6 +210,125 @@ export function runRoutineNow(rid: string, extra?: string): Run {
   const run = execute(r, `manual@${new Date().toISOString()}`, "manual", extra ? { extra } : {});
   if (!run) throw new Error("Couldn't start it (its bot is missing).");
   return run;
+}
+
+function decisionEligible(r: Routine, mode: Mode, at: Date) {
+  const { schedule: s } = r;
+  if (!r.enabled || !s.decision || mode === "disabled" || !getBot(r.botId) || lockedBy(r.id)) return false;
+  if (s.kind !== "decision" && s.kind !== "context") return false;
+  if (s.kind === "context" && mode === "assisted") return false;
+  if (mode !== "advisory" && s.decision.allowed !== true) return false;
+  return withTimeZone(s.timeZone, () => inWindow(at, s.window));
+}
+
+let checkingDecisions = false;
+let lastDecisionCheck = -Infinity;
+let nextDecisionRoutine = 0;
+
+/** Evaluate opted-in routines on the existing check-in cadence, including manual check-ins. */
+export async function checkDecisionRoutines() {
+  const clock = Date.now();
+  const prefs = decisionPrefs();
+  if (checkingDecisions || !feature("proactive.heartbeats") || prefs.mode === "disabled" || !prefs.model || clock - lastDecisionCheck < 15 * 60_000) return;
+  lastDecisionCheck = clock;
+  checkingDecisions = true;
+  try {
+    const candidates = listRoutines().filter((r) => decisionEligible(r, prefs.mode, new Date(clock)));
+    let asked = 0;
+    for (let i = 0; i < candidates.length && asked < 4; i++) {
+      const r = candidates[(nextDecisionRoutine + i) % candidates.length];
+      const { kind, decision: trigger } = r.schedule;
+      if ((kind !== "decision" && kind !== "context") || !trigger) continue;
+      const revision = r.updatedAt;
+      const eventKey = (id: string) => `decision@${createHash("sha256").update(JSON.stringify([r.id, trigger.source, id])).digest("hex")}`;
+      const observedAt = Date.now();
+      const fact = routineFacts(trigger.source, r.id, observedAt).find((item) => {
+        const oldEnough = kind !== "context" || observedAt - item.at >= (trigger.minAgeMinutes ?? 0) * 60_000;
+        return oldEnough && !decisionEventSeen(eventKey(item.id), observedAt);
+      });
+      if (!fact) continue;
+      asked++;
+      const context = decisionContext(fact, observedAt);
+      const answer = await decide({
+        kind: "routine-trigger",
+        state: context.state,
+        question: trigger.question,
+        options: [
+          { key: "skip", description: "This fact does not call for the routine." },
+          { key: "start", description: "This fact calls for the routine." },
+        ],
+        fallback: "skip",
+      }, { source: "routine-check-in" });
+      const at = new Date();
+      const key = eventKey(fact.id);
+      const mode = decisionPrefs().mode;
+      const current = () => {
+        const latest = getRoutine(r.id);
+        const now = new Date();
+        return latest && latest.updatedAt === revision && decisionPrefs().mode === mode && feature("proactive.heartbeats")
+          && decisionEligible(latest, mode, now) && routineFacts(trigger.source, r.id, now.getTime()).some((item) => item.id === fact.id)
+          ? latest : undefined;
+      };
+      const latest = current();
+      if (!latest || mode !== prefs.mode || answer.fallback) continue;
+      const decision = { routineId: r.id, eventKey: key, expiresAt: context.expiresAt, eventExpiresAt: fact.at + CONTEXT_MAX_AGE, allowed: trigger.allowed === true, advisory: mode === "advisory" };
+      if (answer.key !== "start" || answer.lowMargin) {
+        rememberDecisionEvent(decision, at.getTime(), false);
+        continue;
+      }
+      const verdict = check({
+        source: "routine", name: latest.title,
+        why: fact.source === "routine-failure" ? "A routine did not finish successfully" : "An approval is waiting",
+        proposed: `Start "${latest.title}"`, kind: "routine-run", usesAi: true, decision,
+      }, at);
+      if (verdict.action === "block" || verdict.action === "defer") continue;
+      if (verdict.action === "suggest") {
+        if (consentFor("notify") === "auto") await notifyUser({
+          title: `Suggested routine: ${latest.title}`, body: verdict.decision.why, type: "decision-suggestion",
+          source: "Decision Intelligence", eventId: key, skipRoutineTriggers: true,
+        });
+        continue;
+      }
+
+      const start = () => {
+        const eligible = current();
+        const now = new Date();
+        if (!eligible || context.expiresAt <= now.getTime() || consentFor("routine-run") === "never" || inQuiet(now) || automationTokensToday(now) >= policy().dailyTokenBudget) return false;
+        okToStart.add(key);
+        try {
+          const run = execute(eligible, key, kind);
+          return Boolean(run && run.status !== "skipped");
+        } finally {
+          okToStart.delete(key);
+        }
+      };
+      if (verdict.action === "run") {
+        start();
+        continue;
+      }
+      const { cardId, result } = requestBoundApproval(latest.botId, `Start "${latest.title}"?`,
+        "Decision Intelligence suggested this routine during a check-in. This request expires when the facts age out.",
+        { toolLabel: "Decision Intelligence", skipRoutineTriggers: true });
+      let expired = false;
+      const expiry = setTimeout(() => {
+        expired = true;
+        settle(cardId, { allow: false });
+      }, Math.max(0, context.expiresAt - Date.now()));
+      expiry.unref?.();
+      linkDecision(verdict.decision.id, cardId);
+      void result.then((response) => {
+        clearTimeout(expiry);
+        recordResponse(cardId, expired ? "expired" : response.allow ? "approved" : "rejected");
+        if (response.allow && !start()) recordDecision({
+          source: "routine", name: latest.title, why: "The routine or its facts changed before approval.",
+          proposed: `Start "${latest.title}"`, kind: "routine-run", outcome: "blocked-decision",
+        });
+      });
+    }
+    if (candidates.length) nextDecisionRoutine = (nextDecisionRoutine + Math.max(asked, 1)) % candidates.length;
+  } finally {
+    checkingDecisions = false;
+  }
 }
 
 /** Called every 30 s and when the phone wakes the engine. */

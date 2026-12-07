@@ -104,15 +104,56 @@ export interface Check {
   /** The step's own rules already require asking (e.g. sending). */
   mustAsk?: boolean;
 }
+export interface RoutineDecision {
+  routineId: string;
+  eventKey: string;
+  expiresAt: number;
+  eventExpiresAt: number;
+  allowed: boolean;
+  advisory: boolean;
+}
+
+const routineEvents = collection<Record<string, { routineId: string; at: number; expiresAt: number; action: boolean }>>("decision-routine-events", {});
+const ROUTINE_COOLDOWN = 30 * 60_000;
+const ROUTINE_RATE_WINDOW = 60 * 60_000;
+
+export function decisionEventSeen(eventKey: string, at: number) {
+  return (routineEvents.get()[eventKey]?.expiresAt ?? 0) > at;
+}
+
+/** Remember an answer before dispatching anything so a restart cannot replay it. */
+export function rememberDecisionEvent(d: RoutineDecision, at: number, action: boolean) {
+  routineEvents.update((events) => {
+    for (const [key, event] of Object.entries(events)) if (event.expiresAt <= at && event.at <= at - ROUTINE_RATE_WINDOW) delete events[key];
+    events[d.eventKey] = { routineId: d.routineId, expiresAt: d.eventExpiresAt, at, action };
+  });
+  routineEvents.flush();
+}
+
 export type Verdict =
   | { action: "run"; decision: Decision }
+  | { action: "suggest"; decision: Decision }
   | { action: "ask"; decision: Decision }
   | { action: "defer"; until: Date; decision: Decision }
   | { action: "block"; reason: string; decision: Decision };
 
 /** Decide (and log) one proactive action. `at` is for tests. */
-export function check(c: Check, at = new Date()): Verdict {
+export function check(c: Check & { decision: RoutineDecision }, at?: Date): Verdict;
+export function check(c: Check, at?: Date): Exclude<Verdict, { action: "suggest" }>;
+export function check(c: Check & { decision?: RoutineDecision }, at = new Date()): Verdict {
   const base = { source: c.source, name: c.name, why: c.why, proposed: c.proposed, kind: c.kind };
+  const d = c.decision;
+  const clock = at.getTime();
+  if (d) {
+    const recent = Object.values(routineEvents.get()).filter((x) => x.action && x.at > clock - ROUTINE_RATE_WINDOW);
+    const reason = d.expiresAt <= clock ? "The facts are out of date."
+      : !d.advisory && !d.allowed ? "This routine has not been allowed for Decision Intelligence."
+      : decisionEventSeen(d.eventKey, clock) ? "This event was already handled."
+      : recent.some((x) => x.routineId === d.routineId && x.at > clock - ROUTINE_COOLDOWN) ? "This routine already had a decision in the last 30 minutes."
+      : recent.length >= 6 ? "Decision Intelligence reached its hourly limit."
+      : "";
+    if (reason) return { action: "block", reason, decision: recordDecision({ ...base, outcome: "blocked-decision", reason }) };
+  }
   const consent = consentFor(c.kind);
   if (consent === "never") {
     const reason = `You set "${ACTION_KINDS[c.kind].label}" to never happen automatically.`;
@@ -132,6 +173,10 @@ export function check(c: Check, at = new Date()): Verdict {
     const reason = `Quiet hours: waits until ${hm(until)}.`;
     return { action: "defer", until, decision: recordDecision({ ...base, outcome: "deferred-quiet", reason }) };
   }
+  if (d) {
+    rememberDecisionEvent(d, clock, true);
+    if (d.advisory) return { action: "suggest", decision: recordDecision({ ...base, outcome: "suggested" }) };
+  }
   if (consent === "ask" || c.mustAsk) return { action: "ask", decision: recordDecision({ ...base, outcome: "asked" }) };
-  return { action: "run", decision: recordDecision({ ...base, outcome: "ran" }) };
+  return { action: "run", decision: recordDecision({ ...base, outcome: d ? "queued" : "ran" }) };
 }
