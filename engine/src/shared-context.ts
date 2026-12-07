@@ -178,12 +178,12 @@ function findBot(name: unknown): Bot | undefined {
 }
 
 /** Words-based search through every bot's chat (or one bot's). */
-export function searchChats(query: string, o: { bot?: string; limit?: number } = {}): string {
+export function searchChats(query: string, o: { bot?: string; limit?: number; callerId?: string } = {}): string {
   const words = query.toLowerCase().split(/\W+/).filter((w) => w.length > 1);
   if (!words.length) return "Give some words to look for.";
   const only = o.bot ? findBot(o.bot) : undefined;
   if (o.bot && !only) return `No bot called "${o.bot}". Bots: ${listBots().map((b) => b.name).join(", ")}.`;
-  if (!only && !acrossBots()) return "Searching other bots' chats is switched off (Settings → AI).";
+  if (!acrossBots() && (!only || only.id !== o.callerId)) return "Searching other bots' chats is switched off (Settings → AI).";
   const hits: { score: number; at: string; line: string }[] = [];
   for (const b of only ? [only] : listBots()) {
     for (const m of allMessages(b.id)) {

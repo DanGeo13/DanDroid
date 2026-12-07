@@ -197,7 +197,7 @@ const builtins: Tool[] = [
   {
     group: "core",
     spec: { name: "chat_search", description: "Search the person's chats with ALL their DanDroid bots (yours included) by words: what was said, shared, found or decided, whichever bot or AI answered. Use before saying you don't know about something they mention.", inputSchema: obj({ query: str("Words to look for"), bot: str("Only this bot's chat (name), optional") }, ["query"]) },
-    run: async (_c, i) => searchChats(String(i.query ?? ""), { bot: i.bot ? String(i.bot) : undefined }),
+    run: async (c, i) => searchChats(String(i.query ?? ""), { bot: i.bot ? String(i.bot) : undefined, callerId: c.bot.id }),
   },
   {
     group: "core",
