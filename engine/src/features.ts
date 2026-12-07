@@ -39,6 +39,7 @@ export const FEATURES = {
   "agent.adkHybrid": { available: false, label: "Hybrid cloud/local agents", note: "Phase 5." },
   "agent.koog": { available: false, label: "Agent state restore", note: "Phase 5." },
   "agent.workList": { available: true, label: "Work list", note: "Give one of your bots a task from the Jobs screen and follow it: waiting, running, needs you, finished. Each task runs on its own, keeps the bot's permissions and approvals, can be stopped without stopping the others, and is never re-run by itself after a restart." },
+  "decisions.compare": { available: true, label: "Compare options", note: "Bots can compare a few options for you (a phone, a plan, a holiday) against your budget and what matters to you, and show the working: plain arithmetic in whole cents, no AI scoring. It never buys or pays for anything." },
   "marketplace.slim": { available: false, label: "Skills marketplace (slim)", note: "Phase 7." },
 } satisfies Record<string, FeatureInfo>;
 
