@@ -18,7 +18,8 @@ import { coreBlock, updateCore, SECTIONS, type Section } from "../memory-layers/
 import { addLink, setKind, KINDS, type Kind } from "../memory-layers/layers.ts";
 import { deep, recall } from "../memory-layers/recall.ts";
 import { readChat, searchChats } from "../shared-context.ts";
-import { compareOptions, explain as explainComparison } from "../compare.ts";
+import { compareOptions, explain as explainComparison, money as moneyText } from "../compare.ts";
+import * as payday from "../payday.ts";
 import * as workList from "../work-list.ts";
 import { createRoutine, deleteRoutine, getRoutine, listRoutines, listRuns, pauseRoutine, resumeRoutine, routineDetails, updateRoutine, type Schedule } from "../routines.ts";
 import { runRoutineNow } from "../scheduler.ts";
@@ -254,8 +255,24 @@ const builtins: Tool[] = [
     },
     run: async (_c, i) => {
       try {
+        let input = i;
+        if (i.budgetFrom === "payday") {
+          if (!feature("decisions.paydayBudget")) return { text: 'Using Payday for the budget is switched off (Settings → Features → "Compare options: use Payday"). Ask the person for a budget instead.', isError: true };
+          if (i.budgetCents !== undefined) return { text: "Give either budgetCents or budgetFrom, not both.", isError: true };
+          const o = payday.overview();
+          if (!o.pay || o.leftCents === null) return { text: "Payday isn't set up yet (no pay amount and pay day). Ask the person for a budget, or they can set up Payday first.", isError: true };
+          const working = `from Payday: pay ${moneyText(o.pay.amountCents)} − bills ${moneyText(o.recurringCents)} − one-offs ${moneyText(o.oneOffCents)} − savings ${moneyText(o.savingCents)} = ${moneyText(Math.max(0, o.leftCents))} spare each pay`;
+          if (o.leftCents <= 0) return { text: `Nothing is spare this pay (${working.replace(/^from Payday: /, "")}${o.leftCents < 0 ? `; ${moneyText(-o.leftCents)} short` : ""}). Tell the person; don't suggest buying anything.`, isError: true };
+          input = { ...i, budgetCents: o.leftCents, budgetNote: working, sparePerPayCents: o.leftCents };
+          delete input.budgetFrom;
+        } else {
+          // Only DanDroid sets these (from Payday), never the AI.
+          input = { ...i };
+          delete input.budgetNote;
+          delete input.sparePerPayCents;
+        }
         const units = Object.fromEntries((Array.isArray(i.criteria) ? i.criteria : []).filter((c: any) => c?.unit).map((c: any) => [String(c.name).trim(), String(c.unit).slice(0, 12)]));
-        return explainComparison(compareOptions(i), units);
+        return explainComparison(compareOptions(input), units);
       } catch (e) {
         return { text: (e as Error).message, isError: true };
       }
@@ -376,7 +393,17 @@ export async function toolsFor(bot: Bot): Promise<Tool[]> {
       /* Composio unreachable: the bot works without apps this turn */
     }
   }
-  return filterTools(withMemoryLayers(list), runAllowlist(bot));
+  return filterTools(withMemoryLayers(withPaydayBudget(list)), runAllowlist(bot));
+}
+
+/** With "Compare options: use Payday" on, compare_options can take its budget from Payday (checked again when it runs). */
+function withPaydayBudget(list: Tool[]): Tool[] {
+  if (!feature("decisions.paydayBudget")) return list;
+  return list.map((t) =>
+    t.spec.name === "compare_options"
+      ? { ...t, spec: { ...t.spec, inputSchema: { ...t.spec.inputSchema, properties: { ...(t.spec.inputSchema as any).properties, budgetFrom: { type: "string", enum: ["payday"], description: "Use the money Payday shows as spare this pay as the budget (when they say 'what I can afford'); leave out budgetCents" } } } } }
+      : t,
+  );
 }
 
 // ---------------- Layered memory (features.memory.eidetic / memory.lettaCoreBlock) ----------------

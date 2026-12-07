@@ -29,6 +29,10 @@ export interface CompareInput {
   priceWeight?: number;
   criteria?: Criterion[];
   options: Option[];
+  /** Where the budget came from, shown with the result (e.g. the Payday working). */
+  budgetNote?: string;
+  /** Money spare each pay (whole cents): an over-budget option shows how many pays of it would cover the price. */
+  sparePerPayCents?: number;
 }
 
 export interface Part {
@@ -50,7 +54,8 @@ export interface Comparison {
   question?: string;
   budgetCents?: number;
   ranked: Ranked[];
-  overBudget: { name: string; priceCents: number; overCents: number }[];
+  overBudget: { name: string; priceCents: number; overCents: number; pays?: number }[];
+  budgetNote?: string;
   /** Things that are the same for every option (so they don't change anything). */
   allEqual: string[];
   closeCall: boolean;
@@ -120,7 +125,9 @@ export function compareOptions(input: CompareInput): Comparison {
   const priceWeight = allPriced ? weightOf(input.priceWeight, "How much price matters", 3) : 0;
   if (!allPriced && input.priceWeight) throw new Error(`To weigh price every option needs a price. Missing: ${options.filter((o) => o.priceCents === undefined).map((o) => o.name).join(", ")}.`);
 
-  const overBudget = budget === undefined ? [] : options.filter((o) => o.priceCents! > budget).map((o) => ({ name: o.name, priceCents: o.priceCents!, overCents: o.priceCents! - budget }));
+  const spare = input.sparePerPayCents === undefined ? undefined : wholeCents(input.sparePerPayCents, "The money spare each pay");
+  // Whole pays of spare money that would cover the price (rounded up: 2.1 pays is 3 paydays away).
+  const overBudget = budget === undefined ? [] : options.filter((o) => o.priceCents! > budget).map((o) => ({ name: o.name, priceCents: o.priceCents!, overCents: o.priceCents! - budget, ...(spare ? { pays: Math.ceil(o.priceCents! / spare) } : {}) }));
   const inBudget = options.filter((o) => budget === undefined || o.priceCents! <= budget);
 
   // The columns: price (if weighed) and each criterion. Points are relative to the options still in the running.
@@ -160,7 +167,7 @@ export function compareOptions(input: CompareInput): Comparison {
       if (to <= 5) wouldFlip.push({ criterion: cols[k].name, from: cols[k].weight, to });
     }
   }
-  return { ...(input.question ? { question: String(input.question).slice(0, 300) } : {}), ...(budget !== undefined ? { budgetCents: budget } : {}), ranked, overBudget, allEqual, closeCall, ...(tieBrokenBy ? { tieBrokenBy } : {}), wouldFlip };
+  return { ...(input.question ? { question: String(input.question).slice(0, 300) } : {}), ...(budget !== undefined ? { budgetCents: budget } : {}), ...(input.budgetNote ? { budgetNote: input.budgetNote } : {}), ranked, overBudget, allEqual, closeCall, ...(tieBrokenBy ? { tieBrokenBy } : {}), wouldFlip };
 }
 
 const show = (p: Part, unit = "") => (p.name === PRICE ? money(p.value) : `${p.value}${unit ? ` ${unit}` : ""}`);
@@ -169,10 +176,11 @@ const show = (p: Part, unit = "") => (p.name === PRICE ? money(p.value) : `${p.v
 export function explain(r: Comparison, units: Record<string, string> = {}): string {
   const out: string[] = [];
   if (r.question) out.push(`Question: ${r.question}`);
-  if (r.budgetCents !== undefined) out.push(`Budget: ${money(r.budgetCents)}`);
+  if (r.budgetCents !== undefined) out.push(`Budget: ${money(r.budgetCents)}${r.budgetNote ? ` (${r.budgetNote})` : ""}`);
+  const pays = (o: Comparison["overBudget"][number]) => (o.pays ? `; saving this pay's spare money, about ${o.pays} pay${o.pays === 1 ? "" : "s"} to cover it` : "");
   if (!r.ranked.length) {
     const cheapest = [...r.overBudget].sort((x, y) => x.overCents - y.overCents)[0];
-    out.push(`None of the options fits the budget. The closest is ${cheapest.name} at ${money(cheapest.priceCents)} (${money(cheapest.overCents)} over).`);
+    out.push(`None of the options fits the budget. The closest is ${cheapest.name} at ${money(cheapest.priceCents)} (${money(cheapest.overCents)} over${pays(cheapest)}).`);
     return out.join("\n");
   }
   const [a, b] = r.ranked;
@@ -189,7 +197,7 @@ export function explain(r: Comparison, units: Record<string, string> = {}): stri
   }
   out.push("", "Working (points: 100 = best of these options on that, 0 = worst; total = average weighted by how much each matters):");
   for (const x of r.ranked) out.push(`- ${x.name}: ${x.total}/100 — ${x.parts.map((p) => `${p.name} ${show(p, units[p.name])} → ${p.points} pts ×${p.weight}`).join("; ")}`);
-  for (const o of r.overBudget) out.push(`- ${o.name}: left out, ${money(o.priceCents)} is ${money(o.overCents)} over budget`);
+  for (const o of r.overBudget) out.push(`- ${o.name}: left out, ${money(o.priceCents)} is ${money(o.overCents)} over budget${pays(o)}`);
   if (r.allEqual.length) out.push(`Same for every option (so it doesn't change the result): ${r.allEqual.join(", ")}.`);
   out.push("", "Only the numbers given were used; scores compare these options with each other, not with everything on the market. Nothing has been bought, booked or paid for; that would need the person's approval.");
   return out.join("\n");

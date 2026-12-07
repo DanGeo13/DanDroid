@@ -150,7 +150,8 @@ his phone.
 
 ### Current status
 
-- Released 7 Dec 2026 (run 47750187778): engine 0.17.49, app 0.19.4, including the work list and Compare options.
+- Released 7 Dec 2026: run 47750187778 (engine 0.17.49: work list, Compare options) and run 47755964581 (engine 0.17.51:
+  handoffs, repeating tasks). App 0.19.4.
 - Work list (PR #102, merged; engine 0.17.48, rebuilt after the first attempt was never pushed): give a bot a
   task from the Jobs screen, behind the `agent.workList` switch (off by default). Code: `engine/src/work-list.ts`,
   `ui/src/jobs.tsx`, routes `/api/work*`. Each task is its own turn (`nextBatch()` in `agent.ts` never batches
@@ -164,7 +165,7 @@ his phone.
   "from" the first bot, and the result comes back as a note in the first bot's chat (no new turn, so bots can't keep
   each other going). Never to itself, at most two handoffs deep, at most five handed-over tasks open. Code:
   `engine/src/work-list.ts`; test: `engine/test/work-handoff.test.mjs`. Not tested on the phone.
-- Repeating tasks (branch `scheduled-tasks`, engine 0.17.51): the work list form has a "When" choice (now, every
+- Repeating tasks (PR #105, merged; engine 0.17.51): the work list form has a "When" choice (now, every
   day, every weekday, every week at a time). Repeating ones are created as ordinary routines (`scheduleTask` in
   `work-list.ts`, `POST /api/work/schedule`), so they use the routine engine's runs, retries and missed-run rules and
   show on Jobs with the other routines. Test: `engine/test/work-schedule.test.mjs`. Not tested on the phone.
@@ -173,6 +174,11 @@ his phone.
   criteria in plain arithmetic: money in whole cents, points 0–100 relative to the options, a weighted average, and
   "what would change the answer". Missing numbers are asked for, never guessed. It never buys or pays. Code:
   `engine/src/compare.ts`; test: `engine/test/compare.test.mjs`. Not tested on the phone.
+- Compare options with Payday (branch `compare-payday`, engine 0.17.52): switch "Compare options: use Payday"
+  (`decisions.paydayBudget`, off by default). `compare_options` then offers `budgetFrom: "payday"`, which uses
+  `payday.overview().leftCents` as the budget and shows the working (pay − bills − one-offs − savings). Over-budget
+  options show how many pays of spare money would cover them. Only those totals reach the AI, never bill names or
+  dates; `budgetNote`/`sparePerPayCents` are stripped from AI input. Not tested on the phone.
 
 - The chat-memory follow-up adds an explicit save-and-start-new-chat action. Saved chats remain searchable by
   permitted bots, with dated message references. Search uses existing local text matching. Clear chat still

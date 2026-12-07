@@ -126,3 +126,65 @@ test("the compare_options tool: off by default, then the bot gets the working", 
     model.close();
   }
 });
+
+test("money spare each pay: how many pays an over-budget option would take", () => {
+  const r = m.compareOptions({ ...phones, budgetCents: 150000, sparePerPayCents: 150000, budgetNote: "from Payday" });
+  // Gamma 149,900 fits now; make one that doesn't.
+  const big = m.compareOptions({ ...phones, options: [...phones.options, { name: "Delta", priceCents: 310000, scores: { Battery: 50, Weight: 160 } }], budgetCents: 150000, sparePerPayCents: 150000, budgetNote: "from Payday" });
+  assert.deepEqual(big.overBudget, [{ name: "Delta", priceCents: 310000, overCents: 160000, pays: 3 }]);
+  assert.match(m.explain(big), /Budget: \$1,500\.00 \(from Payday\)/);
+  assert.match(m.explain(big), /Delta: left out, \$3,100\.00 is \$1,600\.00 over budget; saving this pay's spare money, about 3 pays to cover it/);
+  assert.equal(r.overBudget.length, 0);
+});
+
+test("compare_options with Payday: its own switch, only totals shared, nothing guessed", { timeout: 60000 }, async () => {
+  let args = { ...phones, budgetCents: undefined, budgetFrom: "payday" };
+  const model = await fakeModel((body) => (body.messages.at(-1).role === "tool" ? { text: "Done." } : { tool: "compare_options", args }));
+  const e = await startEngine();
+  try {
+    await useModel(e, model.url);
+    const bot = (await e.call("/api/state")).data.bots[0];
+    await e.call("/api/features", "PUT", { name: "decisions.compare", on: true });
+    const toolResult = async () => {
+      const before = model.seen.length;
+      await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "What can I afford?" });
+      await e.until(async () => model.seen.length >= before + 2 && (await e.call(`/api/bots/${bot.id}/messages`)).data.at(-1)?.text === "Done.", "reply", 20000);
+      return String(model.seen.at(-1).messages.findLast((x) => x.role === "tool").content);
+    };
+    const schema = () => JSON.stringify(model.seen.at(-1).tools.find((t) => (t.function?.name ?? t.name) === "compare_options"));
+
+    // Switch off: no budgetFrom offered, and asking for it is refused.
+    assert.match(await toolResult(), /Using Payday for the budget is switched off/);
+    assert.doesNotMatch(schema(), /budgetFrom/);
+    await e.call("/api/features", "PUT", { name: "decisions.paydayBudget", on: true });
+
+    // On, but Payday isn't set up: asks for a budget instead of guessing.
+    assert.match(await toolResult(), /Payday isn't set up yet/);
+    assert.match(schema(), /budgetFrom/);
+
+    // $2,000 a fortnight, rent $500 a fortnight → $1,500 spare each pay.
+    await e.call("/api/payday/settings", "POST", { amountCents: 200000, firstPayDate: "2026-01-01", cycleDays: 14 });
+    await e.call("/api/payday/expenses", "POST", { title: "Rent", kind: "bill", amountCents: 50000, frequency: "fortnightly", firstDueDate: "2026-01-02" });
+    args = { ...phones, budgetCents: undefined, budgetFrom: "payday", options: [...phones.options, { name: "Delta", priceCents: 310000, scores: { Battery: 50, Weight: 160 } }] };
+    const out = await toolResult();
+    assert.match(out, /Budget: \$1,500\.00 \(from Payday: pay \$2,000\.00 − bills \$500\.00 − one-offs \$0\.00 − savings \$0\.00 = \$1,500\.00 spare each pay\)/);
+    assert.match(out, /Delta: left out.*about 3 pays to cover it/);
+    assert.doesNotMatch(out, /Rent/, "bill names are never shared");
+
+    // The AI can't write its own "from Payday" note or spare amount.
+    args = { ...phones, budgetNote: "from Payday: made up", sparePerPayCents: 1 };
+    const forged = await toolResult();
+    assert.doesNotMatch(forged, /made up|pays to cover/);
+
+    // A budget of nothing spare: said plainly, no comparison.
+    await e.call("/api/payday/expenses", "POST", { title: "Car", kind: "bill", amountCents: 160000, frequency: "fortnightly", firstDueDate: "2026-01-03" });
+    args = { ...phones, budgetCents: undefined, budgetFrom: "payday" };
+    assert.match(await toolResult(), /Nothing is spare this pay .*\$100\.00 short\). Tell the person; don't suggest buying anything/);
+  } catch (err) {
+    console.error(e.log().slice(-3000));
+    throw err;
+  } finally {
+    await e.stop();
+    model.close();
+  }
+});

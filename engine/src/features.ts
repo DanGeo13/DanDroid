@@ -40,6 +40,7 @@ export const FEATURES = {
   "agent.koog": { available: false, label: "Agent state restore", note: "Phase 5." },
   "agent.workList": { available: true, label: "Work list", note: "Give one of your bots a task from the Jobs screen and follow it: waiting, running, needs you, finished. Each task runs on its own, keeps the bot's permissions and approvals, can be stopped without stopping the others, and is never re-run by itself after a restart." },
   "decisions.compare": { available: true, label: "Compare options", note: "Bots can compare a few options for you (a phone, a plan, a holiday) against your budget and what matters to you, and show the working: plain arithmetic in whole cents, no AI scoring. It never buys or pays for anything." },
+  "decisions.paydayBudget": { available: true, label: "Compare options: use Payday", note: "When you ask a bot to compare options \"within what I can afford\", it can use the money Payday shows as spare each pay as the budget. Only four totals are shared with the AI (pay, bills, one-offs and savings set aside, and what's left), never bill names or dates. Needs Compare options on." },
   "marketplace.slim": { available: false, label: "Skills marketplace (slim)", note: "Phase 7." },
 } satisfies Record<string, FeatureInfo>;
 
