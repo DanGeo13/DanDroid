@@ -19,6 +19,7 @@ import * as skills from "./skills.ts";
 import * as routines from "./routines.ts";
 import * as improve from "./improve.ts";
 import * as jobs from "./jobs.ts";
+import * as workList from "./work-list.ts";
 import { buildTelemetry } from "./build-telemetry.ts";
 import * as callSession from "./call-session.ts";
 import * as share from "./share.ts";
@@ -1122,6 +1123,13 @@ route("POST", "/api/improve/:id/dismiss", (_r, [id]) => json(badRequest(() => im
 route("POST", "/api/improve/:id/complete", (req, [id]) => json(badRequest(() => improve.setCompletionByPerson(id, "complete", String(req.body?.note ?? ""), req.body?.expectStatus))));
 route("POST", "/api/improve/:id/reopen", (req, [id]) => json(badRequest(() => improve.setCompletionByPerson(id, "reopen", String(req.body?.note ?? ""), req.body?.expectStatus))));
 // Jobs: read-only monitoring. The only writes are Jobs' own flags (On hold, Verified); nothing is started, approved or installed.
+// The work list (work-list.ts): give a bot a task, follow it, stop it, run it again.
+route("GET", "/api/work", () => json({ on: workList.workListOn(), tasks: workList.listTasks() }));
+route("POST", "/api/work", (req) =>
+  json(badRequest(() => workList.assignTask({ botId: String(req.body?.botId ?? ""), request: String(req.body?.request ?? ""), key: req.body?.key ? String(req.body.key) : undefined }))),
+);
+route("POST", "/api/work/:id/stop", (_r, [id]) => json(badRequest(() => workList.stopTask(id))));
+route("POST", "/api/work/:id/again", (_r, [id]) => json(badRequest(() => workList.runAgain(id))));
 route("GET", "/api/jobs", () => json(jobs.overview()));
 route("PUT", "/api/jobs/:key/hold", (req, [key]) => json(badRequest(() => jobs.hold(decodeURIComponent(key), String(req.body?.reason ?? "")))));
 route("DELETE", "/api/jobs/:key/hold", (_r, [key]) => json(badRequest(() => jobs.clearHold(decodeURIComponent(key)))));

@@ -4,7 +4,7 @@ import { IconBack } from "./icons.tsx";
 
 /**
  * Jobs: one read-only place to see cloud builds, improvement requests, approved
- * changes and routine runs. Looking never approves, installs, retries or runs
+ * changes and routine runs. (The work list at the top, when switched on, is where you give bots tasks.) Looking never approves, installs, retries or runs
  * anything; the buttons here only open the existing screens, set or clear an
  * "On hold" flag, or mark an installed change as verified.
  */
@@ -181,6 +181,78 @@ function JobCard({ j, nowMs, focus, openImprove, onDone }: { j: any; nowMs: numb
   );
 }
 
+const TASK_LABEL: Record<string, string> = { queued: "Waiting its turn", running: "Working", done: "Finished", failed: "Couldn't finish", stopped: "Stopped", interrupted: "Interrupted" };
+
+/** The work list: give a bot a task and follow it (engine work-list.ts). Only shown when "Work list" is on. */
+function WorkList({ nowMs }: { nowMs: number }) {
+  const [w, setW] = useState<any | null>(null);
+  const [bots, setBots] = useState<any[]>([]);
+  const [botId, setBotId] = useState("");
+  const [request, setRequest] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => api("work").then(setW).catch(() => {});
+  useEffect(() => {
+    void load();
+    api("state").then((s: any) => {
+      const list = (s.bots ?? []).filter((b: any) => !b.hidden);
+      setBots(list);
+      setBotId((cur) => cur || list[0]?.id || "");
+    }).catch(() => {});
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, []);
+  if (!w?.on) return null;
+  const act = async (path: string, ok: string) => {
+    try {
+      await api(path, { method: "POST" });
+      toast(ok);
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    }
+    void load();
+  };
+  const assign = async () => {
+    setBusy(true);
+    try {
+      // The key stops a double tap from creating the same task twice.
+      const r: any = await api("work", { method: "POST", body: { botId, request, key: `${botId}:${request.trim()}:${Math.floor(Date.now() / 10_000)}` } });
+      toast(r.duplicate ? "That task is already on the list" : `Given to ${r.task.bot}`);
+      if (!r.duplicate) setRequest("");
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    }
+    setBusy(false);
+    void load();
+  };
+  return (
+    <div class="section">
+      <h2>Work list</h2>
+      <p class="help">Give one of your bots a job. It works on it in its own chat, with its usual permissions: anything that sends, pays or deletes still asks you first.</p>
+      <select value={botId} onChange={(e) => setBotId((e.target as HTMLSelectElement).value)}>
+        {bots.map((b) => <option value={b.id}>{b.emoji} {b.name}</option>)}
+      </select>
+      <textarea rows={3} style={{ width: "100%" }} placeholder="e.g. Find three Year 9 ecology field-trip ideas with costs" value={request} onInput={(e) => setRequest((e.target as HTMLTextAreaElement).value)} />
+      <button class="btn primary" disabled={busy || !botId || !request.trim()} onClick={assign}>{busy ? "Giving…" : "Give this task"}</button>
+      {(w.tasks ?? []).map((t: any) => (
+        <details class="row-detail" key={t.id}>
+          <summary>
+            <span class={`pill ${t.needsYou ? "bad" : t.status === "running" || t.status === "queued" ? "warn" : t.status === "done" ? "ok" : t.status === "failed" ? "bad" : ""}`}>{t.needsYou ? "Needs you" : TASK_LABEL[t.status] ?? t.status}</span>{" "}
+            <b>{t.bot}</b>: {t.request.length > 80 ? `${t.request.slice(0, 80)}…` : t.request}
+          </summary>
+          <p class="job-meta">Given {at(t.createdAt)}{t.startedAt && !t.endedAt ? ` · working for ${elapsed(t.startedAt, nowMs)}` : ""}{t.endedAt ? ` · ended ${at(t.endedAt)}` : ""}</p>
+          {t.needsYou ? <p class="help">{t.bot} is waiting for your answer or approval in Approvals or its chat.</p> : null}
+          {t.result ? <p style={{ whiteSpace: "pre-wrap" }}>{t.result}</p> : null}
+          {t.status === "queued" || t.status === "running" ? (
+            <button class="btn small secondary" onClick={() => act(`work/${t.id}/stop`, "Stopped")}>Stop this task</button>
+          ) : (
+            <button class="btn small secondary" onClick={() => act(`work/${t.id}/again`, "Given again")}>Run again</button>
+          )}
+        </details>
+      ))}
+    </div>
+  );
+}
+
 export function Jobs({ onBack, openImprove, focus }: { onBack: () => void; openImprove: (id?: string) => void; focus?: string }) {
   const [d, setD] = useState<any | null>(null);
   const [err, setErr] = useState("");
@@ -211,7 +283,8 @@ export function Jobs({ onBack, openImprove, focus }: { onBack: () => void; openI
         <h1>Jobs</h1>
       </div>
       <div class="page">
-        <p class="help">Every cloud build, improvement request, approved change and routine in one place. This screen only shows what's recorded; it never approves, installs, retries or starts anything.</p>
+        <WorkList nowMs={nowMs} />
+        <p class="help">Every cloud build, improvement request, approved change and routine in one place. This list only shows what's recorded; it never approves, installs, retries or starts anything.</p>
         {err ? <p class="job-note">Couldn't reach DanDroid ({err}). Showing the last information it gave{d ? `, checked ${at(d.checkedAt)}` : ""}. Nothing here means a job finished or stopped.</p> : null}
         <div class="inline" style={{ gap: ".4rem", flexWrap: "wrap" }}>
           {FILTERS.map(([k, label]) => (

@@ -1,0 +1,143 @@
+/**
+ * The work list: give one of your bots a task, see whether it's waiting, running, needs you, or finished, and read
+ * the result later (Jobs screen). Behind the "agent.workList" switch (off by default).
+ *
+ * Each task is its own turn in the bot's chat (never batched with other messages), so stopping one task leaves the
+ * rest alone. The bot keeps its own permissions and approval rules: if it asks for approval or a question, the task
+ * shows "Needs you" until you answer. Tasks survive restarts as records; one that was cut off by a restart is marked
+ * "Interrupted" (never re-run by itself) and can be run again with one tap.
+ */
+import { getBot, patchMessage } from "./bots.ts";
+import { onTurnEnd, onTurnStart, sendToBot, stopQueued, stopCurrentTurn, isBusy, currentRunTags } from "./agent.ts";
+import { pendingCards } from "./approvals.ts";
+import { emit } from "./events.ts";
+import { feature } from "./features.ts";
+import { collection } from "./store.ts";
+import { clip, id as newId, now } from "./util.ts";
+
+export type TaskStatus = "queued" | "running" | "done" | "failed" | "stopped" | "interrupted";
+export interface WorkTask {
+  id: string;
+  botId: string;
+  request: string;
+  status: TaskStatus;
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  /** The bot's final reply (or why it didn't finish). */
+  result?: string;
+  /** The chat message that carries the request. */
+  msgId?: string;
+  /** Sent by the screen so a double tap doesn't create two tasks. */
+  key?: string;
+  /** Run again from this task. */
+  from?: string;
+}
+
+const tasks = collection<WorkTask[]>("work-tasks", []);
+const TAG = "task:";
+const tagOf = (id: string) => `${TAG}${id}`;
+const idOf = (tag: string) => (tag.startsWith(TAG) ? tag.slice(TAG.length) : null);
+const MAX = 200;
+
+export const workListOn = () => feature("agent.workList");
+export const getTask = (id: string) => tasks.get().find((t) => t.id === id);
+
+function patch(id: string, p: Partial<WorkTask>) {
+  let out: WorkTask | undefined;
+  tasks.update((l) => {
+    out = l.find((t) => t.id === id);
+    if (out) Object.assign(out, p);
+  });
+  tasks.flush(); // written now, so a crash right after doesn't lose it
+  if (out) emit("work.changed", { task: out });
+  return out;
+}
+
+/** What the screen shows: the task plus whether it's waiting on you right now. */
+export function view(t: WorkTask) {
+  const needsYou = t.status === "running" && currentRunTags(t.botId).includes(tagOf(t.id)) && pendingCards().some((c) => c.botId === t.botId);
+  return { ...t, bot: getBot(t.botId)?.name ?? "(deleted bot)", needsYou };
+}
+export const listTasks = (limit = 50) => tasks.get().slice(-limit).reverse().map(view);
+
+/** Gives a bot a task. A repeat of the same request (same key, or same bot and words still waiting) returns the first. */
+export function assignTask(input: { botId: string; request: string; key?: string; from?: string }) {
+  if (!workListOn()) throw new Error('The work list is off. Turn on "Work list" in Settings → Features first.');
+  const bot = getBot(input.botId);
+  if (!bot) throw new Error("Choose one of your bots.");
+  const request = String(input.request ?? "").trim();
+  if (!request) throw new Error("Write what the bot should do.");
+  if (request.length > 4000) throw new Error("Keep the task under 4,000 characters.");
+  const key = input.key ? String(input.key).slice(0, 80) : undefined;
+  const dupe = tasks.get().find((t) => (key && t.key === key) || (t.botId === bot.id && t.request === request && (t.status === "queued" || t.status === "running")));
+  if (dupe) return { task: view(dupe), duplicate: true };
+  const task: WorkTask = { id: newId("task"), botId: bot.id, request, status: "queued", createdAt: now(), ...(key ? { key } : {}), ...(input.from ? { from: input.from } : {}) };
+  tasks.update((l) => {
+    l.push(task);
+    if (l.length > MAX) l.splice(0, l.length - MAX);
+  });
+  tasks.flush();
+  const msg = sendToBot(
+    bot.id,
+    `📋 Work list task: ${request}`,
+    "task",
+    [],
+    tagOf(task.id),
+    "[This is a task from the person's work list: do it now as its own job. Finish with a short summary of the result (what you found or did, and anything left for them). If you need their approval or an answer, ask; the task waits. Sending, paying, deleting and account changes still need their approval as usual.]",
+  );
+  patch(task.id, { msgId: msg.id });
+  return { task: view(getTask(task.id)!), duplicate: false };
+}
+
+/** Stops one task: a waiting one is taken off the queue; a running one has its turn stopped. Other tasks carry on. */
+export function stopTask(id: string) {
+  const t = getTask(id);
+  if (!t) throw new Error("No such task.");
+  if (t.status !== "queued" && t.status !== "running") return view(t);
+  const tag = tagOf(t.id);
+  if (t.status === "queued" && stopQueued(t.botId, tag)) {
+    finish(t.id, "stopped", "Stopped before it started.");
+  } else if (isBusy(t.botId) && currentRunTags(t.botId).includes(tag)) {
+    stopCurrentTurn(t.botId);
+  } else finish(t.id, "stopped", "Stopped.");
+  return view(getTask(id)!);
+}
+
+/** Runs a finished, failed, stopped or interrupted task again, as a new task. */
+export function runAgain(id: string) {
+  const t = getTask(id);
+  if (!t) throw new Error("No such task.");
+  if (t.status === "queued" || t.status === "running") throw new Error("That task is still going.");
+  return assignTask({ botId: t.botId, request: t.request, from: t.id });
+}
+
+function finish(id: string, status: TaskStatus, result: string) {
+  const t = patch(id, { status, endedAt: now(), result: clip(result, 8000) });
+  // A stopped or interrupted request stays in the chat, marked so no AI later takes it as something to do now.
+  if (t?.msgId && (status === "stopped" || status === "interrupted")) patchMessage(t.botId, t.msgId, { status: "stopped" });
+}
+
+let started = false;
+/** Follows the bot turns that carry tasks, and marks tasks cut off by a restart. */
+export function startWorkList() {
+  if (started) return;
+  started = true;
+  for (const t of tasks.get()) if (t.status === "queued" || t.status === "running") finish(t.id, "interrupted", "DanDroid restarted before this finished. Nothing was retried by itself: tap Run again if you still want it.");
+  onTurnStart((_botId, tags) => {
+    for (const tag of tags) {
+      const id = idOf(tag);
+      if (id && getTask(id)?.status === "queued") patch(id, { status: "running", startedAt: now() });
+    }
+  });
+  onTurnEnd((_botId, reply, info) => {
+    for (const tag of info?.tags ?? []) {
+      const id = idOf(tag);
+      const t = id ? getTask(id) : undefined;
+      if (!t || (t.status !== "queued" && t.status !== "running")) continue;
+      if (info.aborted) finish(t.id, "stopped", reply ? `Stopped part-way. So far: ${reply}` : "Stopped.");
+      else if (info.failed) finish(t.id, "failed", reply || "The bot couldn't finish this.");
+      else finish(t.id, "done", reply || "Finished (no summary given).");
+    }
+  });
+}
