@@ -190,6 +190,10 @@ function WorkList({ nowMs }: { nowMs: number }) {
   const [botId, setBotId] = useState("");
   const [request, setRequest] = useState("");
   const [busy, setBusy] = useState(false);
+  // "now" gives the task once; the others set up a routine that repeats it.
+  const [when, setWhen] = useState<"now" | "day" | "weekday" | "week">("now");
+  const [time, setTime] = useState("08:00");
+  const [day, setDay] = useState(1);
   const load = () => api("work").then(setW).catch(() => {});
   useEffect(() => {
     void load();
@@ -213,6 +217,17 @@ function WorkList({ nowMs }: { nowMs: number }) {
   };
   const assign = async () => {
     setBusy(true);
+    if (when !== "now") {
+      try {
+        const r: any = await api("work/schedule", { method: "POST", body: { botId, request, repeat: { every: when, time, ...(when === "week" ? { day } : {}) } } });
+        toast(`Repeats ${r.scheduleText}. It's listed below with your routines; change or pause it in Automations.`);
+        setRequest("");
+      } catch (e) {
+        toast(`⚠️ ${(e as Error).message}`);
+      }
+      setBusy(false);
+      return;
+    }
     try {
       // The key stops a double tap from creating the same task twice.
       const r: any = await api("work", { method: "POST", body: { botId, request, key: `${botId}:${request.trim()}:${Math.floor(Date.now() / 10_000)}` } });
@@ -231,8 +246,26 @@ function WorkList({ nowMs }: { nowMs: number }) {
       <select value={botId} onChange={(e) => setBotId((e.target as HTMLSelectElement).value)}>
         {bots.map((b) => <option value={b.id}>{b.emoji} {b.name}</option>)}
       </select>
-      <textarea rows={3} style={{ width: "100%" }} placeholder="e.g. Find three Year 9 ecology field-trip ideas with costs" value={request} onInput={(e) => setRequest((e.target as HTMLTextAreaElement).value)} />
-      <button class="btn primary" disabled={busy || !botId || !request.trim()} onClick={assign}>{busy ? "Giving…" : "Give this task"}</button>
+      <textarea rows={3} style={{ width: "100%" }} placeholder="e.g. Compare three phone plans under $50 a month" value={request} onInput={(e) => setRequest((e.target as HTMLTextAreaElement).value)} />
+      <div class="inline" style={{ gap: ".4rem", flexWrap: "wrap" }}>
+        <label>
+          When{" "}
+          <select value={when} onChange={(e) => setWhen((e.target as HTMLSelectElement).value as typeof when)}>
+            <option value="now">Now, once</option>
+            <option value="day">Every day</option>
+            <option value="weekday">Every weekday (Mon–Fri)</option>
+            <option value="week">Every week</option>
+          </select>
+        </label>
+        {when === "week" ? (
+          <select aria-label="Day" value={day} onChange={(e) => setDay(Number((e.target as HTMLSelectElement).value))}>
+            {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((n, i) => <option value={i}>{n}</option>)}
+          </select>
+        ) : null}
+        {when !== "now" ? <input type="time" aria-label="Time" value={time} onInput={(e) => setTime((e.target as HTMLInputElement).value)} /> : null}
+      </div>
+      <button class="btn primary" disabled={busy || !botId || !request.trim() || (when !== "now" && !time)} onClick={assign}>{busy ? "Saving…" : when === "now" ? "Give this task" : "Set it to repeat"}</button>
+      {when !== "now" ? <p class="help">Repeating tasks are routines: each run is listed below with your other routines, keeps the bot's permissions, and can be changed or paused in Automations.</p> : null}
       {(w.tasks ?? []).map((t: any) => (
         <details class="row-detail" key={t.id}>
           <summary>

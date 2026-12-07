@@ -159,12 +159,15 @@ his phone.
   makes a new task). Messages still queued are kept out of catch-ups (`waitingIds`, marks remember them), and a
   stopped request is labelled in the chat and in the shared history so no AI continues it. Test:
   `engine/test/work-list.test.mjs`. Not tested on the phone.
-- Bot-to-bot handoffs (branch `bot-handoffs`, engine 0.17.50): with the work list on, bots get `work_assign` and
+- Bot-to-bot handoffs (PR #104, merged; engine 0.17.50): with the work list on, bots get `work_assign` and
   `work_status`. The task runs in the other bot's chat with that bot's tools and approval rules, shows on Jobs as
   "from" the first bot, and the result comes back as a note in the first bot's chat (no new turn, so bots can't keep
   each other going). Never to itself, at most two handoffs deep, at most five handed-over tasks open. Code:
-  `engine/src/work-list.ts`; test: `engine/test/work-handoff.test.mjs`. Not tested on the phone. Next: tasks on a
-  schedule through the routine engine.
+  `engine/src/work-list.ts`; test: `engine/test/work-handoff.test.mjs`. Not tested on the phone.
+- Repeating tasks (branch `scheduled-tasks`, engine 0.17.51): the work list form has a "When" choice (now, every
+  day, every weekday, every week at a time). Repeating ones are created as ordinary routines (`scheduleTask` in
+  `work-list.ts`, `POST /api/work/schedule`), so they use the routine engine's runs, retries and missed-run rules and
+  show on Jobs with the other routines. Test: `engine/test/work-schedule.test.mjs`. Not tested on the phone.
 - Personal decisions, first piece (PR #103, merged; engine 0.17.49): the `compare_options` tool behind
   Settings → Features → "Compare options" (off by default). It compares 2–10 options against a budget and weighted
   criteria in plain arithmetic: money in whole cents, points 0–100 relative to the options, a weighted average, and
