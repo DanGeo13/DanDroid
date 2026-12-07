@@ -46,6 +46,8 @@ export interface ChatMessage {
   attachments?: Attachment[];
   /** A card shown in the chat (e.g. a Reply Desk message with its draft), the same in any bot's chat. */
   card?: { kind: "reply"; id: string };
+  /** Decision model suggestion on your own message (switch decisions.conversations): save as a loose end / memory. */
+  noted?: { kind: "loose-end" | "remember"; status: "suggested" | "saved" | "dismissed" };
 }
 
 const botsFile = collection<Bot[]>("bots", []);

@@ -19,6 +19,36 @@ export function Avatar({ bot, size = 3, live = false }: { bot: Pick<Bot, "name">
   );
 }
 
+/** The Decision model's suggestion under your own message: save it as a loose end or to memory, or hide it. */
+function NotedRow({ botId, m }: { botId: string; m: Msg }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const n = m.noted!;
+  const act = async (action: "save" | "dismiss") => {
+    setBusy(true);
+    setErr("");
+    try {
+      await api(`bots/${botId}/messages/${m.id}/note`, { body: { action } });
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setBusy(false);
+  };
+  if (n.status === "saved") return <div class="noted muted">✓ Saved to memory{n.kind === "loose-end" ? " as a loose end" : ""}</div>;
+  return (
+    <div class="noted">
+      <span class="muted">{n.kind === "loose-end" ? "📌 Sounds like something you plan to do" : "💡 Might be worth remembering"}</span>{" "}
+      <button class="btn small" disabled={busy} onClick={() => act("save")}>
+        {n.kind === "loose-end" ? "Save as a loose end" : "Save to memory"}
+      </button>{" "}
+      <button class="btn secondary small" disabled={busy} onClick={() => act("dismiss")}>
+        Not now
+      </button>
+      {err ? <div class="help">{err}</div> : null}
+    </div>
+  );
+}
+
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 function dayLabel(iso: string) {
   const d = new Date(iso);
@@ -293,6 +323,7 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
                   </div>
                 ) : null}
               </div>
+              {m.role === "user" && m.noted && m.noted.status !== "dismissed" ? <NotedRow botId={bot.id} m={m} /> : null}
               {m.role === "assistant" && m.status !== "streaming" && m.status !== "error" ? <ResponseActions id={m.id} text={m.text} title={bot.name} openBot={openBot} /> : null}
               <div class="stamp">{time(m.at)}</div>
             </div>,

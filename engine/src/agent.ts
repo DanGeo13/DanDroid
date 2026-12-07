@@ -3,6 +3,7 @@ import { HUMAN_STYLE } from "./speech-style.ts";
 import { speechPrefs } from "./settings.ts";
 import { addMessage, getBot, history, messages, patchMessage, setHistory, updateBot, type Bot, type ChatMessage } from "./bots.ts";
 import { emit } from "./events.ts";
+import { checkMessage } from "./conversation-notes.ts";
 import { provider, renamedProvider, settings, updateSettings, type ProviderConfig } from "./settings.ts";
 import { getSecret, hasSecret } from "./secrets.ts";
 import { allFailedMessage, classifyFailure, fallbackOrder, runChain, switchNote, type Failure, type ProviderReport } from "./fallback.ts";
@@ -269,6 +270,8 @@ export function sendToBot(botId: string, text: string, source = "you", attachmen
   const msg = addMessage(botId, { role: "user", text, source, status: "done", ...(attachments?.length ? { attachments } : {}) });
   updateBot(botId, { lastMessageAt: msg.at });
   emit("message", { botId, message: msg });
+  // Decision model (switch decisions.conversations, off by default): a loose end or worth remembering? Suggestion only.
+  if (source === "you") void checkMessage(botId, msg).catch(() => {});
   const q = queues.get(botId) ?? [];
   const full = instructions ? `${text}\n\n${instructions}` : text;
   q.push({ text: source === "you" ? full : `[${source}] ${full}`, source, attachments, tag, raw: text, msgId: msg.id });

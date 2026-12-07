@@ -109,6 +109,7 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .bubble code { font-family: ui-monospace, monospace; font-size: .85em; }
 .msg.mine .bubble a { color: inherit; }
 .stamp { font-size: .68rem; color: var(--muted); margin: .15rem .5rem 0; }
+.noted { font-size: .78rem; margin: .3rem .5rem 0; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; justify-content: flex-end; }
 .source { font-size: .72rem; opacity: .8; margin-bottom: .15rem; }
 .note { align-self: center; color: var(--muted); font-size: .78rem; }
 .tool { align-self: flex-start; font-size: .8rem; color: var(--muted); background: var(--panel2); border: 0; border-radius: var(--radius); padding: .3rem .75rem; max-width: 86%; text-align: left; display: inline-flex; gap: .35rem; align-items: center; }
