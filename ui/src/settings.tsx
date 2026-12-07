@@ -1,3 +1,4 @@
+import { lazyScreen } from "./lazy.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { api } from "./api.ts";
@@ -2498,9 +2499,12 @@ export function permissionLabel(k: string): string {
   if (k === "apps:workbench") return "running code in Composio's workbench";
   return k.replace(/^composio__/, "apps · ").replace(/_/g, " ");
 }
+const SavedChats = lazyScreen(() => import("./saved-chats.tsx").then((module) => module.SavedChats));
+
 export function BotEditor({ bot, onClose }: { bot: Bot | null; onClose: (deleted?: boolean) => void }) {
   const [s] = useLoad<any>("settings");
   const [skills] = useLoad<any[]>("skills");
+  const [showSavedChats, setShowSavedChats] = useState(false);
   const [edits, setEdits] = useState<Partial<Bot>>({});
   const b: Partial<Bot> = { ...(bot ?? { name: "", emoji: "🤖", color: "#6c5ce7", persona: "", approvalMode: "ask-risky", tools: { web: true, browser: true, apps: true, phone: false }, skills: [] }), ...edits };
   const set = (patch: Partial<Bot>) => setEdits((prev) => ({ ...prev, ...patch }));
@@ -2608,9 +2612,21 @@ export function BotEditor({ bot, onClose }: { bot: Bot | null; onClose: (deleted
             <p class="help">Tap Save at the top after revoking.</p>
           </div>
         ) : null}
+        {bot ? <div class="section">
+          <button class="btn secondary" onClick={() => setShowSavedChats(!showSavedChats)}>{showSavedChats ? "Close saved chats" : "View saved chats"}</button>
+          {showSavedChats ? <SavedChats botId={bot.id} /> : null}
+        </div> : null}
         {bot ? (
           <div class="section">
+            <p class="help">Saved chats can be searched by your bots according to your cross-chat setting. Clear chat deletes the current chat.</p>
             <div class="inline">
+              <button class="btn secondary" onClick={run(async () => {
+                const result = await api(`bots/${bot.id}/archive`, { body: {} });
+                if (result.archived) onClose();
+                else throw new Error("There are no messages to save.");
+              }, "Chat saved")}>
+                Save chat and start a new one
+              </button>
               <button class="btn secondary" onClick={run(async () => (await api(`bots/${bot.id}/clear`, { body: {} }), onClose()), "Chat cleared")}>
                 Clear chat
               </button>

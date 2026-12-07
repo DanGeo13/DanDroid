@@ -105,7 +105,12 @@ export function deleteBot(botId: string) {
     const i = all.findIndex((b) => b.id === botId);
     if (i >= 0) all.splice(i, 1);
   });
-  for (const f of [`messages-${botId}`, `history-${botId}`]) fs.rmSync(dataPath("chats", `${f}.json`), { force: true });
+  for (const f of [`messages-${botId}`, `history-${botId}`, `archives-${botId}`]) {
+    const file = collection<unknown>(`chats/${f}`, []);
+    file.set([]);
+    file.flush();
+    fs.rmSync(dataPath("chats", `${f}.json`), { force: true });
+  }
 }
 
 export function ensureDefaultBots() {
@@ -157,6 +162,45 @@ export function history(botId: string): Msg[] {
 
 export function setHistory(botId: string, h: Msg[]) {
   hist(botId).set(h);
+}
+
+export interface ArchivedChat {
+  id: string;
+  archivedAt: string;
+  messages: ChatMessage[];
+}
+const archives = (botId: string) => collection<ArchivedChat[]>(`chats/archives-${botId}`, []);
+export const archivedChats = (botId: string) => archives(botId).get();
+export function deleteArchivedChat(botId: string, archiveId: string): boolean {
+  const store = archives(botId);
+  const index = store.get().findIndex((chat) => chat.id === archiveId);
+  if (index < 0) return false;
+  store.update((all) => void all.splice(index, 1));
+  store.flush();
+  return true;
+}
+
+/** Save before clearing so an interrupted operation can safely be retried. */
+export function archiveChat(botId: string): ArchivedChat | null {
+  if (!getBot(botId)) throw new Error("No such bot");
+  const current = msgs(botId).get();
+  if (!current.length) return null;
+  const archiveId = current[0].id;
+  let saved = archives(botId).get().find((chat) => chat.id === archiveId);
+  if (!saved) {
+    saved = { id: archiveId, archivedAt: now(), messages: current };
+    archives(botId).update((all) => void all.push(saved!));
+    archives(botId).flush();
+  }
+  if (saved.messages !== current) {
+    saved.messages = current;
+    archives(botId).flush();
+  }
+  clearChat(botId);
+  msgs(botId).flush();
+  hist(botId).flush();
+  botsFile.flush();
+  return saved;
 }
 
 export function clearChat(botId: string) {
