@@ -86,6 +86,7 @@ import * as proactive from "./proactive/automations.ts";
 import { savePolicy } from "./proactive/policy.ts";
 import { heartbeat } from "./proactive/heartbeat.ts";
 import * as localModel from "./local-model.ts";
+import { answerNote, NoteError } from "./conversation-notes.ts";
 import * as localVoice from "./local-voice.ts";
 
 export type Via = "local" | "tailnet" | "relay";
@@ -282,6 +283,14 @@ route("POST", "/api/files/:id/save-to-downloads", async (_r, [id]) => {
   const a = files.getFile(id);
   if (!a) throw new HttpError(404, "No such file");
   return json(await saveToDownloads(a));
+});
+route("POST", "/api/bots/:id/messages/:mid/note", (req, [id, mid]) => {
+  try {
+    return json(answerNote(id, mid, req.body?.action));
+  } catch (e) {
+    if (e instanceof NoteError) throw new HttpError(400, e.message);
+    throw e;
+  }
 });
 route("POST", "/api/bots/:id/stop", (_r, [id]) => (stopBot(id), json({ ok: true })));
 route("POST", "/api/bots/:id/archive", (_r, [id]) => {

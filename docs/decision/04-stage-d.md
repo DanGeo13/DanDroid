@@ -11,8 +11,8 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
 | Reply Desk: second opinion on needs-reply | `decisions.replyDesk` | Merged (#108) |
 | Morning Brief: which events need preparation? | `decisions.prep` | Merged (#109) |
 | Money: new spending worth a look (plain code keeps all arithmetic) | `decisions.unusualSpending` | Merged (#110) |
-| Travel: does a smaller incident matter for this trip? | `decisions.travel` | This PR |
-| Conversations: commitment / worth remembering | — | Planned |
+| Travel: does a smaller incident matter for this trip? | `decisions.travel` | Merged (#111) |
+| Conversations: loose end / worth remembering (suggestion only) | `decisions.conversations` | This PR |
 | Phone model first: escalate or not | — | Planned |
 
 ## Check-in mail (`engine/src/proactive/heartbeat.ts`)
@@ -74,3 +74,17 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
   Decision model thought it mattered: quiet in Advisory, normal priority in Assisted/Proactive.
 - No answer, unsure, error or more than 20 seconds: no alert, as before.
 - Tests: `engine/test/decision-travel.test.mjs`; the existing `journey-incidents` and `journeys` tests still pass.
+
+## Loose ends and things to remember (`engine/src/conversation-notes.ts`)
+
+- After you send a chat message, plain code decides first whether the Decision model may look at it at all: only
+  your own typed messages (not routines, bots or attachments), 12–400 characters, never already saved, and never
+  anything that looks private: passwords, PINs, one-time or verification codes, card, account or BSB numbers, long
+  digit runs, keys, tokens or links. Those messages are skipped entirely and never passed to any model.
+- With the switch on, the fixed `commitment` question is asked first ("yes" = a loose end), then `memory` ("keep" =
+  worth remembering). Only the message text is passed.
+- The answer is a **suggestion under your message** in every mode: "Save as a loose end" / "Save to memory" or
+  "Not now". Nothing is saved unless you tap Save. Saving adds it to your shared "about me" memory, as an
+  `open-loop` (loose end, shown first in memory) or a `note`; saving the same thing twice doesn't duplicate it.
+- No answer, unsure, error or more than 30 seconds: no suggestion, as before.
+- Tests: `engine/test/decision-conversations.test.mjs`.
