@@ -609,3 +609,16 @@ html, body { overflow: hidden; }
 .nextband .next .sq { width: 2.5rem; height: 2.5rem; }
 .nextband .more { margin-top: .3rem; min-height: 3rem; }
 .sidebar .list .row { padding-top: .8rem; padding-bottom: .8rem; }
+
+/* Chat: the message box gets its own full-width line, with Add files, Photo, Talk and Send in a row beneath it.
+   On wide screens it all sits on one line. Header subtitles stay on one line. */
+.composer { flex-wrap: wrap; row-gap: .45rem; }
+.composer textarea { flex: 1 1 100%; min-height: 3rem; font-size: 1rem; }
+.composer .send:not(.mic) { margin-left: auto; }
+@media (min-width: 801px) {
+  .composer { flex-wrap: nowrap; }
+  .composer textarea { flex: 1 1 auto; order: 1; }
+  .composer .send:not(.mic) { order: 2; margin-left: 0; }
+}
+.topbar h1, .topbar h1 > span { min-width: 0; }
+.topbar .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

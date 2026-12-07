@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
+import { aboutBot } from "./bot-about.ts";
 import { dictate } from "./dictate.ts";
 import { Markdown } from "./markdown.tsx";
 import { ResponseActions } from "./actions.tsx";
@@ -253,7 +254,7 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
         <Avatar bot={bot} size={2.3} live={busy} />
         <h1 style={{ display: "block" }}>
           {bot.name}
-          <span class="sub">{busy ? "working…" : bot.model ? `${bot.providerId ?? "default AI"} · ${bot.model}` : bot.persona ? bot.persona.slice(0, 48) : "bot"}</span>
+          <span class="sub">{busy ? "working…" : bot.model ? `${bot.providerId ?? "default AI"} · ${bot.model}` : bot.persona ? aboutBot(bot.persona, 60) : "bot"}</span>
         </h1>
         {busy ? (
           <button class="icon-btn" aria-label="Stop" title="Stop" onClick={() => api(`bots/${bot.id}/stop`, { body: {} })}>
@@ -379,17 +380,6 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
       >
         <input ref={picker} type="file" multiple hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
         <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
-        <button class="send mic" aria-label="Add files" title="Add files (any type)" onClick={() => picker.current?.click()}>
-          <IconClip />
-        </button>
-        <button class="send mic" aria-label="Take a photo" title="Take a photo" onClick={() => camera.current?.click()}>
-          <IconCamera />
-        </button>
-        {voiceOk ? (
-          <button class={`send mic ${listening ? "on" : ""}`} aria-label="Talk" title="Talk" onClick={talk} disabled={listening}>
-            <IconMic />
-          </button>
-        ) : null}
         <textarea
           rows={1}
           value={text}
@@ -414,6 +404,17 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
             }
           }}
         />
+        <button class="send mic" aria-label="Add files" title="Add files (any type)" onClick={() => picker.current?.click()}>
+          <IconClip />
+        </button>
+        <button class="send mic" aria-label="Take a photo" title="Take a photo" onClick={() => camera.current?.click()}>
+          <IconCamera />
+        </button>
+        {voiceOk ? (
+          <button class={`send mic ${listening ? "on" : ""}`} aria-label="Talk" title="Talk" onClick={talk} disabled={listening}>
+            <IconMic />
+          </button>
+        ) : null}
         <button class="send" aria-label="Send" disabled={sending || uploading > 0 || (!text.trim() && !pending.length)} onClick={send}>
           <IconSend />
         </button>
