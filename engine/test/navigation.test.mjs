@@ -1,7 +1,7 @@
 // Navigation checks (NAVIGATION_RULES.md). The registry in ui/src/nav/registry.ts is the single source of truth for
 // every screen; these tests keep it complete and keep the rules true: at most five primary destinations, every
 // feature within three taps, one canonical route each, every deep link the engine or Android app sends resolves,
-// plain labels, labelled icon buttons and 48dp touch targets.
+// plain labels, labelled icon buttons, 48dp touch targets, consistent Back and state restoration.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -145,4 +145,26 @@ test("state: More keeps its search text and scroll; pinned and recent survive mi
   const c = read("ui/src/nav/components.tsx");
   assert.equal((c.match(/localStorage/g) ?? []).length, 2, "storage is read and written in one place each");
   assert.match(c, /try \{\s*const m = JSON\.parse\(localStorage/);
+});
+
+test("consistent back: every screen's Back goes to the previous screen, never a hard-coded one", () => {
+  const backs = [...main.matchAll(/onBack=\{([^}]*\}?)\}/g)].map((m) => m[1]);
+  assert.ok(backs.length >= 20, `found ${backs.length} onBack props`);
+  for (const b of backs) assert.match(b, /^(goBack|\(\) => \(goBack\(\), void loadState\(\)\))$/, `onBack={${b}}`);
+  assert.match(main, /const goBack = \(\) => \{\s*if \(depth\.current > 0\) history\.back\(\);\s*else setView\(\{ kind: "list" \}\);/);
+  // The phone's Back gesture: one screen back, or leave the app from Home.
+  assert.match(main, /mausdroidBack = \(\) => \{\s*if \(depth\.current > 0\) \{\s*history\.back\(\);\s*return true;/);
+});
+
+test("tabs: Today, Saved and More show the bottom bar and swap in place, so Back from them goes Home", () => {
+  assert.match(main, /const TAB_HOMES = new Set<string>\(\["today", "resources", "more"\]\)/);
+  for (const k of ["today", "resources", "more"]) assert.ok(nav.PRIMARY.some((f) => f.route?.kind === k), k);
+  assert.match(main, /TAB_HOMES\.has\(view\.kind\)\) replaceView\(f\.route, true\)/);
+  assert.match(main, /\{TAB_HOMES\.has\(view\.kind\) \? <PrimaryNav /);
+});
+
+test("state restoration: scroll positions are remembered on leaving and restored on Back and tab switches", () => {
+  for (const re of [/const remember = \(\) =>/, /restoreFor\.current = viewKey\(v\);\s*setViewState\(v\)/, /el\.scrollTop = y/]) assert.match(main, re);
+  // Every navigation path remembers first.
+  for (const fn of ["setView", "replaceView"]) assert.match(main, new RegExp(`const ${fn} = \\(v: View[^)]*\\) => \\{\\s*remember\\(\\);`), fn);
 });

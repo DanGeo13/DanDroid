@@ -30,7 +30,7 @@ test("Today is lit for its screens, including journeys", () => {
 
 test("Talk calls the pinned bot; tapping the tab you're on does nothing", () => {
   assert.match(main, /f\.id === "talk"\) return setView\(\{ kind: "call", botId: \(bots\.find\(\(b\) => b\.pinned\) \?\? bots\[0\]\)\?\.id \}\)/);
-  assert.match(main, /f\.route && f\.route\.kind !== view\.kind/);
+  assert.match(main, /if \(!f\.route \|\| f\.route\.kind === view\.kind\) return;/);
 });
 
 test("Morning Brief row on Today opens the briefing", () => {

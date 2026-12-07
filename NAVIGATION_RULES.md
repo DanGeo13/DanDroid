@@ -40,10 +40,12 @@ categories, routes, visibility or order.
    they never copy it. *Checked (no duplicate routes, owners or link prefixes).*
 8. **Predictable.** The same tap does the same thing everywhere. Tapping the tab you're on does nothing; the
    bottom bar never changes order; switched-off features disappear rather than break.
-9. **State preservation.** Coming back to a screen keeps its search text, scroll position and open section
-   (More does this now; PR 2 extends it to every primary screen).
+9. **State preservation.** Coming back to a screen (Back, or switching tabs) puts it where it was scrolled to.
+   More also keeps its search text. *Checked.*
 10. **Consistent back.** Back (on screen, the phone's Back gesture, or the browser) always goes to the previous
-    screen, never to a hard-coded one; on Home it leaves the app. (PR 2 removes the remaining hard-coded backs.)
+    screen, never to a hard-coded one; with nothing behind, Home; on Home it leaves the app. Today, Saved and More
+    swap in place when you move between them, so Back from any of them goes Home. After a call you return to the
+    bot's chat. *Checked.*
 11. **48dp touch targets.** Every control is at least 3rem (48dp) in both directions. *Checked for navigation
     controls.*
 12. **Contextual shortcuts.** A screen may link to related features (Today links to Tracker, Journeys, Weather),
@@ -76,7 +78,8 @@ resolve.
 Duplicate IDs, routes, owners and link prefixes · unregistered screens and settings pages · unreachable screens
 (no parent, not in More, more than three taps) · broken deep links · more than five primary destinations ·
 hand-drawn bottom bar · jargon in labels · icon buttons without an accessible name · navigation touch targets
-under 48dp · More keeps its state and survives missing storage.
+under 48dp · More keeps its state and survives missing storage · hard-coded Back · tabs that don't swap in place
+or lose the bottom bar · screens that don't remember their scroll.
 
 ## Manual checklist (every release)
 
