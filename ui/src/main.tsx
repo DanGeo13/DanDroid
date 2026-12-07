@@ -4,7 +4,7 @@ import { api, listen, type EngineEvent } from "./api.ts";
 import { Avatar, CardView, Chat } from "./chat.tsx";
 import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconInbox, IconLink, IconPlus, IconSearch, IconSpark } from "./icons.tsx";
+import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconInbox, IconLink, IconPlus, IconRing, IconSearch, IconSpark } from "./icons.tsx";
 import { ActivityLog, Goals } from "./goals.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { useFlag } from "./flags.ts";
@@ -28,6 +28,7 @@ import { Resources } from "./resources.tsx";
 import { Places, WeatherScreen } from "./places.tsx";
 import { Journey, Journeys } from "./journeys.tsx";
 import { Alerts } from "./alerts.tsx";
+import { aboutBot } from "./bot-about.ts";
 import { PrimaryNav, noteVisit } from "./nav/components.tsx";
 import { MoreScreen } from "./nav/more.tsx";
 import { featureFor, parseLink, type Feature, type NavContext, type Route } from "./nav/registry.ts";
@@ -347,7 +348,16 @@ function Home({ poll }: { poll: boolean }) {
     else setView(f.route);
   };
 
-  if (onboarding) return <Onboarding onDone={() => (setOnboarding(false), void api("settings/general", { method: "PUT", body: { onboardingDone: true } }))} />;
+  if (onboarding)
+    return (
+      <Onboarding
+        onDone={(chooseAi) => {
+          setOnboarding(false);
+          void api("settings/general", { method: "PUT", body: { onboardingDone: true } });
+          if (chooseAi) setView({ kind: "settings", tab: "AI" });
+        }}
+      />
+    );
 
   const shareSheet = shared ? (
     <div class="sheet-bg" onClick={() => setShared(null)}>
@@ -382,7 +392,7 @@ function Home({ poll }: { poll: boolean }) {
 
   const locBanner = loc ? (
     <div class={`loc-banner ${loc.state}`} role="status">
-      📍 {loc.state === "active" ? `Using your location — asked by ${loc.requester}` : `Location ${loc.outcome === "ok" ? "used" : `request ended (${loc.outcome})`} by ${loc.requester}`}
+      <IconRing /> {loc.state === "active" ? `Using your location — asked by ${loc.requester}` : `Location ${loc.outcome === "ok" ? "used" : `request ended (${loc.outcome})`} by ${loc.requester}`}
     </div>
   ) : null;
 
@@ -444,7 +454,7 @@ function Home({ poll }: { poll: boolean }) {
                       </div>
                       <div class="top">
                         <span class={`preview ${b.busy ? "working" : ""}`} style={{ flex: 1 }}>
-                          {b.busy ? "working…" : b.last ? `${b.last.role === "user" ? "You: " : ""}${plainPreview(b.last.text)}` : b.persona.slice(0, 80)}
+                          {b.busy ? "working…" : b.last ? `${b.last.role === "user" ? "You: " : ""}${plainPreview(b.last.text)}` : aboutBot(b.persona)}
                         </span>
                         {cards.some((c) => c.botId === b.id) ? <span class="badge">!</span> : b.unread ? <span class="badge">{b.unread}</span> : null}
                       </div>
@@ -525,7 +535,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "activity" ? (
           <ActivityLog onBack={goBack} />
         ) : view.kind === "automations" ? (
-          <Automations onBack={goBack} />
+          <Automations onBack={goBack} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "approvals" ? (
           <Approvals onBack={goBack} />
         ) : view.kind === "memory" ? (
@@ -560,7 +570,7 @@ function Home({ poll }: { poll: boolean }) {
   );
 }
 
-function Onboarding({ onDone }: { onDone: () => void }) {
+function Onboarding({ onDone }: { onDone: (chooseAi: boolean) => void }) {
   const [step, setStep] = useState(0);
   const steps = [
     {
@@ -575,7 +585,7 @@ function Onboarding({ onDone }: { onDone: () => void }) {
       title: "2. Let them work in the background",
       body: "So tasks keep running while you use other apps or the screen is off, allow notifications, turn off battery restrictions and allow Autostart (HyperOS). You'll find these in Settings → Phone.",
     },
-    { title: "You're set", body: "Optional extras in Settings: Connected apps (Composio), built-in Tailscale, the always-on website with QR pairing, and the skills marketplace." },
+    { title: "Last step: choose an AI", body: "Your bots need an AI before they can answer. Settings → AI opens next: sign in with Claude or ChatGPT, or pick a free option. Extras like connected apps, the website and skills are in More." },
   ];
   const s = steps[step];
   return (
@@ -603,8 +613,13 @@ function Onboarding({ onDone }: { onDone: () => void }) {
               </button>
             </>
           ) : null}
-          <button class="btn" onClick={() => (step < steps.length - 1 ? setStep(step + 1) : onDone())}>
-            {step < steps.length - 1 ? "Next" : "Start"}
+          {step === steps.length - 1 ? (
+            <button class="btn secondary" onClick={() => onDone(false)}>
+              Later
+            </button>
+          ) : null}
+          <button class="btn" onClick={() => (step < steps.length - 1 ? setStep(step + 1) : onDone(true))}>
+            {step < steps.length - 1 ? "Next" : "Choose an AI"}
           </button>
         </div>
         {step === 1 ? <p class="muted" style={{ fontSize: 13 }}>Settings → AI opens after this tour.</p> : null}

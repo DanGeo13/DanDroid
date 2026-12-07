@@ -1505,7 +1505,7 @@ function LocationSection() {
     <div class="section">
       <h2>Location</h2>
       <p class="help">
-        Bots can ask for your location for one task at a time (e.g. "leave-now" reminders). You approve each request (or "always allow" for a bot), a 📍 banner shows who asked, and only a single position is taken — no tracking, nothing kept except who asked and when.
+        Bots can ask for your location for one task at a time (e.g. "leave-now" reminders). You approve each request (or "always allow" for a bot), a banner at the top shows who asked, and only a single position is taken — no tracking, nothing kept except who asked and when.
       </p>
       <div class="toggle">
         <span>

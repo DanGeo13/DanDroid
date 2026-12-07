@@ -593,3 +593,6 @@ html, body { overflow: hidden; }
 .feature-group .fg-about { grid-column: 1 / -1; margin: 0; }
 .feature-group .fg-needs { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin: .2rem 0 .4rem; }
 .feature-group .fg-needs .help { margin: 0; flex: 1 1 14rem; }
+/* Automation rows: the Pause / Edit / Delete buttons keep their full width on narrow phones. */
+.payday-line > .auto-actions { flex: none; min-width: max-content; }
+.loc-banner svg { width: 1rem; height: 1rem; vertical-align: -.15rem; margin-right: .25rem; }

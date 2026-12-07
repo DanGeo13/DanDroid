@@ -75,8 +75,8 @@ test("legacy once/interval/daily/weekly still work", () => {
 test("alert and geofence are event-based; previews read well", () => {
   assert.equal(S.nextOccurrence({ kind: "alert", alert: { source: "Compass" } }, new Date()), null);
   assert.deepEqual(S.validateSchedule({ kind: "geofence", geofence: { lat: -33.8, lng: 151.2, radiusM: 50, on: "enter" } }), ["Radius must be between 100 m and 50 km."]);
-  assert.equal(S.describeSchedule({ kind: "weekly", days: [0], time: "07:52", timeZone: SYD }), "Once a week: Sunday at 7:52 am (Australia/Sydney)");
-  assert.equal(S.describeSchedule({ kind: "weekly", days: [1, 2, 3, 4, 5], time: "16:00" }), "Once a week: weekdays at 4:00 pm");
+  assert.equal(S.describeSchedule({ kind: "weekly", days: [0], time: "07:52", timeZone: SYD }), "On Sunday at 7:52 am (Australia/Sydney)");
+  assert.equal(S.describeSchedule({ kind: "weekly", days: [1, 2, 3, 4, 5], time: "16:00" }), "On weekdays at 4:00 pm");
   assert.equal(S.describeSchedule({ kind: "alert", alert: { type: "app-event", source: "Compass", minPriority: "high" } }), 'Upon alert: app-event alerts from "Compass" high+ priority');
   assert.match(S.describeSchedule({ kind: "custom", custom: { mode: "recurring", everyDays: 2, times: ["08:00"] } }), /Every 2 days at 8:00 am/);
 });

@@ -15,7 +15,7 @@ test("create all four kinds, preview, validation, update keeps id, pause/resume"
     const mk = (title, schedule) => e.call("/api/routines", "POST", { botId: bot.id, title, prompt: "do it", schedule });
     const daily = await mk("Daily", { kind: "daily", time: "07:30", timeZone: "Australia/Sydney" });
     assert.equal(daily.status, 200);
-    assert.match(daily.data.scheduleText, /Once a day at 7:30 am \(Australia\/Sydney\)/);
+    assert.match(daily.data.scheduleText, /Every day at 7:30 am \(Australia\/Sydney\)/);
     assert.ok(daily.data.nextRunAt);
     assert.equal((await mk("Weekly", { kind: "weekly", days: [0], time: "07:52" })).status, 200);
     const alert = await mk("On alert", { kind: "alert", alert: { source: "Compass" } });

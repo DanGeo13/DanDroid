@@ -50,7 +50,7 @@ export function Resources({ onBack }: { onBack: () => void }) {
         <button class="icon-btn" onClick={onBack} aria-label="Back">
           <IconBack />
         </button>
-        <h1>Resources</h1>
+        <h1>Saved</h1>
         {sel.size ? (
           <button class="btn small danger" onClick={() => del([...sel])}>
             Delete {sel.size}
@@ -60,7 +60,7 @@ export function Resources({ onBack }: { onBack: () => void }) {
       <div class="page">
         <div class="search">
           <IconSearch />
-          <input value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} placeholder="Search links and documents" aria-label="Search resources" />
+          <input value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} placeholder="Search links and documents" aria-label="Search saved links and documents" />
         </div>
         <div class="chips">
           <button class={`chip ${!kw ? "on" : ""}`} onClick={() => setKw("")}>

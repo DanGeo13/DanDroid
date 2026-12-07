@@ -7,6 +7,7 @@ import { SignRow } from "../places.tsx";
 import { openResource } from "../resources.tsx";
 import { FeatureIcon, readMemory, writeMemory } from "./components.tsx";
 import { ScreenHeader } from "./header.tsx";
+import { aboutBot } from "../bot-about.ts";
 import { directory, feature, searchFeatures, type Feature, type NavContext } from "./registry.ts";
 
 // ---- Universal search ----
@@ -92,7 +93,7 @@ export function MoreScreen({ ctx, bots, open, openBot, onBack, focusSearch, badg
               <section class="section plan-links" aria-label="Bots">
                 <h2>Bots</h2>
                 {botHits.map((b) => (
-                  <SignRow key={b.id} icon={<BotPicto name={b.name} />} title={b.name} note={b.last?.text ? b.last.text.slice(0, 80) : "Open chat"} onClick={() => openBot(b.id)} />
+                  <SignRow key={b.id} icon={<BotPicto name={b.name} />} title={b.name} note={aboutBot(b.persona)} onClick={() => openBot(b.id)} />
                 ))}
               </section>
             ) : null}

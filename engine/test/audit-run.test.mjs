@@ -60,7 +60,7 @@ test("weekly audit: cutoff, score, file overflow (private wiki), report, memory,
     await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
     const r = (await e.call("/api/routines")).data.find((x) => x.system === "weekly-audit");
     assert.ok(r, "audit routine created");
-    assert.equal(r.scheduleText, "Once a week: Sunday at 7:52 am (Australia/Sydney)");
+    assert.equal(r.scheduleText, "On Sunday at 7:52 am (Australia/Sydney)");
     assert.equal(r.deadline, "08:00");
     // Shorten the research window for the test (1.2 s instead of 5 min).
     await e.call(`/api/routines/${r.id}`, "PATCH", { researchCutoffMinutes: 0.02 });
