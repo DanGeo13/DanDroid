@@ -174,7 +174,7 @@ his phone.
   criteria in plain arithmetic: money in whole cents, points 0–100 relative to the options, a weighted average, and
   "what would change the answer". Missing numbers are asked for, never guessed. It never buys or pays. Code:
   `engine/src/compare.ts`; test: `engine/test/compare.test.mjs`. Not tested on the phone.
-- Compare options with Payday (branch `compare-payday`, engine 0.17.52): switch "Compare options: use Payday"
+- Compare options with Payday (PR #106, merged; engine 0.17.52): switch "Compare options: use Payday"
   (`decisions.paydayBudget`, off by default). `compare_options` then offers `budgetFrom: "payday"`, which uses
   `payday.overview().leftCents` as the budget and shows the working (pay − bills − one-offs − savings). Over-budget
   options show how many pays of spare money would cover them. Only those totals reach the AI, never bill names or
@@ -250,7 +250,8 @@ The core is `engine/src/shared-context.ts`, which `engine/src/agent.ts` uses:
 
 ### Next work, in order (one PR per stage)
 
-1. **Stage D:** hooks into email (`reply-desk.ts`), notifications (`phone-notifications.ts`, `notify.ts`),
+1. **Stage D:** started on branch `decision-d-checkin-mail` (engine 0.17.53): check-in mail sorting behind
+   `decisions.checkinMail`; see `docs/decision/04-stage-d.md` for the hook list and status. Remaining hooks into email (`reply-desk.ts`), notifications (`phone-notifications.ts`, `notify.ts`),
    calendar, money (`payday*.ts`, `frollo-*.ts`; plain-code arithmetic only), travel (`journeys.ts`),
    conversations, tasks and phone-model-first escalation. Each sits behind its own switch.
 2. **Stage E:** feedback without retraining (review, reset and disable controls); a full decision history showing

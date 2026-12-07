@@ -9,6 +9,8 @@ import { listRuns as workflowRuns } from "../workflow/runner.ts";
 import { pendingItems } from "../workflow/approvalQueue.ts";
 import { check, policy } from "./policy.ts";
 import { linkDecision, recordResponse } from "./decisions.ts";
+import { TASKS } from "../decision/tasks.ts";
+import type { Result } from "../decision/decide.ts";
 
 /**
  * Check-ins (features.proactive.heartbeats): every N minutes (default 15). A check-in can also evaluate Decision Intelligence routines.
@@ -22,7 +24,7 @@ import { linkDecision, recordResponse } from "./decisions.ts";
  */
 export interface Finding {
   key: string;
-  kind: "mail" | "calendar" | "failed" | "stale";
+  kind: "urgent" | "mail" | "calendar" | "failed" | "stale";
   line: string;
   routineId?: string;
 }
@@ -89,11 +91,62 @@ async function stale(): Promise<Finding[]> {
   return items.map((i) => ({ key: `stale:${i.id}:${new Date().toISOString().slice(0, 10)}`, kind: "stale", line: `Still waiting on you: ${clip(i.title, 80)}` }));
 }
 
-let gatherers: Record<Finding["kind"], Gather> = { mail, calendar, failed: failures, stale };
+type Source = Exclude<Finding["kind"], "urgent">;
+let gatherers: Record<Source, Gather> = { mail, calendar, failed: failures, stale };
 /** Tests replace the sources. */
-export const setGatherersForTests = (g: Partial<Record<Finding["kind"], Gather>>) => void (gatherers = { ...gatherers, ...g });
+export const setGatherersForTests = (g: Partial<Record<Source, Gather>>) => void (gatherers = { ...gatherers, ...g });
 
-const TITLES: Record<Finding["kind"], string> = { mail: "Unread mail", calendar: "Coming up", failed: "Didn't work", stale: "Waiting on you" };
+const TITLES: Record<Finding["kind"], string> = { urgent: "Needs attention now", mail: "Unread mail", calendar: "Coming up", failed: "Didn't work", stale: "Waiting on you" };
+
+// ---------------- Decision Intelligence: sorting new mail (switch decisions.checkinMail) ----------------
+
+/** The most emails sorted per check-in, and how long the check-in waits for them (the rest stay as before). */
+const SORT_MAX = 10;
+let sortBudgetMs = 30_000;
+type Sorter = (f: Finding) => Promise<Pick<Result, "key" | "fallback">>;
+let sorter: Sorter = async (f) => {
+  const { decide } = await import("../decision/manager.ts");
+  // Only the sender and subject line, as data; the options are the fixed notification ones in tasks.ts.
+  return decide(TASKS.notification({ from: "email", item: f.line }), { source: "check-in mail" });
+};
+/** Tests replace the decision model. */
+export const setMailSorterForTests = (f: Sorter, budgetMs = 30_000) => void ((sorter = f), (sortBudgetMs = budgetMs));
+
+/**
+ * Advisory: every email still shows, with a label. Assisted/Proactive: "interrupt now" ones go to the top and make the
+ * summary normal priority; "log only" ones are left out (counted). No answer, unsure or too slow: shown as before.
+ */
+async function sortMail(fresh: Finding[]): Promise<{ list: Finding[]; quiet: number; sorted: boolean }> {
+  if (!feature("decisions.checkinMail")) return { list: fresh, quiet: 0, sorted: false };
+  const { decisionPrefs } = await import("../decision/manager.ts");
+  const mode = decisionPrefs().mode;
+  if (mode === "disabled") return { list: fresh, quiet: 0, sorted: false };
+  const mails = fresh.filter((f) => f.kind === "mail").slice(0, SORT_MAX);
+  if (!mails.length) return { list: fresh, quiet: 0, sorted: false };
+  const answers = new Map<string, string>();
+  const ask = Promise.all(mails.map(async (f) => {
+    try {
+      const r = await sorter(f);
+      if (!r.fallback) answers.set(f.key, r.key);
+    } catch {
+      /* no answer: shown as before */
+    }
+  }));
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([ask, new Promise((res) => (timer = setTimeout(res, sortBudgetMs)))]);
+  clearTimeout(timer);
+  const answered = new Map(answers); // later answers (after the time limit) don't change this summary
+  let quiet = 0;
+  const list: Finding[] = [];
+  for (const f of fresh) {
+    const key = answered.get(f.key);
+    if (!key || key === "later") list.push(f);
+    else if (mode === "advisory") list.push({ ...f, line: key === "interrupt_now" ? `⚡ ${f.line} (looks urgent)` : `${f.line} (looks like it can wait)` });
+    else if (key === "interrupt_now") list.push({ ...f, kind: "urgent" });
+    else quiet++;
+  }
+  return { list, quiet, sorted: answered.size > 0 };
+}
 
 /** One check-in. Returns what it found and what happened. */
 export async function heartbeat(at = new Date()) {
@@ -101,7 +154,7 @@ export async function heartbeat(at = new Date()) {
   // Check-in summaries should not wait for the phone model to load.
   void checkDecisionRoutines().catch((e) => console.error(`[heartbeat] decision routines: ${errorText(e)}`));
   const found: Finding[] = [];
-  for (const [kind, g] of Object.entries(gatherers) as [Finding["kind"], Gather][]) {
+  for (const [kind, g] of Object.entries(gatherers) as [Source, Gather][]) {
     try {
       found.push(...(await g()));
     } catch (e) {
@@ -125,9 +178,16 @@ export async function heartbeat(at = new Date()) {
   };
   if (!fresh.length) return finish("nothing new");
 
-  const groups = (Object.keys(TITLES) as Finding["kind"][]).map((k) => [k, fresh.filter((f) => f.kind === k)] as const).filter(([, l]) => l.length);
+  const sorted = await sortMail(fresh);
+  const shown = sorted.list;
+  const quietNote = sorted.quiet ? `${sorted.quiet} quieter email${sorted.quiet === 1 ? "" : "s"} left out of this summary (Decision Intelligence).` : "";
+  if (!shown.length) {
+    markReported();
+    return finish(`kept quiet: ${quietNote}`);
+  }
+  const groups = (Object.keys(TITLES) as Finding["kind"][]).map((k) => [k, shown.filter((f) => f.kind === k)] as const).filter(([, l]) => l.length);
   const why = groups.map(([k, l]) => `${l.length} ${TITLES[k].toLowerCase()}`).join(", ");
-  const body = groups.map(([k, l]) => `${TITLES[k]}:\n${l.slice(0, 5).map((f) => `• ${f.line}`).join("\n")}${l.length > 5 ? `\n• …and ${l.length - 5} more` : ""}`).join("\n\n");
+  const body = groups.map(([k, l]) => `${TITLES[k]}:\n${l.slice(0, 5).map((f) => `• ${f.line}`).join("\n")}${l.length > 5 ? `\n• …and ${l.length - 5} more` : ""}`).join("\n\n") + (quietNote ? `\n\n${quietNote}` : "");
 
   const v = check({ source: "heartbeat", name: "Check-in", why, proposed: "Send you a check-in summary", kind: "notify" }, at);
   if (v.action === "defer") return finish(`held for quiet hours (until ${v.until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})`);
@@ -139,7 +199,7 @@ export async function heartbeat(at = new Date()) {
     linkDecision(v.decision.id, cardId);
     void result.then((r) => recordResponse(cardId, r.allow ? "approved" : "rejected"));
   } else {
-    await notifyUser({ title: `Check-in: ${why}`, body, type: "heartbeat", source: "Check-in", priority: groups.some(([k]) => k === "failed") ? "normal" : "low", eventId: `heartbeat:${at.toISOString().slice(0, 16)}` });
+    await notifyUser({ title: `Check-in: ${why}`, body, type: "heartbeat", source: "Check-in", priority: groups.some(([k]) => k === "failed" || k === "urgent") ? "normal" : "low", eventId: `heartbeat:${at.toISOString().slice(0, 16)}` });
   }
 
   // Failed routines: propose running them again (always asks first).
