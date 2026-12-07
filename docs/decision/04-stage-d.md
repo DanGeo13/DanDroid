@@ -7,8 +7,8 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
 
 | Hook | Switch | Status |
 |---|---|---|
-| Check-in mail: interrupt now / later / keep quietly | `decisions.checkinMail` | This PR |
-| Email kind and needs-reply (Reply Desk) | — | Next |
+| Check-in mail: interrupt now / later / keep quietly | `decisions.checkinMail` | Merged (#107) |
+| Reply Desk: second opinion on needs-reply | `decisions.replyDesk` | This PR |
 | Calendar: does this event need preparation? | — | Planned |
 | Money: is this transaction unusual? (plain code keeps all arithmetic) | — | Planned |
 | Travel: does this disruption matter for this trip? | — | Planned |
@@ -26,3 +26,16 @@ exactly as before when the model can't answer, is unsure or is too slow. Options
 - The check-in waits at most 30 seconds for answers; anything without an answer (no model, unsure, error, late) is
   shown exactly as before.
 - Tests: `engine/test/decision-checkin-mail.test.mjs` (stand-in model; the real model's accuracy is Stage F).
+
+## Reply Desk second opinion (`engine/src/reply-desk.ts`)
+
+- Only for the word rules' **soft** judgements: "no clear question or request", "asks a question", "asks something
+  of you", "mentions you". Firm ones (automated sender, mailing list, group chat not addressed to you, urgent or
+  serious concern, acknowledgement, not a message) are never sent to the model or changed.
+- Asks the `needs-reply` question with the service, sender, subject and up to 600 characters of the message as
+  `state` (on the phone).
+- **Advisory:** the card shows "Decision model: probably needs a reply / probably no reply needed"; nothing else
+  changes. **Assisted / Proactive:** "yes" moves a soft "nothing clear" card to needs-a-reply (and reminds); "no"
+  moves a soft question to "other" (no reminder). Their reminder waits for the answer, at most 30 seconds.
+- No answer, unsure, error, too slow, or a newer message in the meantime: the card stays as the word rules left it.
+- Tests: `engine/test/decision-reply-desk.test.mjs`.

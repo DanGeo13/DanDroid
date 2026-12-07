@@ -28,7 +28,7 @@ async function capture(fn) {
 
 test("every flag is off by default; unbuilt ones can't be turned on; disable-all resets", () => {
   const all = m.listFeatures().features;
-  assert.equal(all.length, 29);
+  assert.equal(all.length, 30);
   assert.ok(all.every((f) => f.on === false));
   assert.throws(() => m.setFeature("memory.cognee", true), /can't be turned on yet/);
   assert.throws(() => m.setFeature("nope", true), /Unknown feature/);

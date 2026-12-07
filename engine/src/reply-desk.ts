@@ -6,6 +6,10 @@ import { bridge, bridgeAvailable } from "./bridge.ts";
 import { argsFor, executeTool, listConnections } from "./composio.ts";
 import { onPhoneNotification, type PhoneNotification } from "./phone-notifications.ts";
 import { clip, errorText, htmlToText, id as newId, now } from "./util.ts";
+import { feature } from "./features.ts";
+import { TASKS } from "./decision/tasks.ts";
+import type { Result } from "./decision/decide.ts";
+import { decisionPrefs } from "./decision/manager.ts";
 
 /**
  * Reply Desk: one place for messages that may need your reply — email
@@ -80,6 +84,8 @@ export interface ReplyItem {
   openedAt?: string;
   copiedAt?: string;
   remindedAt?: string;
+  /** The Decision model's view on a soft judgement (switch decisions.replyDesk); `applied` = it changed the card. */
+  secondOpinion?: { key: "yes" | "no"; at: string; applied: boolean };
 }
 
 const store = collection<{ items: ReplyItem[]; seenEmail: string[]; enabled: boolean }>("reply-desk", { items: [], seenEmail: [], enabled: true });
@@ -254,11 +260,13 @@ async function remind(it: ReplyItem, scheduledFor?: string) {
 function upsert(convKey: string, make: () => Omit<ReplyItem, "id" | "status" | "likely" | "reason">, judge: ReplyJudgement): ReplyItem {
   let item: ReplyItem | undefined;
   let reopen = false;
+  let judged = false; // this message's judgement was put on the card
   store.update((s) => {
     const cur = s.items.find((x) => x.convKey === convKey);
     const fresh = make();
     if (!cur) {
       item = { ...fresh, id: newId("rd"), status: "pending", ...judge };
+      judged = true;
       s.items.push(item);
       if (s.items.length > 500) s.items.splice(0, s.items.length - 500);
       return;
@@ -277,7 +285,8 @@ function upsert(convKey: string, make: () => Omit<ReplyItem, "id" | "status" | "
       item = cur;
       return;
     }
-    Object.assign(cur, { ...fresh, latestSeenAt: fresh.at, context: ctx, suggestions: undefined, ...judge });
+    Object.assign(cur, { ...fresh, latestSeenAt: fresh.at, context: ctx, suggestions: undefined, secondOpinion: undefined, ...judge });
+    judged = true;
     if (decided && judge.likely) {
       cur.status = "pending";
       cur.decidedAt = undefined;
@@ -291,8 +300,48 @@ function upsert(convKey: string, make: () => Omit<ReplyItem, "id" | "status" | "
     item = cur;
   });
   changed(item!.id);
-  if (item!.status === "pending" && (reopen || !item!.remindedAt)) void remind(item!);
+  const shouldRemind = item!.status === "pending" && (reopen || !item!.remindedAt);
+  const ask = judged ? askSecondOpinion(item!, judge) : null;
+  // Assisted/Proactive may change the card, so its reminder waits for the answer (at most the time limit).
+  if (ask?.waitForIt) void ask.done.then(() => (shouldRemind ? remind(getItem(item!.id)!) : undefined));
+  else if (shouldRemind) void remind(item!);
   return item!;
+}
+
+// ---------------- Decision Intelligence: a second opinion on soft judgements (switch decisions.replyDesk) ----------------
+
+/** Judgements from word patterns that are guesses; the firm ones (automated, group, urgent, concern…) are never changed. */
+const SOFT = new Set(["no clear question or request", "asks a question", "asks something of you", "mentions you"]);
+type Decider = (it: ReplyItem) => Promise<Pick<Result, "key" | "fallback">>;
+let decider: Decider = async (it) => {
+  const { decide } = await import("./decision/manager.ts");
+  // The message as data only; the options are the fixed needs-reply ones in tasks.ts.
+  return decide(TASKS["needs-reply"]({ service: serviceById(it.service)?.label ?? it.service, from: it.sender, ...(it.subject ? { subject: clip(it.subject, 150) } : {}), text: clip(messageBody(it.text), 600) }), { source: "reply desk" });
+};
+let budgetMs = 30_000;
+/** Tests replace the decision model and the time limit. */
+export const setReplyDeciderForTests = (f: Decider, ms = 30_000) => void ((decider = f), (budgetMs = ms));
+
+function askSecondOpinion(item: ReplyItem, judge: ReplyJudgement): { waitForIt: boolean; done: Promise<void> } | null {
+  if (!feature("decisions.replyDesk") || !SOFT.has(judge.reason) || item.pinnedForReply) return null;
+  const mode = decisionPrefs().mode;
+  if (mode === "disabled") return null;
+  const done = (async () => {
+    const at = item.at;
+    let timer: NodeJS.Timeout | undefined;
+    const r = await Promise.race([decider(item).catch(() => null), new Promise<null>((res) => (timer = setTimeout(() => res(null), budgetMs)))]);
+    clearTimeout(timer);
+    const cur = getItem(item.id);
+    // No answer, unsure, or a newer message arrived meanwhile: the card stays as the word patterns left it.
+    if (!r || r.fallback || (r.key !== "yes" && r.key !== "no") || !cur || cur.at !== at || cur.status !== "pending") return;
+    const change = mode !== "advisory" && ((r.key === "yes" && judge.attention === 0) || (r.key === "no" && judge.attention === 1));
+    patch(item.id, {
+      secondOpinion: { key: r.key, at: now(), applied: change },
+      ...(change ? (r.key === "yes" ? { attention: 1 as Attention, likely: true, reason: "the Decision model thinks it needs a reply" } : { attention: 0 as Attention, likely: false, reason: "the Decision model thinks no reply is needed" }) : {}),
+    });
+    changed(item.id);
+  })().catch((e) => console.error(`[reply-desk] second opinion: ${errorText(e)}`));
+  return { waitForIt: mode === "assisted" || mode === "proactive", done };
 }
 
 // ---------------- Sources ----------------
