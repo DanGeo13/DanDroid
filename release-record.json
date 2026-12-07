@@ -1,11 +1,11 @@
 {
  "gate": 1,
- "version": "0.17.52",
- "sourceCommit": "a483fe30fcfc0692a759ed5b5c0e790830775798",
+ "version": "0.17.60",
+ "sourceCommit": "bda8d2bfcc9f0f3e6be83818bf729b90f61a1cf6",
  "bundle": {
-  "name": "engine-0.17.52.zip",
-  "sha256": "236b60928ec7b1c691563bd4b535c7d98aefc5c96656786886b760dcc64c2c26",
-  "size": 547463
+  "name": "engine-0.17.60.zip",
+  "sha256": "e3265447ac071b348e51f577490076ba80e8e34fadd505d5580ed519d572643b",
+  "size": 558988
  },
  "apk": null,
  "destination": {
@@ -14,32 +14,32 @@
   "branch": "updates",
   "file": "update.json"
  },
- "previousChannelRevision": "ee787755bb62a428c696ec9f7ee620654c321a67",
+ "previousChannelRevision": "4198f1aad249882a9c396fbb5edb329ee8dbae94",
  "previous": {
-  "version": "0.17.51",
-  "sourceCommit": "68c045821dfe6a170155300af727842ab94c00ad"
+  "version": "0.17.52",
+  "sourceCommit": "a483fe30fcfc0692a759ed5b5c0e790830775798"
  },
- "approvalCode": "gate-25215115e747f513",
+ "approvalCode": "gate-f2739f57ac7dd9da",
  "approval": {
   "by": "DanGeo13",
   "environment": "release-signing",
-  "code": "gate-25215115e747f513",
+  "code": "gate-f2739f57ac7dd9da",
   "label": "single-person approval (not independent review)"
  },
  "tests": {
-  "tests": 401,
-  "pass": 398,
+  "tests": 443,
+  "pass": 440,
   "fail": 0,
   "cancelled": 0,
   "skipped": 3,
   "todo": 0
  },
- "changes": 2,
- "preparedAt": "2026-12-07T05:54:21.138Z",
- "signedAt": "2026-12-07T05:58:44.053Z",
- "manifestSha256": "cff16abaa1d83be41b56470088baa60b5991aa015448cac5fe500a79e808b68a",
+ "changes": 16,
+ "preparedAt": "2026-12-07T08:42:06.970Z",
+ "signedAt": "2026-12-07T08:53:11.859Z",
+ "manifestSha256": "16f14e3e03b6d1164cde623acbacb6af4149d7b1aa57c2430b2c87e166353c57",
  "run": {
-  "id": "47759073630",
+  "id": "47781937887",
   "attempt": "1",
   "triggeredBy": "DanGeo13",
   "workflowRef": "DanGeo13/DanDroid/.github/workflows/release.yml@refs/heads/main"
