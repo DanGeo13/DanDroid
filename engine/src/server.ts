@@ -674,6 +674,7 @@ route("POST", "/api/payday/transactions/import", (req) => {
   return json(frollo.importFrollo(req.body?.csv, req.body?.commit === true));
 });
 route("GET", "/api/payday/transactions/summary", () => json(frollo.transactionSummary()));
+route("GET", "/api/payday/transactions/checks", () => json(frollo.transactionChecks()));
 route("GET", "/api/payday", () => json({ ...payday.overview(), reminders: paydayReminders.reminders(), payments: paydayPayments.paymentStatuses() }));
 route("POST", "/api/payday/settings", (req) => json(payday.setPay(req.body)));
 route("POST", "/api/payday/expenses", (req) => json(payday.addExpense(req.body), 201));
