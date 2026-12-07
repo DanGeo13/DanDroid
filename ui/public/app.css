@@ -355,7 +355,7 @@ h1, h2, h3, .topbar h1 { text-wrap: balance; letter-spacing: -.01em; }
 .avatar .picto, .nextband .next .sq .picto, .call-avatar .picto { stroke-width: 2.3; }
 .share-menu .avatar { display: inline-grid; vertical-align: middle; margin-right: .3rem; }
 
-/* The black sign bar (home): Home · Brief · Talk · Saved. Active item in signal yellow. */
+/* The black sign bar: the five primary destinations from nav/registry.ts (Home · Today · Talk · Saved · More). Active item in signal yellow. */
 .signnav { display: flex; background: #0b0b0b; color: #fff; border-top: 3px solid var(--frame); padding: .35rem .3rem calc(.45rem + var(--safe-bottom)); }
 .signnav button { flex: 1; border: 0; background: transparent; color: inherit; display: flex; flex-direction: column; align-items: center; gap: .15rem; font-size: .85rem; font-weight: 600; min-height: 3.4rem; padding: .3rem 0; border-radius: var(--radius); }
 .signnav button svg { width: 1.6rem; height: 1.6rem; }
@@ -560,3 +560,26 @@ html, body { overflow: hidden; }
 .auto-line .auto-actions { flex-direction: row; flex-wrap: wrap; }
 .vt-row { border-top: 1px solid var(--line); }
 .vt td + td { white-space: nowrap; padding-left: .4rem; }
+
+/* Navigation framework (nav/components.tsx). Labelled top-bar actions: pictogram over a word, never icon-only. */
+.top-action { border: 0; background: transparent; color: var(--on-sign); display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: .05rem; min-width: 3.4rem; min-height: 3rem; padding: .15rem .35rem; border-radius: var(--radius); font-size: .74rem; font-weight: 700; flex: none; }
+.top-action svg { width: 1.45rem; height: 1.45rem; }
+.top-action:active { background: rgba(0, 0, 0, .1); }
+.top-action:focus-visible { box-shadow: var(--focus); }
+.nav-ico { position: relative; display: inline-grid; place-items: center; }
+.nav-ico .badge { position: absolute; top: -.35rem; right: -.85rem; font-size: .62rem; padding: 0 .3rem; line-height: 1.3; }
+/* More: search, pinned, recently opened, every feature by category. */
+.more-page { max-width: 44rem; }
+.more-search { margin: 0 0 .6rem; display: flex; align-items: center; }
+.more-search input { min-height: 3rem; padding-right: 3rem; }
+.more-search .icon-btn { position: absolute; right: 0; top: 0; color: var(--muted); }
+.more-search .icon-btn svg { position: static; transform: none; width: 1.2rem; height: 1.2rem; }
+.more-page .section > h2 { margin-top: 0; }
+.nav-row { display: flex; align-items: center; border-top: 1px solid var(--line); }
+.section > h2 + .nav-row, .section > .nav-row:first-child { border-top: 0; }
+.nav-row .sign-row { border-top: 0; min-height: 3.5rem; }
+.pin-btn { color: var(--muted); }
+.pin-btn svg { width: 1.3rem; height: 1.3rem; }
+.pin-btn[aria-pressed="true"] { color: var(--text); }
+.pin-btn[aria-pressed="true"] svg { fill: currentColor; }
+.more-tip { margin: .4rem .2rem 1.2rem; }

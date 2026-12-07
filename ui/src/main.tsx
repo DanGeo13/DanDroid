@@ -4,7 +4,7 @@ import { api, listen, type EngineEvent } from "./api.ts";
 import { Avatar, CardView, Chat } from "./chat.tsx";
 import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconCalendar, IconCar, IconMic, IconGear, IconInbox, IconLink, IconPlus, IconSearch, IconSpark, IconWrench } from "./icons.tsx";
+import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconInbox, IconLink, IconPlus, IconSearch, IconSpark } from "./icons.tsx";
 import { ActivityLog, Goals } from "./goals.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { useFlag } from "./flags.ts";
@@ -28,6 +28,9 @@ import { Resources } from "./resources.tsx";
 import { Places, WeatherScreen } from "./places.tsx";
 import { Journey, Journeys } from "./journeys.tsx";
 import { Alerts } from "./alerts.tsx";
+import { PrimaryNav, noteVisit } from "./nav/components.tsx";
+import { MoreScreen } from "./nav/more.tsx";
+import { featureFor, parseLink, type Feature, type NavContext, type Route } from "./nav/registry.ts";
 
 applyAppearance(loadAppearance());
 
@@ -42,7 +45,8 @@ function when(iso?: string) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-type View = { kind: "list" } | { kind: "chat"; botId: string } | { kind: "edit"; botId: string | null } | { kind: "settings"; tab: string } | { kind: "briefing"; id?: string; audioId?: string } | { kind: "improve"; focus?: string } | { kind: "jobs"; focus?: string } | { kind: "call"; callId?: string; botId?: string } | { kind: "replydesk"; id?: string } | { kind: "resources" } | { kind: "alerts" } | { kind: "today" } | { kind: "payday"; expenseId?: string } | { kind: "arrange" } | { kind: "places" } | { kind: "weather" } | { kind: "journeys" } | { kind: "journey"; key: string } | { kind: "goals" } | { kind: "activity" } | { kind: "automations" } | { kind: "approvals" } | { kind: "memory" } | { kind: "usage" };
+/** Every screen, from the navigation registry (nav/registry.ts). */
+type View = Route;
 
 /**
  * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
@@ -142,6 +146,8 @@ function Home({ poll }: { poll: boolean }) {
     depth.current += 1;
     history.pushState({ v, depth: depth.current }, "");
     setViewState(v);
+    const f = featureFor(v);
+    if (f) noteVisit(f.id);
   };
   /** Changes the current screen without adding a Back step (e.g. switching settings tabs). */
   const replaceView = (v: View) => {
@@ -226,21 +232,10 @@ function Home({ poll }: { poll: boolean }) {
     // Notification taps open the right chat: the shell calls window.mausdroidOpen(botId).
     (window as any).mausdroidOpen = (botId: string) => setView({ kind: "chat", botId });
     // Notification links, e.g. "briefing:<id>" opens that Morning Brief.
+    // Notification and in-app links ("briefing:<id>", "settings:phone", "feature:<id>"…), resolved by the registry.
     (window as any).mausdroidLink = (link: string) => {
-      if (link.startsWith("briefing:")) setView({ kind: "briefing", id: link.slice(9) || undefined });
-      else if (link.startsWith("audio:")) setView({ kind: "briefing", audioId: link.slice(6) || undefined });
-      if (link.startsWith("call:")) setView({ kind: "call", callId: link.slice(5) });
-      if (link.startsWith("improve:")) setView({ kind: "improve" });
-      if (link.startsWith("jobs:")) setView({ kind: "jobs" });
-      if (link.startsWith("replydesk:")) setView({ kind: "replydesk", id: link.slice(10) || undefined });
-      if (link.startsWith("payday:")) setView({ kind: "payday", expenseId: link.slice(7) || undefined });
-      if (link.startsWith("weather:")) setView({ kind: "weather" });
-      if (link.startsWith("places:")) setView({ kind: "places" });
-      if (link.startsWith("journey:")) setView(link.length > 8 ? { kind: "journey", key: link.slice(8) } : { kind: "journeys" });
-      if (link.startsWith("resources:")) setView({ kind: "resources" });
-      if (link.startsWith("goals:")) setView({ kind: "goals" });
-      if (link.startsWith("automations")) setView({ kind: "automations" });
-      if (link.startsWith("approvals")) setView({ kind: "approvals" });
+      const route = parseLink(link);
+      if (route) setView(route);
     };
     // The Android app hands over shared files (already saved) and text.
     (window as any).mausdroidShare = (payload: { attachments: Attachment[]; text?: string }) => setShared(payload);
@@ -284,6 +279,17 @@ function Home({ poll }: { poll: boolean }) {
   );
   const current = view.kind === "chat" ? bots.find((b) => b.id === view.botId) : undefined;
   const shown = sorted.filter((b) => !query.trim() || `${b.name} ${b.persona}`.toLowerCase().includes(query.trim().toLowerCase()));
+
+  const navCtx: NavContext = { flag: (name) => (name === "ui.nebula" ? newScreens : false), remote: poll };
+  /** Opens a registered feature at its canonical screen. */
+  const openFeature = (f: Feature) => {
+    if (f.route) setView(f.route);
+  };
+  /** The bottom bar: tapping the tab you're on does nothing; Talk calls your pinned bot. */
+  const goPrimary = (f: Feature) => {
+    if (f.id === "talk") return setView({ kind: "call", botId: (bots.find((b) => b.pinned) ?? bots[0])?.id });
+    if (f.route && f.route.kind !== view.kind) setView(f.route);
+  };
 
   if (onboarding) return <Onboarding onDone={() => (setOnboarding(false), void api("settings/general", { method: "PUT", body: { onboardingDone: true } }))} />;
 
@@ -333,22 +339,16 @@ function Home({ poll }: { poll: boolean }) {
           <h1 class="brand">
             <img src="icon.svg" alt="" /> <span>DanDroid</span>
           </h1>
-          <button class="icon-btn" title="Reply Desk" aria-label={`Reply Desk${pendingReplies ? `, ${pendingReplies} waiting` : ""}`} onClick={() => setView({ kind: "replydesk" })}>
-            <IconInbox />
-            {pendingReplies ? <span class="badge">{pendingReplies > 99 ? "99+" : pendingReplies}</span> : null}
+          <button class="top-action" onClick={() => setView({ kind: "more", search: true })}>
+            <IconSearch />
+            <span>Search</span>
           </button>
-          <button class="icon-btn" title="Goals" aria-label="Goals" onClick={() => setView({ kind: "goals" })}>
-            <IconSpark />
-          </button>
-          <button class="icon-btn" title="Improvements" aria-label="Improvements" onClick={() => setView({ kind: "improve" })}>
-            <IconWrench />
-          </button>
-          <button class="icon-btn" title="Notifications" aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} need you` : ""}`} onClick={() => setView({ kind: "alerts" })}>
-            <IconBell />
-            {unreadAlerts ? <span class="badge">{unreadAlerts > 99 ? "99+" : unreadAlerts}</span> : null}
-          </button>
-          <button class="icon-btn" title="Settings" aria-label="Settings" onClick={() => setView({ kind: "settings", tab: "AI" })}>
-            <IconGear />
+          <button class="top-action" aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} need you` : ""}`} onClick={() => setView({ kind: "alerts" })}>
+            <span class="nav-ico">
+              <IconBell />
+              {unreadAlerts ? <span class="badge">{unreadAlerts > 99 ? "99+" : unreadAlerts}</span> : null}
+            </span>
+            <span>Notifications</span>
           </button>
         </div>
         <NextBand
@@ -412,28 +412,7 @@ function Home({ poll }: { poll: boolean }) {
             ]}
           />
         ) : null}
-        <nav class="signnav" aria-label="Main">
-          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" || view.kind === "journeys" || view.kind === "journey" ? undefined : "on"} aria-current={view.kind === "list" ? "page" : undefined} onClick={() => { if (view.kind !== "list") setView({ kind: "list" }); }}>
-            <IconInbox />
-            Home
-          </button>
-          <button class={view.kind === "today" || view.kind === "payday" || view.kind === "arrange" || view.kind === "places" || view.kind === "weather" ? "on" : undefined} aria-current={view.kind === "today" ? "page" : undefined} onClick={() => { if (view.kind !== "today") setView({ kind: "today" }); }}>
-            <IconCalendar />
-            Today
-          </button>
-          <button class={view.kind === "journeys" || view.kind === "journey" ? "on" : undefined} aria-current={view.kind === "journeys" || view.kind === "journey" ? "page" : undefined} onClick={() => { if (view.kind !== "journeys") setView({ kind: "journeys" }); }}>
-            <IconCar />
-            Journeys
-          </button>
-          <button onClick={() => setView({ kind: "call", botId: (bots.find((b) => b.pinned) ?? bots[0])?.id })}>
-            <IconMic />
-            Talk
-          </button>
-          <button onClick={() => setView({ kind: "resources" })}>
-            <IconLink />
-            Saved
-          </button>
-        </nav>
+        <PrimaryNav route={view} go={goPrimary} badges={{ more: pendingReplies }} />
       </div>
       <div class="main">
         {view.kind === "chat" && current ? (
@@ -501,6 +480,8 @@ function Home({ poll }: { poll: boolean }) {
           <Jobs onBack={() => setView({ kind: "list" })} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
           <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
+        ) : view.kind === "more" ? (
+          <MoreScreen key={view.search ? "search" : "more"} ctx={navCtx} bots={bots} open={openFeature} openBot={(id) => setView({ kind: "chat", botId: id })} onBack={goBack} focusSearch={view.search} badges={{ "reply-desk": pendingReplies, notifications: unreadAlerts, approvals: cards.length }} />
         ) : view.kind === "settings" ? (
           <Settings tab={view.tab} setTab={(tab) => replaceView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} />
         ) : (

@@ -8,6 +8,13 @@ import { copyText, toast } from "./actions.tsx";
  * keyword. Old ones move to Archived but stay searchable (and any bot can
  * find them). Delete one, or select several and delete them together.
  */
+/** Opens a saved link or document (also used by universal search). */
+export async function openResource(r: { id: string; url?: string; fileId?: string }) {
+  const x = await api(`resources/${r.id}/open`, { body: {} }).catch(() => null);
+  const url = r.url ?? (r.fileId ? `api/files/${r.fileId}` : x?.url);
+  if (url) window.open(url, "_blank");
+}
+
 export function Resources({ onBack }: { onBack: () => void }) {
   const [q, setQ] = useState("");
   const [kw, setKw] = useState("");
@@ -24,11 +31,7 @@ export function Resources({ onBack }: { onBack: () => void }) {
     void api(`resources?${p}`).then(setData).catch(() => setData({ items: [], keywords: [] }));
   };
   useEffect(load, [q, kw, archived]);
-  const open = async (r: any) => {
-    const x = await api(`resources/${r.id}/open`, { body: {} }).catch(() => null);
-    const url = r.url ?? (r.fileId ? `api/files/${r.fileId}` : x?.url);
-    if (url) window.open(url, "_blank");
-  };
+  const open = openResource;
   const del = async (ids: string[]) => {
     if (!ids.length || !confirm(ids.length === 1 ? "Delete this?" : `Delete these ${ids.length}?`)) return;
     const r = await api("resources/delete", { body: { ids } });

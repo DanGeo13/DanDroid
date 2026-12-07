@@ -428,7 +428,13 @@ Every screen header is a yellow band at least 3.8rem tall with a 3px black rule 
 A sticky heading at the top of the bot list on the panel ground: "Your bots" in bold row-title type at the left, a small black New bot button (plus pictogram and label) at the right, ruled off beneath in 2px of the strong-rule colour. It stays visible while the list scrolls, so creating a bot is always one tap away without anything floating over the rows.
 
 ### Black sign bar
-The home navigation at the foot: black, a 3px black rule above, white pictograms (1.75rem) over 0.85rem semibold captions, each item at least 3.4rem tall. The current destination turns signal yellow; a press washes 10% white. It stays black in both themes.
+The home navigation at the foot: black, a 3px black rule above, white pictograms (1.75rem) over 0.85rem semibold captions, each item at least 3.4rem tall. The current destination turns signal yellow; a press washes 10% white. It stays black in both themes. Its five items come from the navigation registry (`PrimaryNav`, ui/src/nav/): Home, Today, Talk, Saved, More, always in that order (NAVIGATION_RULES.md). A count sits on a pictogram's corner as a standard badge.
+
+### Top-bar actions
+On Home the sign band carries the logo and two labelled actions, Search and Notifications: a 1.45rem pictogram over a 0.74rem bold word in sign black, each at least 3rem tall and 3.4rem wide. Never icon-only. Everything else (Reply Desk, Goals, Improvements, Settings) lives in More.
+
+### More directory
+More opens with a full-width search field (3rem tall), then Pinned, Recently opened, and every feature in its category section (Needs you, Your day, Money, Bots and talking, Automations, Saved and memory, Settings). Each feature is a destination row (`SignRow`) with a 48dp star button at its right to pin it; a pinned star is filled in the text colour, never yellow. Search results are grouped Features, Bots, Saved. Empty results suggest plainer words.
 
 ### Desktop empty pane
 With no bot open on a wide screen, the main pane centres one yellow sign: a black pictogram square (3.6rem), "Choose a bot" in the 2rem sign headline and a smaller muted line, framed by an inset 3px black rule at the sign radius.
@@ -479,6 +485,7 @@ Dan's messages are solid black bubbles with white text (night ink with black tex
 - **Do** frame panels in the strong-rule colour (black by day, near-white by night).
 - **Do** size everything in rem so the text-size setting scales the whole interface, and keep targets at 3rem (48dp).
 - **Do** let every animation, including the split-flap count, collapse to instant under reduced motion.
+- **Do** register every screen in the navigation registry and build headers, rows and the bottom bar from the shared components in ui/src/nav/.
 
 ### Don't:
 - **Don't** use gradients, glows, tinted brand washes or the previous teal and purple palette.

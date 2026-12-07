@@ -1,35 +1,36 @@
-// The bottom bar is Home · Today · Journeys · Talk · Saved; the Morning Brief
-// lives on the Today screen.
+// The bottom bar is Home · Today · Talk · Saved · More, drawn from the navigation registry (Dan's choice, 7 Dec 2026).
+// Journeys and the Morning Brief live on the Today screen (and in More); Today stays lit on journey screens.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { load } from "./_load.mjs";
 
+const nav = await load("test/_nav-entry.ts");
 const main = readFileSync(new URL("../../ui/src/main.tsx", import.meta.url), "utf8");
 const payday = readFileSync(new URL("../../ui/src/payday.tsx", import.meta.url), "utf8");
-const nav = main.match(/<nav class="signnav" aria-label="Main">([\s\S]*?)<\/nav>/)?.[1] ?? "";
-const buttons = [...nav.matchAll(/<button[\s\S]*?<\/button>/g)].map((m) => m[0]);
-const label = (b) => b.replace(/<button[^\n]*\n/, "").replace(/<Icon\w+ \/>/, "").replace(/<\/button>/, "").trim();
 
 test("nav has exactly five buttons in order", () => {
-  assert.deepEqual(buttons.map(label), ["Home", "Today", "Journeys", "Talk", "Saved"]);
+  assert.deepEqual(nav.PRIMARY.map((f) => f.tabLabel), ["Home", "Today", "Talk", "Saved", "More"]);
+  assert.match(main, /<PrimaryNav route=\{view\}/);
 });
 
-test("no Brief button in the nav", () => {
-  assert.ok(!buttons.some((b) => label(b) === "Brief"));
-  assert.ok(!/setView\(\{ kind: "briefing" \}\)/.test(nav));
+test("no Brief or Journeys button in the nav; both open from Today", () => {
+  assert.ok(!nav.PRIMARY.some((f) => ["Brief", "Journeys"].includes(f.tabLabel)));
+  assert.equal(nav.feature("briefing").parent, "today");
+  assert.equal(nav.feature("journeys").parent, "today");
+  assert.match(main, /openJourneys=\{\(\) => setView\(\{ kind: "journeys" \}\)\}/);
 });
 
-test("Journeys button opens journeys and highlights for journey screens", () => {
-  const b = buttons[2];
-  assert.match(b, /setView\(\{ kind: "journeys" \}\)/);
-  assert.match(b, /view\.kind === "journeys" \|\| view\.kind === "journey" \? "on"/);
-  assert.match(b, /aria-current/);
-  assert.match(b, /<IconCar \/>/);
+test("Today is lit for its screens, including journeys", () => {
+  for (const r of [{ kind: "today" }, { kind: "payday" }, { kind: "weather" }, { kind: "places" }, { kind: "arrange" }, { kind: "journeys" }, { kind: "journey", key: "k" }, { kind: "briefing" }]) assert.equal(nav.primaryFor(r).id, "today", r.kind);
+  assert.equal(nav.primaryFor({ kind: "list" }).id, "home");
+  assert.equal(nav.primaryFor({ kind: "resources" }).id, "saved");
+  assert.equal(nav.primaryFor({ kind: "goals" }).id, "more");
 });
 
-test("Today is no longer highlighted for journeys", () => {
-  assert.ok(!/journey/.test(buttons[1]));
-  assert.match(buttons[1], /weather"/);
+test("Talk calls the pinned bot; tapping the tab you're on does nothing", () => {
+  assert.match(main, /f\.id === "talk"\) return setView\(\{ kind: "call", botId: \(bots\.find\(\(b\) => b\.pinned\) \?\? bots\[0\]\)\?\.id \}\)/);
+  assert.match(main, /f\.route && f\.route\.kind !== view\.kind/);
 });
 
 test("Morning Brief row on Today opens the briefing", () => {

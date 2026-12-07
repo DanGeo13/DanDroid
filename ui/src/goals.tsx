@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { toast } from "./actions.tsx";
 import { IconBack } from "./icons.tsx";
+import { ScreenHeader } from "./nav/header.tsx";
 
 /**
  * Goals: say what you want done -> DanDroid writes it once as a workflow -> you approve the plain-words
@@ -15,22 +16,7 @@ type Wf = { id: string; name: string; enabled: boolean; activeVersion: number; p
 type Waiting = { id: string; title: string; detail: string; kind: "approve" | "confirm"; options?: string[] };
 type Goals = { workflows: Wf[]; drafts: Draft[]; proposedTools: { id: string; name: string; purpose: string; fromGoal: string; status: string }[]; waiting: Waiting[]; ai: { calls: number; cacheHits: number } };
 
-function Header({ title, sub, onBack, right }: { title: string; sub: string; onBack: () => void; right?: preact.ComponentChildren }) {
-  return (
-    <div class="topbar">
-      <button class="icon-btn" onClick={onBack} aria-label="Back">
-        <IconBack />
-      </button>
-      <h1>
-        <span>
-          {title}
-          <span class="sub">{sub}</span>
-        </span>
-      </h1>
-      {right}
-    </div>
-  );
-}
+const Header = ScreenHeader;
 
 const fail = (e: unknown) => toast((e as Error).message || "That didn't work");
 

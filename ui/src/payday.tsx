@@ -6,6 +6,7 @@ import { CardView } from "./chat.tsx";
 import type { Card } from "./types.ts";
 import { IconArrow, IconBack, IconBell, IconCalendar, IconCar, IconClock, IconCloudRain, IconDoc, IconNews, IconRing } from "./icons.tsx";
 import { SignRow } from "./places.tsx";
+import { ScreenHeader } from "./nav/header.tsx";
 
 type Pay = { amountCents: number; firstPayDate: string; cycleDays: number };
 type Expense = { id: string; title: string; kind: "bill" | "maintenance"; amountCents: number; nextDueDate: string | null; frequency: string };
@@ -59,9 +60,7 @@ function useOverview() {
   return { data, error, load };
 }
 
-function Header({ title, onBack }: { title: string; onBack: () => void }) {
-  return <div class="topbar"><button class="icon-btn" onClick={onBack} aria-label="Back"><IconBack /></button><h1>{title}</h1></div>;
-}
+const Header = ScreenHeader;
 
 function Status({ error, load }: { error: string; load: () => void }) {
   return error ? <div class="section"><p role="alert">{error}</p><button class="btn secondary" onClick={load}>Try again</button></div> : <p class="muted" role="status">Loading tracker…</p>;

@@ -7,6 +7,8 @@ A one-page guide. The details and the safety design are in [RELEASING.md](RELEAS
 - The change is **merged into `main`** through a pull request.
 - `version.json` has a **higher `engine` number** than the one phones have now. The release refuses otherwise.
 - It's an **engine/screens** change. App (APK) releases aren't handled yet.
+- If the release changes screens or navigation, tick the **manual checklist** in
+  [NAVIGATION_RULES.md](../NAVIGATION_RULES.md#manual-checklist-every-release) after it reaches the phone.
 
 ## On github.com (phone or computer)
 
