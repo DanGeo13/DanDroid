@@ -1128,6 +1128,7 @@ route("GET", "/api/work", () => json({ on: workList.workListOn(), tasks: workLis
 route("POST", "/api/work", (req) =>
   json(badRequest(() => workList.assignTask({ botId: String(req.body?.botId ?? ""), request: String(req.body?.request ?? ""), key: req.body?.key ? String(req.body.key) : undefined }))),
 );
+route("POST", "/api/work/schedule", (req) => json(badRequest(() => workList.scheduleTask(req.body ?? {}))));
 route("POST", "/api/work/:id/stop", (_r, [id]) => json(badRequest(() => workList.stopTask(id))));
 route("POST", "/api/work/:id/again", (_r, [id]) => json(badRequest(() => workList.runAgain(id))));
 route("GET", "/api/jobs", () => json(jobs.overview()));

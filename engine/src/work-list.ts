@@ -19,6 +19,7 @@ import { emit } from "./events.ts";
 import { feature } from "./features.ts";
 import { collection } from "./store.ts";
 import { clip, id as newId, now } from "./util.ts";
+import { createRoutine, routineDetails } from "./routines.ts";
 
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "stopped" | "interrupted";
 export interface WorkTask {
@@ -180,4 +181,32 @@ export function startWorkList() {
       else finish(t.id, "done", reply || "Finished (no summary given).");
     }
   });
+}
+
+export type Repeat = { every: "day" | "weekday" | "week"; time: string; day?: number };
+
+/**
+ * A task that repeats: set up as an ordinary routine (Automations), so it runs through the routine engine with its
+ * run history, retries and missed-run rules, and shows on Jobs with the other routines. Nothing new to keep in step.
+ */
+export function scheduleTask(input: { botId: string; request: string; repeat: Repeat }) {
+  if (!workListOn()) throw new Error('The work list is off. Turn on "Work list" in Settings → Features first.');
+  const bot = getBot(input.botId);
+  if (!bot) throw new Error("Choose one of your bots.");
+  const request = String(input.request ?? "").trim();
+  if (!request) throw new Error("Write what the bot should do.");
+  if (request.length > 4000) throw new Error("Keep the task under 4,000 characters.");
+  const r = input.repeat ?? ({} as Repeat);
+  const time = String(r.time ?? "");
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("Choose a time, like 08:00.");
+  let schedule;
+  if (r.every === "day") schedule = { kind: "daily" as const, time };
+  else if (r.every === "weekday") schedule = { kind: "weekly" as const, time, days: [1, 2, 3, 4, 5] };
+  else if (r.every === "week") {
+    if (!Number.isInteger(r.day) || r.day! < 0 || r.day! > 6) throw new Error("Choose the day of the week.");
+    schedule = { kind: "weekly" as const, time, days: [r.day!] };
+  } else throw new Error("Choose how often: every day, every weekday or every week.");
+  const title = clip(request.replace(/\s+/g, " "), 60);
+  // The person set this up themselves on the Jobs screen, so it counts as their own edit.
+  return routineDetails(createRoutine({ botId: bot.id, title, prompt: request, schedule, enabled: true }, true));
 }
