@@ -19,6 +19,7 @@ import { addLink, setKind, KINDS, type Kind } from "../memory-layers/layers.ts";
 import { deep, recall } from "../memory-layers/recall.ts";
 import { readChat, searchChats } from "../shared-context.ts";
 import { compareOptions, explain as explainComparison } from "../compare.ts";
+import * as workList from "../work-list.ts";
 import { createRoutine, deleteRoutine, getRoutine, listRoutines, listRuns, pauseRoutine, resumeRoutine, routineDetails, updateRoutine, type Schedule } from "../routines.ts";
 import { runRoutineNow } from "../scheduler.ts";
 import { describeSchedule } from "../schedule.ts";
@@ -208,6 +209,36 @@ const builtins: Tool[] = [
   {
     group: "core",
     spec: {
+      name: "work_assign",
+      description: "Hand a task to another of the person's bots (bot_list shows them), e.g. one that has the right tools or apps. It runs in that bot's chat with that bot's own tools and approval rules, shows on the Jobs screen, and the result comes back to you as a note in this chat later. Don't wait for it; tell the person you've handed it over. Write the task so it stands alone (what to do, what to report back).",
+      inputSchema: obj({ bot: str("The other bot's name"), request: str("The task, complete and self-contained") }, ["bot", "request"]),
+    },
+    run: async (c, i) => {
+      const target = listBots().find((b) => b.name.toLowerCase() === String(i.bot ?? "").trim().toLowerCase());
+      if (!target) return { text: `No bot called "${i.bot}". Bots: ${listBots().map((b) => b.name).join(", ")}.`, isError: true };
+      try {
+        const r = workList.assignTask({ botId: target.id, request: String(i.request ?? ""), byBot: c.bot.id });
+        return r.duplicate ? `${target.name} already has this task (${r.task.id}, ${r.task.status}).` : `Handed to ${target.name} as task ${r.task.id}. It shows on the Jobs screen; the result will come back here as a note. Check any time with work_status.`;
+      } catch (e) {
+        return { text: (e as Error).message, isError: true };
+      }
+    },
+  },
+  {
+    group: "core",
+    spec: { name: "work_status", description: "Status and results of tasks you handed to other bots (work_assign).", inputSchema: obj({ id: str("One task id, optional") }) },
+    run: async (c, i) => {
+      try {
+        const l = workList.handoffStatus(c.bot.id, i.id ? String(i.id) : undefined);
+        return l.length ? JSON.stringify(l, null, 1) : "You haven't handed over any tasks.";
+      } catch (e) {
+        return { text: (e as Error).message, isError: true };
+      }
+    },
+  },
+  {
+    group: "core",
+    spec: {
       name: "compare_options",
       description: "Compare 2–10 options the person is choosing between (a product, plan, provider, trip) against their budget and what matters to them, with the working shown. Plain arithmetic, not your judgement: give real numbers only (ask or look up any you don't have; never guess). Money in whole cents. Show the person the result and working in plain words. This never buys, books or pays; any purchase still needs their approval.",
       inputSchema: obj(
@@ -321,7 +352,7 @@ export async function toolsFor(bot: Bot): Promise<Tool[]> {
   const list = allBuiltins().filter((t) => t.group === "core" || bot.tools[t.group as keyof Bot["tools"]]);
   // Only the call bot (Maus) can phone the person.
   const off = new Set(bot.disabledTools ?? []);
-  const allowed = list.filter((t) => mayHave(bot, t.spec.name) && !off.has(t.spec.name) && (t.spec.name !== "compare_options" || feature("decisions.compare")));
+  const allowed = list.filter((t) => mayHave(bot, t.spec.name) && !off.has(t.spec.name) && (t.spec.name !== "compare_options" || feature("decisions.compare")) && ((t.spec.name !== "work_assign" && t.spec.name !== "work_status") || feature("agent.workList")));
   list.length = 0;
   list.push(...allowed);
   if (bot.tools.apps) {

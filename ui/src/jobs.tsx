@@ -237,7 +237,7 @@ function WorkList({ nowMs }: { nowMs: number }) {
         <details class="row-detail" key={t.id}>
           <summary>
             <span class={`pill ${t.needsYou ? "bad" : t.status === "running" || t.status === "queued" ? "warn" : t.status === "done" ? "ok" : t.status === "failed" ? "bad" : ""}`}>{t.needsYou ? "Needs you" : TASK_LABEL[t.status] ?? t.status}</span>{" "}
-            <b>{t.bot}</b>: {t.request.length > 80 ? `${t.request.slice(0, 80)}…` : t.request}
+            <b>{t.bot}</b>{t.by ? <span class="help"> (from {t.by})</span> : null}: {t.request.length > 80 ? `${t.request.slice(0, 80)}…` : t.request}
           </summary>
           <p class="job-meta">Given {at(t.createdAt)}{t.startedAt && !t.endedAt ? ` · working for ${elapsed(t.startedAt, nowMs)}` : ""}{t.endedAt ? ` · ended ${at(t.endedAt)}` : ""}</p>
           {t.needsYou ? <p class="help">{t.bot} is waiting for your answer or approval in Approvals or its chat.</p> : null}
