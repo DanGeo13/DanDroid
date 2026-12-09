@@ -6,6 +6,8 @@ import { openaiTurn } from "../providers/openai.ts";
 import { settings, updateSettings } from "../settings.ts";
 import { collection } from "../store.ts";
 import type { ModelRequest, ModelTurn } from "../types.ts";
+import { LEVELS } from "./orchestrator.ts";
+import { worldOverview } from "./world.ts";
 import { FAMILIES, ROUTES, identifyFamily, type Family, type Intent } from "./router.ts";
 
 const MiB = 2 ** 20;
@@ -21,7 +23,7 @@ export interface ExpertPrefs {
   responsibilities: Partial<Record<Intent, Family>>;
 }
 export const prefs = (): ExpertPrefs => ({
-  enabled: false, routing: "auto", external: "explicit", maxMemoryMiB: 4608, disabled: [], responsibilities: {},
+  enabled: true, routing: "auto", external: "explicit", maxMemoryMiB: 4608, disabled: [], responsibilities: {},
   ...settings().experts,
 });
 
@@ -41,7 +43,11 @@ export function savePrefs(input: Omit<Partial<ExpertPrefs>, "workflowReviewer"> 
       ([intent, family]) => Object.hasOwn(ROUTES, intent) && Object.hasOwn(FAMILIES, family),
     ));
   }
-  updateSettings((s) => void (s.experts = current));
+  // "On" is the default, not a choice: it's stored only once you set it, so workflow supervision (which starts when
+  // you turn specialists on yourself) isn't switched on by changing another specialist setting.
+  const { enabled, ...rest } = current;
+  const chosen = typeof input.enabled === "boolean" || typeof settings().experts?.enabled === "boolean";
+  updateSettings((s) => void (s.experts = chosen ? current : rest));
   return current;
 }
 
@@ -97,11 +103,16 @@ export async function discover(refresh = false) {
   });
 }
 export type Expert = Awaited<ReturnType<typeof discover>>[number];
+/**
+ * Whether typed chat should try the specialists at all: they're on, this is the Android app, and some model has
+ * passed its text test. Cheap (no call to the phone), so a phone without specialists keeps its usual path untouched.
+ */
+export const specialistsReady = () => prefs().enabled && bridgeAvailable() && Object.values(results.get().smoke).some((r) => r?.text);
 export const saveSmoke = (key: string, smoke: SmokeResult) => results.update((s) => void (s.smoke[key] = smoke));
 export const saveBench = (key: string, benchmark: BenchmarkResult) => results.update((s) => void (s.bench[key] = benchmark));
 
 export async function status(refresh = false) {
-  const base = { prefs: prefs(), families: FAMILIES, routes: ROUTES, folderGranted: Boolean(settings().localModel?.folder) };
+  const base = { prefs: prefs(), families: FAMILIES, routes: ROUTES, levels: LEVELS, world: worldOverview(), folderGranted: Boolean(settings().localModel?.folder) };
   if (!bridgeAvailable()) return { ...base, models: [], error: "Specialists need the Android app." };
   try {
     const st = await phone();

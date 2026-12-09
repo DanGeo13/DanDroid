@@ -1,6 +1,32 @@
 # On-phone specialists
 
-This branch adds an opt-in specialist path for typed chat and version-specific workflow supervision. The existing single-model setting, decision runner, provider choices and saved chats are retained. Automatic routing and explicit-only external inference are the defaults inside the specialist path.
+DanDroid's typed chat tries a team of on-phone specialists first, with version-specific workflow supervision. The existing single-model setting, decision runner, provider choices and saved chats are retained. Automatic routing and explicit-only external inference are the defaults.
+
+## How the team works
+
+The five models work as a mixture of agents: a plain-code lead decides who does what, specialists do the work, and plain code checks the result. Only one model is in memory at a time, so a team works in turns, not at once. The code is in `engine/src/intelligence/orchestrator.ts`, and `assistant.ts` runs it.
+
+| Level | Name | Who works |
+|---|---|---|
+| 0 | Plain code | TypeScript answers from DanDroid's data: clock, weather warnings, upcoming bills, duplicate calendar events. No model. |
+| 1 | Fast | LFM2 for quick conversation, summaries and update checks. |
+| 2 | One specialist | The best tested model for the kind of request: Granite for calendar, email and tools; Phi for logic; Gemma for images; Qwen for detailed conversation. |
+| 3 | Team | Planning and money questions. A lead drafts (Qwen for plans, Phi for money), a second model from another family checks it and replies AGREE or a corrected answer, and plain code compares the figures in both with the evidence. |
+| 4 | Independent check | "Double-check" requests, and consequential ones. The second model assesses the evidence without seeing the first answer. Figures that aren't in the evidence are listed. |
+| 5 | Coding agent | Claude Code or Codex, only when asked by name. |
+
+Before any model answers, plain code fetches the facts the request needs (bills for money questions, weather warnings and transport status for update checks, today's duplicates for calendar questions). Results go into a shared world state with their source, time, freshness, verification and uncertainties (`world.ts`). A fresh entry is reused by the next request instead of being fetched again. Settings lists what is shared and whether it is still fresh. The checker receives a structured handover: objective, evidence, constraints, completed steps, outstanding steps and the proposal. A choice in **Expert responsibilities** changes the lead for that kind of request.
+
+The chat's live activity shows each step with who did it and why: the plan ("Multi-step planning: Qwen3.5-4B leads, Phi-4 checks (Team)"), which model is working and why it was picked ("best tested for this", "your choice for this", "standing in for the usual specialist"), lookups, the check and how the two answers were reconciled.
+
+**When the bot's usual AI answers instead.** Specialists are on by default, but they only run once a model has passed its test on the phone. The usual AI answers, with an activity step that says why, when:
+
+- no specialist has passed its test, none fits the phone's free memory or temperature, or the model runner doesn't answer;
+- the request asks DanDroid to change something (send, delete, book, pay, create an event and so on), because specialists only look things up and advise, and the usual AI has the approval steps;
+- the attachment isn't text or an image;
+- a specialist fails before any reply is shown.
+
+With **Local AI only** on, the fallback is the ordinary on-phone AI, never an online one. With **External inference for specialist chat** set to **Blocked**, there is no fallback: the specialist's error is shown and no other AI is used. A phone with no tested specialist skips the team entirely, with no extra steps. Requests from calls, voice and background routines keep their existing paths.
 
 ## Repository audit
 
@@ -28,13 +54,14 @@ The first deterministic chat checks cover the phone clock, cached weather warnin
 
 ## Rollback
 
-Turn off **Use on-phone specialists for typed chat** in Settings → AI. DanDroid unloads the specialist and restores the usual chat path. Files, history, Playbook and bot settings remain on the device. Previously imposed workflow supervision and suspensions persist. An earlier workflow definition requires normal approval as a new version before it can run again. Before reverting to an older engine, pause workflows still completing their five runs under Goals. Use the existing approved release or OTA rollback process if an application rollback is needed.
+Turn off **Use on-phone specialists for typed chat** in Settings → AI. DanDroid unloads the specialist and restores the usual chat path. Until a model passes its test, the usual path is already used for every request, so a phone without specialists behaves as before. To undo this change in code, revert the merge commit; the shared world state is a separate collection (`world-state`) that older engines ignore. Files, history, Playbook and bot settings remain on the device. Previously imposed workflow supervision and suspensions persist. An earlier workflow definition requires normal approval as a new version before it can run again. Before reverting to an older engine, pause workflows still completing their five runs under Goals. Use the existing approved release or OTA rollback process if an application rollback is needed.
 
 ## Current limits
 
 - Phone calls, voice entry, pre-existing proactive checks and other background routines still use their existing model and provider paths. The specialist external-inference restriction applies to the opted-in chat path and workflow review.
 - Specialist chat performs bounded reads and gives advice. Consequential execution remains in the existing tool and workflow paths. Model reviewers produce an independent assessment without authority to execute a proposed action.
-- World state is gathered for the current request and from permitted workflow state. The current integration does not keep a complete cross-service device mirror or automatically reconcile every disagreement. Device and workflow data are refreshed or verified only where a concrete source is available.
+- The shared world state holds the latest results of lookups (up to 120, each with its freshness). It is not a complete mirror of every service. Disagreements between two specialists are settled by plain code on figures only (amounts, times, dates); a disagreement about wording or judgement keeps the checker's correction unless it adds unsupported figures.
+- New workflows need five supervised runs only after you've turned specialists on yourself in Settings. The new default doesn't start supervision on its own, so existing routines and goals keep running as before. Device and workflow data are refreshed or verified only where a concrete source is available.
 - Some workflow repairs require a new tool or a change beyond the constrained repair steps the app can validate. Those versions remain suspended until an approved correction exists.
 - GPU offload, KV precision tuning, multi-model residency and real-device validation remain open. The current benchmark uses deterministic fictional scenarios and two visual diagnostics. It does not replace real-device tests with the user’s own files and services.
 

@@ -35,8 +35,9 @@ import { randomBytes } from "node:crypto";
 import { catchUp, hasMark, markSeen, otherChats } from "./shared-context.ts";
 import { ESCALATE, LOCAL_RULES, isEscalation, localFirstPrefs, logDecision, noteLocalTurn, phoneProvider, route, takeCatchUp } from "./local-first.ts";
 import { coreBlock } from "./memory-layers/core.ts";
-import { answerLocally, expertActivity, showActivity } from "./intelligence/assistant.ts";
-import { prefs as expertPrefs } from "./intelligence/lifecycle.ts";
+import { answerLocally, expertActivity, NoLocalExpert, showActivity } from "./intelligence/assistant.ts";
+import { planTask } from "./intelligence/orchestrator.ts";
+import { prefs as expertPrefs, specialistsReady } from "./intelligence/lifecycle.ts";
 import { deterministicRequest, localAnswer } from "./intelligence/routines.ts";
 import { EXTERNAL_REQUEST } from "./intelligence/router.ts";
 import { countUsage, describeTool, endTask, startTask, step as activityStep, update as activityUpdate, currentTask } from "./activity.ts";
@@ -358,7 +359,7 @@ async function drain(botId: string) {
       const task = startTask(botId, batch.map((b) => b.raw ?? b.text).join(" "));
       const taskStart = task.at;
       let outcome: "completed" | "failed" | "blocked" = "completed";
-      if (expertPrefs().enabled || expertActivity(botId)) showActivity(botId, null);
+      if (specialistsReady() || expertActivity(botId)) showActivity(botId, null);
       for (const l of turnStartListeners) {
         try {
           l(botId, tags);
@@ -367,8 +368,22 @@ async function drain(botId: string) {
         }
       }
       try {
-        if (expertPrefs().enabled && batch.every((b) => b.source === "you")) {
-          await runSpecialistTurn(bot, batch, ctl.signal);
+        let usual = true;
+        if (specialistsReady() && batch.every((b) => b.source === "you")) {
+          try {
+            await runSpecialistTurn(bot, batch, ctl.signal);
+            usual = false;
+          } catch (e) {
+            // A specialist couldn't take it before replying: the bot's usual AI answers, and says so. With Local AI only
+            // on, "usual" means the AI on this device (the branch below). "External inference: Blocked" means no other AI.
+            if (!(e instanceof UseUsualAI) || ctl.signal.aborted || expertPrefs().external === "blocked") throw e instanceof UseUsualAI && e.cause instanceof Error ? e.cause : e;
+            const who = localOnly() && domain === "operational" ? "the AI on this device" : resolveProvider(bot).label;
+            activityStep(botId, { stage: "capabilities", capability: localOnly() ? "local-model" : "remote-ai", status: "completed", summary: `${e.message} So ${who} is answering as usual.` });
+            showActivity(botId, null);
+          }
+        }
+        if (!usual) {
+          /* answered by the specialists */
         } else if (localOnly() && domain === "operational") {
           // Local AI only: the phone's own AI answers, or nobody does. No online backup is tried.
           const own = resolveProvider(bot);
@@ -898,6 +913,14 @@ export async function isolatedSubscription(subId: "claude" | "chatgpt", prompt: 
   return { text: text.trim(), provider: p.id, model: p.defaultModel };
 }
 
+/** The specialists can't take this request before any reply was shown; message says why, in plain words. */
+class UseUsualAI extends Error {
+  constructor(message: string, cause?: unknown) {
+    super(message, { cause });
+    this.name = "UseUsualAI";
+  }
+}
+
 async function runSpecialistTurn(bot: Bot, batch: Queued[], signal: AbortSignal) {
   const raw = batch.map((item) => item.raw ?? item.text).join("\n\n");
   const objective = batch.map((item) => item.text).join("\n\n");
@@ -938,24 +961,32 @@ async function runSpecialistTurn(bot: Bot, batch: Queued[], signal: AbortSignal)
         const tools = await toolsFor(bot, true);
         const name = { weather: "weather_warnings", bills: "upcoming_bills", duplicates: "calendar_duplicates_today" }[deterministic];
         const tool = tools.find((t) => t.spec.name === name);
-        if (!tool) throw new Error("This bot doesn't have permission for that check.");
+        if (!tool) throw new UseUsualAI("This bot can't run that check itself.");
         const result = await runTool(bot, [tool], { type: "tool_use", id: newTurnId(), name, input: {} }, signal);
         if (result.type !== "tool_result" || result.isError) throw new Error(result.type === "tool_result" ? result.content : "The check did not return a result.");
         text = result.content;
       }
     } else {
+      const plan = planTask({ text: raw, images: attachments.some((a) => a.kind === "image"), responsibilities: expertPrefs().responsibilities });
+      // Specialists only look things up; anything that changes something goes to the bot's usual AI with its approvals.
+      if (plan.acts) throw new UseUsualAI("This asks DanDroid to do something, which the on-phone specialists can only advise on.");
       const tools = await toolsFor(bot, true);
       const blocks = toBlocks(attachments);
       const supported = attachments.every((a) => a.kind === "text" || a.kind === "image") &&
         blocks.filter((b) => b.type === "image").length === attachments.filter((a) => a.kind === "image").length;
-      if (!supported) throw new Error("The specialist can read text and supported image attachments. This attachment needs your usual bot provider.");
+      if (!supported) throw new UseUsualAI("The on-phone specialists can't read this kind of attachment.");
       const system = [bot.persona || `You are ${bot.name}, a helpful assistant.`, approvalContext(bot),
         clip(coreBlock(bot.id).text, 1800), clip(memoryContext(bot.id), 1200), playbookContext(bot, true),
         otherChats(bot.id, { maxChars: 700, perItem: 160, hours: 48 }), `It is ${fmtLong(new Date())} (${settings().timeZone}).`].filter(Boolean).join("\n\n");
       const result = await answerLocally({
-        id: bot.id, text: raw, system, history: phoneHistory(bot.id, batch.length, 4096, waitingIds(bot.id)),
+        id: bot.id, text: raw, system, history: phoneHistory(bot.id, batch.length, 4096, waitingIds(bot.id)), plan,
         current: [{ type: "text", text: objective || "(see attached)" }, ...blocks], tools: tools.map((t) => t.spec),
         run: async (call) => await runTool(bot, tools, call, signal) as Extract<Block, { type: "tool_result" }>, signal,
+      }).catch((e) => {
+        if (signal.aborted) throw e;
+        // Nothing has been shown yet and the specialists only read, so the usual AI can start cleanly.
+        if (e instanceof NoLocalExpert) throw new UseUsualAI(`${e.message}`, e);
+        throw new UseUsualAI(`The on-phone specialist couldn't finish (${errorText(e)}).`, e);
       });
       ({ text, model } = result);
     }
@@ -980,7 +1011,7 @@ async function runSpecialistTurn(bot: Bot, batch: Queued[], signal: AbortSignal)
     if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
     showActivity(bot.id, model === "TypeScript" ? "TypeScript · Completed" : `${externalLabel ?? model} · Reply ready`);
   } catch (e) {
-    showActivity(bot.id, signal.aborted ? "Stopped." : "Specialist request needs attention.");
+    if (!(e instanceof UseUsualAI)) showActivity(bot.id, signal.aborted ? "Stopped." : "Specialist request needs attention.");
     throw e;
   }
 }
