@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { startEngine } from "./_engine.mjs";
+import { fakeModel, startEngine, useModel } from "./_engine.mjs";
 import { load } from "./_load.mjs";
 
 const { classifyExpert, identifyFamily, rankExperts } = await load("src/intelligence/router.ts");
@@ -48,13 +48,14 @@ test("predictions keep forecasts separate and require verified calendar outcomes
   assert.equal(checkWorkflowEffect("addCalendarEvent", { added: false }), "mismatch");
 });
 
-test("normal chat uses independent local experts, the shared Playbook and serial loading", { timeout: 30000 }, async (t) => {
+test("normal chat runs a local team: lead, checker from another family, independent review, serial loading and a visible fallback", { timeout: 30000 }, async (t) => {
   const seen = [];
   const launched = [];
   let resident = null;
   let concurrent = false;
   let stops = 0;
   let denyInference = false;
+  let disagree = false;
   const runner = http.createServer(async (req, res) => {
     let data = "";
     for await (const chunk of req) data += chunk;
@@ -72,6 +73,7 @@ test("normal chat uses independent local experts, the shared Playbook and serial
     }
     if (user === "Reply with exactly the word READY.") content = "READY";
     else if (user?.startsWith?.("Call calendar_lookup")) tool = { name: "calendar_lookup", arguments: '{"date":"2026-12-09"}' };
+    else if (String(body.messages[0]?.content).includes("reply with exactly AGREE")) content = disagree ? "Corrected plan with short time ranges" : "AGREE";
     else if (typeof user === "string" && user.includes('"outstanding"')) content = "Independent assessment";
     res.writeHead(200, { "content-type": "text/event-stream" });
     const choice = tool
@@ -111,7 +113,8 @@ test("normal chat uses independent local experts, the shared Playbook and serial
   const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: `http://127.0.0.1:${bridge.address().port}`, MAUSDROID_BRIDGE_TOKEN: "x" } });
   t.after(() => e.stop());
   const status = await e.call("/api/experts");
-  assert.equal(status.data.prefs.enabled, false);
+  // On by default: with no tested specialist yet, requests still go to the bot's usual AI (checked below).
+  assert.equal(status.data.prefs.enabled, true);
   assert.equal(status.data.models.length, 5);
   for (const family of ["qwen", "phi", "granite"]) {
     const file = fixtures.find((x) => x.family === family);
@@ -126,31 +129,92 @@ test("normal chat uses independent local experts, the shared Playbook and serial
   const bot = bots.find((b) => b.pinned);
   assert.ok(bot);
   assert.equal((await e.call("/api/playbook/import", "POST", { name: "Rules.md", b64: Buffer.from("A standing rule for every plan: use short time ranges.").toString("base64") })).status < 300, true);
-  await e.call("/api/experts", "PUT", { enabled: true });
+  const usual = await fakeModel(() => ({ text: "Usual AI reply" }));
+  t.after(() => usual.close());
+  await useModel(e, usual.url);
   const send = async (text, expected) => {
+    const known = new Set((await e.call(`/api/bots/${bot.id}/messages`)).data.map((m) => m.id));
     await e.call(`/api/bots/${bot.id}/messages`, "POST", { text });
-    return e.until(async () => (await e.call(`/api/bots/${bot.id}/messages`)).data.find((m) => m.role === "assistant" && expected.test(m.text)), text);
+    const reply = await e.until(async () => (await e.call(`/api/bots/${bot.id}/messages`)).data.find((m) => m.role === "assistant" && !known.has(m.id) && m.status !== "streaming" && m.text), text);
+    assert.match(reply.text, expected);
+    await e.until(async () => !(await e.call("/api/state")).data.bots.find((b) => b.id === bot.id)?.busy, "turn finished");
+    return reply;
   };
-  const before = seen.length;
-  const reply = await send("Plan a three-step project", /Both assessments/);
-  assert.match(reply.text, /Primary proposal/);
-  assert.match(reply.text, /Independent assessment/);
-  const [primary, reviewer] = seen.slice(before);
-  assert.notEqual(primary.model, reviewer.model);
-  assert.match(primary.messages[0].content, /use short time ranges/);
-  assert.match(reviewer.messages[0].content, /use short time ranges/);
-  assert.doesNotMatch(JSON.stringify(reviewer.messages), /Primary proposal/);
+  const steps = async () => (await e.call(`/api/live-activity?botId=${bot.id}`)).data.at(-1)?.steps.map((x) => x.summary).join(" | ") ?? "";
+
+  // Level 3, collaborative: Qwen leads the plan, Phi (another family) checks it afterwards, one model loaded at a time.
+  let before = seen.length;
+  const agreed = await send("Plan a three-step project", /Primary proposal/);
+  assert.doesNotMatch(agreed.text, /Independent assessment|AGREE/);
+  const [lead, checker] = seen.slice(before);
+  assert.notEqual(lead.model, checker.model);
+  assert.match(lead.messages[0].content, /use short time ranges/);
+  assert.match(checker.messages[0].content, /use short time ranges/);
+  assert.match(JSON.stringify(checker.messages), /Primary proposal/, "the checker gets the lead's draft in a structured handover");
   assert.equal(concurrent, false);
   assert.equal(resident, null);
+  let shown = await steps();
+  assert.match(shown, /Multi-step planning: Qwen3\.5-4B leads, Phi-4 checks/);
+  assert.match(shown, /Checking Qwen/);
+  assert.match(shown, /they agree/);
+
+  // The checker disagrees: its correction is used (no invented figures), and you're told.
+  disagree = true;
+  const revised = await send("Plan a two-step project", /Corrected plan with short time ranges/);
+  assert.doesNotMatch(revised.text, /Primary proposal/);
+  assert.match(await steps(), /using the corrected answer/);
+  disagree = false;
+
+  // Finance: plain code fetches the bills first and both specialists see them; the next question reuses them.
+  before = seen.length;
+  await send("Can I afford a new laptop this month?", /Primary proposal/);
+  const [financeLead] = seen.slice(before);
+  assert.match(JSON.stringify(financeLead.messages), /upcoming_bills/);
+  assert.match(await steps(), /Financial analysis: Phi-4 leads, Qwen3\.5-4B checks/);
+  assert.match(await steps(), /bills/i);
+  before = seen.length;
+  await send("Can I afford a holiday in January?", /Primary proposal/);
+  const at = (m) => JSON.stringify(m).match(/retrievedAt[^0-9]+([0-9T:.-]+Z)/)?.[1];
+  assert.ok(at(financeLead.messages));
+  assert.equal(at(seen[before].messages), at(financeLead.messages), "fresh shared facts are reused, not fetched again");
+
+  // Level 4, verification: the second specialist assesses independently and never sees the first proposal.
+  before = seen.length;
+  const checked = await send("Double-check whether the project plan is realistic", /Both assessments/);
+  assert.match(checked.text, /Primary proposal/);
+  assert.match(checked.text, /Independent assessment/);
+  const [first, second] = seen.slice(before);
+  assert.notEqual(first.model, second.model);
+  assert.doesNotMatch(JSON.stringify(second.messages), /Primary proposal/);
+  assert.equal(concurrent, false);
   assert.ok(stops >= 5);
 
+  // Something to change goes to the bot's usual AI, which has the approvals, and the activity says why.
+  before = seen.length;
+  await send("Delete the dentist event from my calendar", /Usual AI reply/);
+  assert.equal(seen.length, before, "no specialist was loaded for an action");
+  assert.match(await steps(), /only advise on\. So .* is answering as usual/);
+
+  // The runner fails before any reply: the usual AI answers instead, visibly.
   denyInference = true;
-  const failed = await send("Plan a different project", /runner couldn't finish inference/);
-  assert.equal(failed.status, "error");
+  await send("Plan a different project", /Usual AI reply/);
+  assert.match(await steps(), /couldn't finish .* is answering as usual/);
   assert.equal(resident, null);
   const events = (await e.call(`/api/events/poll?since=${seq}`)).data.events;
   assert.ok(events.some((event) => event.type === "expert.activity" && String(event.text).includes("Reviewing the evidence independently")));
   assert.ok(events.some((event) => event.type === "expert.activity" && String(event.text).includes("Trying another")));
+
+  // Local AI only: the fallback is the AI on this device (here the loopback "local" provider), never an online one.
+  await e.call("/api/policy", "PUT", { localOnly: true });
+  await send("Plan one more project", /Usual AI reply/);
+  assert.match(await steps(), /So the AI on this device is answering as usual/);
+  await e.call("/api/policy", "PUT", { localOnly: false });
+
+  // External inference blocked: no fallback to any other AI; the specialist's error is shown.
+  await e.call("/api/experts", "PUT", { external: "blocked" });
+  const failed = await send("Plan another project", /runner couldn't finish inference/);
+  assert.equal(failed.status, "error");
+  assert.equal(resident, null);
 });
 
 test("five distinct reviewed runs unlock one workflow version, and repair restarts supervision", { timeout: 10000 }, async () => {

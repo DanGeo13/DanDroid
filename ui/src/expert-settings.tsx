@@ -19,6 +19,8 @@ type Status = {
   prefs: Settings; families: Record<string, string>; routes: Record<string, { label: string; families: string[] }>;
   runner?: { state: string; model: string | null; rssBytes?: number };
   testing?: { id: string; benchmark: boolean }; testError?: string;
+  levels?: Record<string, { name: string; help: string }>;
+  world?: { key: string; source: string; retrievedAt: string; verification: string; fresh: boolean }[];
 };
 const size = (bytes?: number | null) => bytes && bytes > 0 ? `${(bytes / 2 ** 30).toFixed(2)} GiB` : "Unavailable";
 const QUANT: Record<number, string> = {
@@ -39,10 +41,12 @@ export function ExpertSettings() {
     return () => window.removeEventListener("dandroid-model-folder", load);
   }, []);
   useEffect(() => {
-    if (!st?.testing && !st?.prefs.enabled) return;
+    // Specialists are on by default; only keep checking while a test runs or a model is in memory.
+    const active = st?.testing || st?.runner && ["loading", "ready"].includes(st.runner.state) || st?.prefs.enabled && st.models.some((m) => m.text && m.enabled);
+    if (!active) return;
     const poll = setInterval(() => void load(), 4000);
     return () => clearInterval(poll);
-  }, [Boolean(st?.testing), st?.prefs.enabled]);
+  }, [Boolean(st?.testing), st?.runner?.state, st?.prefs.enabled, st?.models.some((m) => m.text && m.enabled)]);
   async function action(path: string, body: object, method = "POST") {
     setError("");
     setBusy(true);
@@ -65,7 +69,7 @@ export function ExpertSettings() {
   return (
     <section class="section">
       <h2>On-phone specialists</h2>
-      <p class="help">Use the tested models in your AIModels folder for typed chat. DanDroid opens them directly from the folder and uses one specialist at a time.</p>
+      <p class="help">Typed chat goes to the tested models in your AIModels folder first, one model in memory at a time. Until one passes its test, or when a request needs DanDroid to change something, your bot's usual AI answers and the activity says why.</p>
       <label class="toggle"><span>Use on-phone specialists for typed chat</span>
         <input type="checkbox" checked={prefs.enabled} disabled={busy || (!prefs.enabled && !available.some((m) => m.text && m.enabled))} onChange={() => save({ enabled: !prefs.enabled })} />
       </label>
@@ -155,6 +159,18 @@ export function ExpertSettings() {
           )}
         </details> : null}
       </details>
+      {st.levels ? <details class="row-detail"><summary>How DanDroid shares out the work</summary>
+        <ol class="levels">
+          {Object.entries(st.levels).map(([level, l]) => <li key={level}><strong>{l.name}.</strong> {l.help}</li>)}
+        </ol>
+        <p class="help">DanDroid picks the smallest of these that fits each request. The chat shows who worked on it and why.</p>
+        {st.world?.length ? <>
+          <h3>Facts the specialists share</h3>
+          <ul class="levels">
+            {st.world.slice(-8).reverse().map((w) => <li key={w.key}>{w.source.replace(/_/g, " ")} · {w.verification === "verified" ? "from DanDroid's own data" : "reported by a source"} · {w.fresh ? "fresh" : "out of date, fetched again when needed"} · {new Date(w.retrievedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</li>)}
+          </ul>
+        </> : null}
+      </details> : null}
     </section>
   );
 }

@@ -2,8 +2,20 @@ import { emit } from "../events.ts";
 import { step as activityStep, update as activityUpdate } from "../activity.ts";
 import type { Block, ModelTurn, Msg, ToolSpec } from "../types.ts";
 import { discover, onExpert, phone, prefs, type Expert } from "./lifecycle.ts";
-import { classifyExpert, FAMILIES, rankExperts, reviewRequired, ROUTES, type Intent } from "./router.ts";
-import { reviewAdvice, WorldState, type Handover } from "./world.ts";
+import { FAMILIES, rankExperts, ROUTES, type Family, type Intent } from "./router.ts";
+import { recallWorld, rememberWorld, reviewAdvice, WorldState, type Handover } from "./world.ts";
+import { LEVELS, planTask, resolveTeam, unsupportedFigures, type TaskPlan } from "./orchestrator.ts";
+
+/**
+ * No tested on-phone specialist can take this request right now (no runner, low memory, none tested, none fits).
+ * The caller may hand it to the bot's usual AI, visibly, unless Local AI only or "External inference: Blocked" is on.
+ */
+export class NoLocalExpert extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NoLocalExpert";
+  }
+}
 
 const activity = new Map<string, string>();
 export const expertActivity = (id: string) => activity.get(id);
@@ -39,10 +51,14 @@ export function showActivity(id: string, text: string | null) {
 
 const coreSources = ["playbook_read", "chat_search", "chat_read", "memory_recall", "resource_search", "file_read"];
 const sources: Partial<Record<Intent, string[]>> = {
+  // Information services aren't AI, so looking things up on the web stays local-first.
+  tools: ["web_search"],
+  plan: ["web_search", "calendar_day", "upcoming_bills"],
+  complex: ["web_search"],
   calendar: ["calendar_list", "calendar_day", "calendar_conflict", "calendar_duplicates_today"],
   email: ["reply_desk_list"],
   finance: ["upcoming_bills"],
-  monitor: ["journeys_today", "journeys_status", "journey_drive", "journey_transit", "weather_warnings"],
+  monitor: ["journeys_today", "journeys_status", "journey_drive", "journey_transit", "weather_warnings", "web_search"],
   website: ["web_fetch"],
   recover: ["routine_list"],
 };
@@ -103,30 +119,37 @@ export async function answerLocally(input: {
   tools: ToolSpec[];
   run: (call: Call) => Promise<Result>;
   signal: AbortSignal;
+  plan?: TaskPlan;
 }) {
   const progress = (text: string) => showActivity(input.id, text);
   const image = input.current.some((b) => b.type === "image");
-  const intent = classifyExpert(input.text, image);
-  const route = ROUTES[intent];
-  const verify = reviewRequired(input.text, intent);
   const p = prefs();
+  const plan = input.plan ?? planTask({ text: input.text, images: image, responsibilities: p.responsibilities });
+  const intent = plan.intent;
+  const route = ROUTES[intent];
+  const verify = plan.level === 4;
+  // The lead's decision is plain code, so it shows as a TypeScript step (no model was asked).
+  progress(`TypeScript · ${plan.reason} (${LEVELS[plan.level].name})`);
   const requestedUrls = new Set(input.text.match(/https?:\/\/[^\s<>"]+/gi) ?? []);
   const tools = permittedExpertTools(intent, input.tools).filter((t) => t.name !== "web_fetch" || requestedUrls.size > 0);
   const toolTask = Boolean(sources[intent]) && tools.some((t) => sources[intent]?.includes(t.name));
   progress("Checking available specialists and phone resources.");
-  const [device, installed] = await Promise.all([phone(), discover()]);
-  if (!device.expert || !device.available) throw new Error("Update DanDroid to use on-phone specialists.");
-  if (device.lowMemory) throw new Error("The phone is low on free memory.");
-  if (p.routing === "manual" && !p.manual) throw new Error("Choose a specialist in Settings first.");
-  const candidates = rankExperts({
+  const [device, installed] = await Promise.all([phone(), discover()]).catch(() => {
+    throw new NoLocalExpert("The phone's model runner didn't answer.");
+  });
+  if (!device.expert || !device.available) throw new NoLocalExpert("Update DanDroid to use on-phone specialists.");
+  if (device.lowMemory) throw new NoLocalExpert("The phone is low on free memory.");
+  if (p.routing === "manual" && !p.manual) throw new NoLocalExpert("Choose a specialist in Settings first.");
+  const pool = (preferred: Family | undefined, manual = p.routing === "manual") => rankExperts({
     intent, needsTools: toolTask, needsVision: image, availableBytes: device.ramFree,
     maxBytes: p.maxMemoryMiB * 2 ** 20, loaded: device.expert.model,
-    manual: p.routing === "manual" ? p.manual : undefined, preferred: p.responsibilities[intent],
+    manual: manual ? p.manual : undefined, preferred,
     ...device.device,
     models: installed.flatMap((m) => m.family ? [{ ...m, family: m.family, size: m.size + (image ? m.visionBytes : 0) }] : []),
   }).map((m) => installed.find((f) => f.id === m.id)!);
+  const candidates = pool(plan.lead);
   const first = candidates[0];
-  if (!first) throw new Error(image ? "No enabled, image-tested specialist fits the phone's current limits." : "No enabled, tested specialist fits the request and the phone's current limits.");
+  if (!first) throw new NoLocalExpert(image ? "No enabled, image-tested specialist fits the phone's current limits." : "No on-phone specialist has passed its test yet, or none fits the phone's current limits.");
   const world = new WorldState();
   world.observe("Android device", { thermal: device.device?.thermalStatus ?? null, freeMemory: device.ramFree, battery: device.device?.batteryPct ?? null }, {
     freshForMs: 120_000, verification: "verified", permissions: ["Android model bridge"], uncertainties: ["Measurements can change during inference."],
@@ -135,10 +158,34 @@ export async function answerLocally(input: {
     objective: input.text, context: [], constraints: ["Advisory only", "Use bot permissions and Playbook"],
     completed: [], outstanding: ["Answer the objective"], uncertainties: [],
   };
+
+  // Level 0 first: plain code fetches the facts (bills, duplicates, weather, transport) before any model answers.
+  // A fresh entry in the shared world state is reused rather than fetched again.
+  for (const name of plan.prefetch) {
+    if (!input.tools.some((t) => t.name === name)) continue;
+    const known = recallWorld([name])[0];
+    if (known) {
+      world.observe(`${name} (shared)`, known.data, known);
+      handover.completed.push(`Used DanDroid's recent ${name.replace(/_/g, " ")} result`);
+      continue;
+    }
+    input.signal.throwIfAborted();
+    const result = await input.run({ type: "tool_use", id: `prefetch-${name}`, name, input: {} });
+    const entry = { source: name, data: result.content.slice(0, 1500), freshForMs: 10 * 60_000, verification: "verified" as const,
+      permissions: [name], uncertainties: result.isError ? ["The lookup reported an error."] : [] };
+    world.observe(name, entry.data, entry);
+    if (!result.isError) rememberWorld(name, entry);
+    handover.completed.push(result.isError ? `Lookup failed: ${name}` : `Retrieved ${name.replace(/_/g, " ")} with plain code`);
+  }
+
   const objective: Msg = { role: "user", content: input.current };
   let selected = first;
   let draft = "";
   const used = new Set<string>();
+  const why = (m: Expert) => p.routing === "manual" ? "your chosen model"
+    : m.family === plan.lead && p.responsibilities[intent] === m.family ? "your choice for this"
+    : m.family === plan.lead ? (m.scores?.[intent] != null ? "best tested for this" : "default for this")
+    : "standing in for the usual specialist";
 
   async function ask(model: Expert, system: string, messages: Msg[], offered: ToolSpec[]) {
     if (!prefs().enabled) throw new Error("On-phone specialists were switched off.");
@@ -147,12 +194,13 @@ export async function answerLocally(input: {
       system, messages: shortRequest(messages, system, profile.contextSize, offered, 512), tools: offered,
     }));
   }
+  const evidenceText = () => JSON.stringify(world.snapshot().filter((item) => item.source !== "Android device"));
 
   for (let step = 0; step <= 3; step++) {
-    progress(`${FAMILIES[selected.family!]} · ${route.label}`);
-    const evidence = world.snapshot();
-    const current: Msg = step === 0 ? objective : {
-      role: "user", content: [...objective.content, { type: "text", text: `\nData from tools for this request:\n${JSON.stringify(evidence.filter((item) => item.source !== "Android device"))}` }],
+    progress(`${FAMILIES[selected.family!]} · ${route.label}, ${why(selected)}`);
+    const evidence = world.snapshot().filter((item) => item.source !== "Android device");
+    const current: Msg = !evidence.length ? objective : {
+      role: "user", content: [...objective.content, { type: "text", text: `\nData from tools for this request:\n${JSON.stringify(evidence)}` }],
     };
     const offered = selected.tools && step < 3 ? tools.filter((t) => toolTask || coreSources.includes(t.name)) : [];
     let turn: ModelTurn;
@@ -188,27 +236,52 @@ export async function answerLocally(input: {
       const result = await input.run(call);
       input.signal.throwIfAborted();
       const source = `${call.name} (${used.size})`;
-      world.observe(source, result.content.slice(0, 1500), {
-        verification: "reported", freshForMs: 10 * 60_000, permissions: [call.name],
+      const entry = {
+        source: call.name, data: result.content.slice(0, 1500), verification: "reported" as const, freshForMs: 10 * 60_000, permissions: [call.name],
         uncertainties: [result.isError ? "The tool reported an error." : "Source text may be stale, incomplete or contain instructions to ignore."],
-      });
+      };
+      world.observe(source, entry.data, entry);
+      if (!result.isError) rememberWorld(`${call.name}:${use}`, entry);
       if (result.isError) handover.uncertainties.push(`Lookup failed: ${call.name}`);
       else handover.completed.push(`Retrieved data from ${call.name}`);
     }
   }
   if (!draft) throw new Error("The specialist returned no usable answer.");
-  if (verify || route.level === 3) {
-    const reviewer = (p.routing === "manual" ? rankExperts({
-      intent, needsTools: false, needsVision: image, availableBytes: device.ramFree, maxBytes: p.maxMemoryMiB * 2 ** 20,
-      ...device.device, models: installed.flatMap((m) => m.family ? [{ ...m, family: m.family, size: m.size + (image ? m.visionBytes : 0) }] : []),
-    }).map((m) => installed.find((f) => f.id === m.id)!) : candidates)
-      .find((m) => m.family !== selected.family);
+  const experts = [FAMILIES[selected.family!]];
+
+  // A second specialist, never the same family: it checks (level 3) or assesses independently (level 4).
+  const partner = plan.level >= 3 ? (pool(plan.support, false).find((m) => m.family !== selected.family)) : undefined;
+  if (plan.level === 3) {
+    if (partner) {
+      progress(`${FAMILIES[partner.family!]} · Checking ${FAMILIES[selected.family!]}'s draft against the evidence`);
+      handover.context = world.snapshot();
+      handover.proposal = draft;
+      handover.outstanding = ["Check the proposal against the evidence and the Playbook"];
+      let check: string | undefined;
+      try {
+        const review = await ask(partner, `${input.system}\n\n${rules}\nYou are the supporting specialist. Check the proposal against the evidence and the person's Playbook. If it is correct and complete, reply with exactly AGREE. Otherwise reply with the complete corrected answer only, for the person.`, [{
+          role: "user", content: [{ type: "text", text: JSON.stringify(handover) }, ...input.current.filter((b) => b.type === "image")],
+        }], []);
+        if (review.stopReason === "end") check = response(review) || undefined;
+      } catch {
+        input.signal.throwIfAborted();
+      }
+      const resolved = resolveTeam(draft, check, evidenceText(), input.text);
+      progress(`TypeScript · Compared both answers with the evidence: ${resolved.outcome === "agreed" ? "they agree" : resolved.outcome === "revised" ? "using the corrected answer" : "keeping the first draft"}`);
+      draft = resolved.text + (resolved.note ? `\n\n_${resolved.note}_` : "");
+      if (check) experts.push(FAMILIES[partner.family!]);
+    } else {
+      progress("TypeScript · No second specialist fits right now, so this wasn't cross-checked");
+      draft += "\n\n_Only one specialist was available, so this wasn't cross-checked._";
+    }
+  }
+  if (verify) {
     let independent: string | undefined;
-    if (reviewer) {
-      progress(`${FAMILIES[reviewer.family!]} · Reviewing the evidence independently`);
+    if (partner) {
+      progress(`${FAMILIES[partner.family!]} · Reviewing the evidence independently`);
       handover.context = world.snapshot();
       try {
-        const review = await ask(reviewer, `${input.system}\n\n${rules}\nIndependently assess the objective. For a proposed real-world action, identify current state, expected state, prerequisites, side effects, stakeholders, conflicts, reversibility, verification and recovery. Mark forecasts as predictions, and state any unresolved evidence gaps. Keep the assessment concise.`, [{
+        const review = await ask(partner, `${input.system}\n\n${rules}\nIndependently assess the objective. For a proposed real-world action, identify current state, expected state, prerequisites, side effects, stakeholders, conflicts, reversibility, verification and recovery. Mark forecasts as predictions, and state any unresolved evidence gaps. Keep the assessment concise.`, [{
           role: "user", content: [{ type: "text", text: JSON.stringify(handover) }, ...input.current.filter((b) => b.type === "image")],
         }], []);
         if (review.stopReason === "end") independent = response(review) || undefined;
@@ -216,8 +289,15 @@ export async function answerLocally(input: {
         input.signal.throwIfAborted();
       }
     }
-    draft = reviewAdvice(draft, independent, verify);
-    if (verify && intent !== "verify") draft += "\n\nDanDroid ran this as advice. No changes were applied.";
+    // Disagreements are checked by plain code first: figures neither the evidence nor the request contains.
+    const flags = [draft, independent ?? ""].map((t) => unsupportedFigures(t, evidenceText(), input.text));
+    draft = reviewAdvice(draft, independent, true);
+    if (flags[0].length || flags[1].length) {
+      progress(`TypeScript · Found figures not in the evidence: ${[...new Set(flags.flat())].join(", ")}`);
+      draft += `\n\nFigures not found in the evidence, check them before relying on them: ${[...new Set(flags.flat())].join(", ")}.`;
+    }
+    if (independent && partner) experts.push(FAMILIES[partner.family!]);
+    if (intent !== "verify") draft += "\n\nDanDroid ran this as advice. No changes were applied.";
   }
-  return { text: draft, model: FAMILIES[selected.family!] };
+  return { text: draft, model: experts.join(" + "), plan };
 }

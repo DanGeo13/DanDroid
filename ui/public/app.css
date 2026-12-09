@@ -220,6 +220,8 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .completion .help { margin: 0; }
 .row-detail { padding: .45rem 0; border-bottom: 1px solid var(--panel2); }
 .row-detail summary { cursor: pointer; }
+.levels { margin: .5rem 0; padding-left: 1.25rem; line-height: 1.45; }
+.levels li { margin: .3rem 0; }
 .tool-row { padding: .55rem 0; border-bottom: 1px solid var(--panel2); }
 .tool-row .seg button { font-size: .78rem; }
 

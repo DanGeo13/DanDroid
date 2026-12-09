@@ -1533,9 +1533,11 @@ route("GET", "/api/live-activity/task/:id", async (_req, [id]) => {
 async function policyStatus() {
   const { localOnly } = await import("./policy.ts");
   const { phoneProvider } = await import("./local-first.ts");
-  const { prefs } = await import("./intelligence/lifecycle.ts");
+  const { prefs, status } = await import("./intelligence/lifecycle.ts");
   const a = await import("./activity.ts");
-  return { localOnly: localOnly(), localAvailable: Boolean(phoneProvider()) || prefs().enabled, usage: a.usage(Math.min(60, 7)), labels: a.PROVIDER_LABEL };
+  // Specialists count only once one has passed its test on this phone (they're on by default, but may not exist).
+  const tested = prefs().enabled && !phoneProvider() ? await status().then((st) => st.models.some((m) => m.enabled && m.text), () => false) : false;
+  return { localOnly: localOnly(), localAvailable: Boolean(phoneProvider()) || tested, usage: a.usage(Math.min(60, 7)), labels: a.PROVIDER_LABEL };
 }
 route("GET", "/api/policy", async () => json(await policyStatus()));
 route("PUT", "/api/policy", async (req) => {
