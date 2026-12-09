@@ -39,6 +39,8 @@ import { answerLocally, expertActivity, showActivity } from "./intelligence/assi
 import { prefs as expertPrefs } from "./intelligence/lifecycle.ts";
 import { deterministicRequest, localAnswer } from "./intelligence/routines.ts";
 import { EXTERNAL_REQUEST } from "./intelligence/router.ts";
+import { countUsage, describeTool, endTask, startTask, step as activityStep, update as activityUpdate, currentTask } from "./activity.ts";
+import { BLOCKED_TEXT, PolicyBlocked, checkInference, domainForSource, isLocalProvider, localOnly, providerClass, type Domain } from "./policy.ts";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
@@ -190,7 +192,28 @@ interface TurnMeta {
   saved?: { contextGuru?: number };
   /** A routine or other automatic run (counts against the daily AI budget). */
   source?: "you" | "automation";
+  /** The bot whose live activity shows this call, and whether it is everyday help or coding work (policy.ts). */
+  botId?: string;
+  domain?: Domain;
 }
+
+/** Whether each bot's current turn is everyday help or DanDroid coding work (set per batch in drain). */
+const turnDomain = new Map<string, Domain>();
+
+/** Live activity for a model call: the first call of a task is reading the request, later ones work out the reply. */
+function modelStep(botId: string | undefined, p: ProviderConfig, domain: Domain): string | undefined {
+  if (!botId || !currentTask(botId)) return undefined;
+  const cls = providerClass(p, domain);
+  // Short names: "Local AI" for anything on your own devices, otherwise the service's own name (Claude, ChatGPT…).
+  const name = cls === "local-model" ? "Local AI" : p.label;
+  const first = !seenModel.has(currentTask(botId)!);
+  seenModel.add(currentTask(botId)!);
+  return activityStep(botId, {
+    stage: first ? "understand" : "respond", capability: cls === "local-model" ? "local-model" : cls === "claude-dev" ? "claude-code" : cls === "codex-dev" ? "codex" : "remote-ai",
+    provider: cls, source: name, summary: first ? `Understanding your request · ${name}` : `Working out the reply · ${name}`,
+  });
+}
+const seenModel = new Set<string>();
 const onFlags = () => (Object.keys(FEATURES) as FeatureName[]).filter(feature);
 export const newTurnId = () => `t_${randomBytes(6).toString("hex")}`;
 
@@ -201,6 +224,22 @@ export const newTurnId = () => `t_${randomBytes(6).toString("hex")}`;
  *   → the AI. Every call made with a key is written to the usage ledger (always on, numbers only).
  */
 async function modelTurn(p: ProviderConfig, model: string, system: string, msgs: Msg[], tools: Tool[], signal: AbortSignal, onText: (d: string) => void, kind: TaskKind = taskKind({ hasTools: tools.length > 0 }), meta: TurnMeta = { bot: "-", turnId: newTurnId() }): Promise<ModelTurn> {
+  // Local AI only: an online AI never does everyday work, whichever path asked (policy.ts).
+  checkInference(p, meta.domain ?? "operational");
+  const sid = modelStep(meta.botId, p, meta.domain ?? "operational");
+  // A step counts its own usage; a call outside a chat task is counted here.
+  if (!sid) countUsage(providerClass(p, meta.domain ?? "operational"));
+  try {
+    const turn = await modelTurnInner(p, model, system, msgs, tools, signal, onText, kind, meta);
+    activityUpdate(meta.botId ?? "", sid, { status: "completed" });
+    return turn;
+  } catch (e) {
+    activityUpdate(meta.botId ?? "", sid, { status: signal.aborted ? "cancelled" : "failed", error: errorText(e).slice(0, 200) });
+    throw e;
+  }
+}
+
+async function modelTurnInner(p: ProviderConfig, model: string, system: string, msgs: Msg[], tools: Tool[], signal: AbortSignal, onText: (d: string) => void, kind: TaskKind, meta: TurnMeta): Promise<ModelTurn> {
   const specs = tools.map((t) => t.spec);
   const flags = onFlags();
   const reuse = feature("mastra.responseCache");
@@ -255,6 +294,8 @@ export async function writeDraft(botId: string, prompt: string, systemOverride?:
   const signal = AbortSignal.timeout(90_000);
   const system = systemOverride ?? "Write drafts using only the provided material. Never open files, use tools, or take actions.";
   if (p.kind === "subscription") {
+    checkInference(p, "operational");
+    countUsage(providerClass(p, "operational"));
     let text = "";
     for await (const event of runCli(p, { prompt, model, mcpUrl: "http://127.0.0.1:1/none", mcpToken: "-", systemPrompt: system }, signal)) {
       if (event.kind === "text") text += event.text ?? "";
@@ -311,6 +352,12 @@ async function drain(botId: string) {
       }
       tags = batch.map((b) => b.tag).filter((t): t is string => Boolean(t));
       currentTags.set(botId, tags);
+      // Live activity: one task per batch, ended below with what really happened (activity.ts).
+      const domain = domainForSource(batch[0]?.source);
+      turnDomain.set(botId, domain);
+      const task = startTask(botId, batch.map((b) => b.raw ?? b.text).join(" "));
+      const taskStart = task.at;
+      let outcome: "completed" | "failed" | "blocked" = "completed";
       if (expertPrefs().enabled || expertActivity(botId)) showActivity(botId, null);
       for (const l of turnStartListeners) {
         try {
@@ -322,6 +369,17 @@ async function drain(botId: string) {
       try {
         if (expertPrefs().enabled && batch.every((b) => b.source === "you")) {
           await runSpecialistTurn(bot, batch, ctl.signal);
+        } else if (localOnly() && domain === "operational") {
+          // Local AI only: the phone's own AI answers, or nobody does. No online backup is tried.
+          const own = resolveProvider(bot);
+          // The bot's own AI and backups that run on your devices, then any other AI you've set up on them.
+          const local = [phoneProvider(), ...chainFor(own), ...settings().providers.filter((x) => x.enabled)].filter((x): x is ProviderConfig => Boolean(x) && isLocalProvider(x!));
+          const chain = local.filter((x, i) => local.findIndex((y) => y.id === x.id) === i);
+          if (!chain.length) {
+            checkInference(own, "operational"); // counts the refusal and throws for an online AI
+            throw new PolicyBlocked(BLOCKED_TEXT);
+          }
+          await runWithBackups(bot, chain, batch, ctl.signal);
         } else {
           const own = resolveProvider(bot);
           if (!(await tryPhoneFirst(bot, own, batch, ctl.signal))) await runWithBackups(bot, chainFor(own), batch, ctl.signal);
@@ -335,13 +393,22 @@ async function drain(botId: string) {
         }
         lastReply.set(botId, errorText(e));
         lastFailed.add(botId);
-        void noteFailure(providerOf(bot), errorText(e)).catch(() => {});
+        outcome = e instanceof PolicyBlocked ? "blocked" : "failed";
+        if (e instanceof PolicyBlocked) activityStep(botId, { stage: "approval", capability: "security", status: "input", summary: "Needs you: Local AI only is on and the on-phone AI isn't available" });
+        else void noteFailure(providerOf(bot), errorText(e)).catch(() => {});
+      }
+      if (lastFailed.has(botId) && outcome === "completed") outcome = "failed";
+      {
+        const last = messages(botId, undefined, 5).filter((m) => m.role === "assistant" && m.at >= taskStart).at(-1);
+        endTask(botId, ctl.signal.aborted ? "cancelled" : outcome, last?.id);
       }
       if (ctl.signal.aborted) break;
       announceEnd(botId, lastReply.get(botId) ?? "", { tags, failed: lastFailed.has(botId), aborted: false, provider: lastReport.get(botId) });
       tags = [];
     }
   } finally {
+    if (currentTask(botId)) endTask(botId, "cancelled");
+    turnDomain.delete(botId);
     currentTags.delete(botId);
     if (ctl.signal.aborted && tags.length) announceEnd(botId, lastReply.get(botId) ?? "", { tags, failed: true, aborted: true });
     running.delete(botId);
@@ -390,6 +457,7 @@ function handoff(botId: string): string {
 /** Says why the bot changed AI: the failed try's empty bubble becomes the note. */
 function announceSwitch(bot: Bot, st: Attempt, from: ProviderConfig, to: ProviderConfig, f: Failure) {
   const text = switchNote(from.label, to.label, f);
+  activityStep(bot.id, { stage: "recover", capability: "remote-ai", status: "retrying", summary: `${from.label} didn't answer, so trying ${to.label}`, retries: 1 });
   if (st.bubble) {
     patchMessage(bot.id, st.bubble, { role: "note", text, status: "done" } as Partial<ChatMessage>);
     emit("message.updated", { botId: bot.id, messageId: st.bubble });
@@ -519,7 +587,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
       text += d;
       st.visible = true;
       emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
-    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId ? "automation" : "you" });
+    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
     try {
       let trimmed = false;
       for (;;) {
@@ -590,7 +658,9 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
   const tool = tools.find((t) => t.spec.name === call.name);
   const card = addMessage(bot.id, { role: "tool", text: "", tool: { name: call.name, input: call.input, status: "running" } });
   emit("message", { botId: bot.id, message: card });
+  const sid = toolStep(bot.id, call.name, call.input);
   const finish = (result: string, isError: boolean, status: "done" | "denied") => {
+    toolDone(bot.id, sid, isError, status === "denied", result);
     patchMessage(bot.id, card.id, { tool: { name: call.name, input: call.input, result: clip(result, 4000), isError, status } });
     emit("message.updated", { botId: bot.id, messageId: card.id });
   };
@@ -618,6 +688,15 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
     finish(errorText(e), true, "done");
     return { type: "tool_result", toolUseId: call.id, content: errorText(e), isError: true };
   }
+}
+
+/** Live activity for a tool call: what it is, in plain words, with its real source (activity.ts describeTool). */
+function toolStep(botId: string, name: string, input: unknown): string | undefined {
+  const d = describeTool(name, input && typeof input === "object" ? (input as Record<string, unknown>) : {});
+  return activityStep(botId, { stage: d.stage, capability: d.capability, provider: d.provider, source: d.source, summary: d.summary });
+}
+function toolDone(botId: string, sid: string | undefined, isError: boolean, denied: boolean, result: string) {
+  activityUpdate(botId, sid, denied ? { status: "blocked" } : isError ? { status: "failed", error: clip(result.replace(/\s+/g, " "), 160) } : { status: "completed" });
 }
 
 function noteDone(botId: string, name: string, result: string) {
@@ -663,6 +742,20 @@ function saveSession(botId: string, subId: string, primary: boolean, session: st
 }
 
 async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = [], o: { foreign?: boolean; st?: Attempt; exclude?: string[] } = {}) {
+  checkInference(p, turnDomain.get(bot.id) ?? "operational");
+  const cliStep = modelStep(bot.id, p, turnDomain.get(bot.id) ?? "operational");
+  if (!cliStep) countUsage(providerClass(p, turnDomain.get(bot.id) ?? "operational"));
+  const toolSteps = new Map<string, string | undefined>();
+  try {
+    await runCliTurnInner(bot, p, text, signal, attachments, o, toolSteps);
+    activityUpdate(bot.id, cliStep, { status: "completed" });
+  } catch (e) {
+    activityUpdate(bot.id, cliStep, { status: signal.aborted ? "cancelled" : "failed", error: errorText(e).slice(0, 200) });
+    throw e;
+  }
+}
+
+async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[], o: { foreign?: boolean; st?: Attempt; exclude?: string[] }, toolSteps: Map<string, string | undefined>) {
   // On the phone the program reaches DanDroid locally; a computer reaches it over Tailscale.
   const onPhone = p.runOn !== "computer" && isSignedIn(p.subId!);
   const mcpBase = onPhone || !settings().tailscale.enabled ? `http://127.0.0.1:${config.port}` : `http://${settings().tailscale.hostname}`;
@@ -730,6 +823,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
     } else if (ev.kind === "tool") {
       const m = addMessage(bot.id, { role: "tool", text: "", tool: { name: ev.name ?? "tool", input: ev.input, status: "running" } });
       if (ev.toolId) toolMsgs.set(ev.toolId, m.id);
+      if (ev.toolId) toolSteps.set(ev.toolId, toolStep(bot.id, ev.name ?? "tool", ev.input));
       emit("message", { botId: bot.id, message: m });
     } else if (ev.kind === "tool_result" && ev.toolId && toolMsgs.has(ev.toolId)) {
       // Show what really happened (a refusal shows as one, not as a tick).
@@ -739,6 +833,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
       const refused = Boolean(ev.isError) && /permission|not allowed|denied|declined|haven't granted|blocked/i.test(ev.text ?? "");
       patchMessage(bot.id, mid, { tool: { ...(cur?.tool ?? { name: "tool" }), result: clip(ev.text ?? "", 2000), isError: Boolean(ev.isError), status: refused ? "denied" : "done" } as any });
       if (!ev.isError && !refused) noteDone(bot.id, cur?.tool?.name ?? "tool", ev.text ?? "");
+      toolDone(bot.id, toolSteps.get(ev.toolId), Boolean(ev.isError), refused, ev.text ?? "");
       emit("message.updated", { botId: bot.id, messageId: mid });
     } else if (ev.kind === "error") throw new Error(ev.text);
   }
@@ -786,11 +881,13 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
 }
 
 /** A new external session accepts only the supplied task. */
-export async function isolatedSubscription(subId: "claude" | "chatgpt", prompt: string, system: string, signal: AbortSignal, advisoryOnly = true) {
+export async function isolatedSubscription(subId: "claude" | "chatgpt", prompt: string, system: string, signal: AbortSignal, advisoryOnly = true, purpose: "review" | "development" | "operational" = "review") {
   const p = settings().providers.find((candidate) => candidate.kind === "subscription" && candidate.subId === subId && candidate.enabled);
   if (!p || advisoryOnly && (p.runOn === "computer" || !isSignedIn(subId)) || !advisoryOnly && !isSignedIn(subId) && !p.computerUrl) {
     throw new Error(advisoryOnly ? "Sign in to the reviewer on this phone in Settings → AI first." : "Sign in to the selected subscription in Settings → AI first.");
   }
+  checkInference(p, purpose === "operational" ? "operational" : "development");
+  countUsage(purpose === "operational" ? "remote-ai" : purpose === "review" ? (subId === "chatgpt" ? "codex-review" : "claude-review") : (subId === "chatgpt" ? "codex-dev" : "claude-dev"));
   const provider = advisoryOnly ? { ...p, computerUrl: undefined } : p;
   let text = "";
   for await (const event of runCli(provider, { prompt, model: p.defaultModel, mcpUrl: "http://127.0.0.1:1/none", mcpToken: "-", systemPrompt: system, advisoryOnly }, signal)) {
@@ -828,7 +925,7 @@ async function runSpecialistTurn(bot: Bot, batch: Queued[], signal: AbortSignal)
       try {
         signal.throwIfAborted();
         const result = await isolatedSubscription(name === "Claude Code" ? "claude" : "chatgpt", request,
-          "Respond to the person's supplied request. Do not retrieve DanDroid data or execute actions on the person's behalf.", ctl.signal, false);
+          "Respond to the person's supplied request. Do not retrieve DanDroid data or execute actions on the person's behalf.", ctl.signal, false, "operational");
         ({ text, provider: p, model } = result);
       } finally {
         timeout.removeEventListener("abort", stop);
@@ -990,7 +1087,7 @@ async function tryPhoneFirst(bot: Bot, own: ProviderConfig, batch: Queued[], sig
   };
   const finish = (escalated?: string) => logDecision({ bot: bot.name, local: true, reason: r.reason, ms: Date.now() - started, ...(escalated ? { escalated } : {}) });
   try {
-    const turn = await modelTurn(p, p.defaultModel, system, [...hist, { role: "user", content: [{ type: "text", text: prompt }] }], [], ctl.signal, onText, taskKind({ hasTools: false }), { bot: bot.name, turnId: newTurnId(), source: source === "routine" ? "automation" : "you" });
+    const turn = await modelTurn(p, p.defaultModel, system, [...hist, { role: "user", content: [{ type: "text", text: prompt }] }], [], ctl.signal, onText, taskKind({ hasTools: false }), { bot: bot.name, turnId: newTurnId(), source: source === "routine" ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
     const text = (turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("") || full).replace(new RegExp(`\\s*${ESCALATE}\\W*$`), "").trim();
     if (!bubble && (isEscalation(full) || !text)) {
       finish(isEscalation(full) ? "the phone model passed it on" : "the phone model gave no answer");

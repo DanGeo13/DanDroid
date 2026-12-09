@@ -1518,3 +1518,28 @@ export function startServer() {
   server.listen(config.port, "127.0.0.1");
   return server;
 }
+
+// ---------------- Live activity and who did the work (activity.ts, policy.ts) ----------------
+route("GET", "/api/live-activity", async (req) => {
+  const a = await import("./activity.ts");
+  const botId = req.query.get("botId") ?? "";
+  return json(a.tasksFor(botId, Math.min(60, Math.max(1, Number(req.query.get("limit") ?? 20) || 20))));
+});
+route("GET", "/api/live-activity/task/:id", async (_req, [id]) => {
+  const t = (await import("./activity.ts")).getTask(id);
+  if (!t) throw new HttpError(404, "That task is no longer kept.");
+  return json(t);
+});
+async function policyStatus() {
+  const { localOnly } = await import("./policy.ts");
+  const { phoneProvider } = await import("./local-first.ts");
+  const { prefs } = await import("./intelligence/lifecycle.ts");
+  const a = await import("./activity.ts");
+  return { localOnly: localOnly(), localAvailable: Boolean(phoneProvider()) || prefs().enabled, usage: a.usage(Math.min(60, 7)), labels: a.PROVIDER_LABEL };
+}
+route("GET", "/api/policy", async () => json(await policyStatus()));
+route("PUT", "/api/policy", async (req) => {
+  const b = req.body ?? {};
+  if (typeof b.localOnly === "boolean") updateSettings((s) => void (s.policy = { ...(s.policy ?? {}), localOnly: b.localOnly }));
+  return json(await policyStatus());
+});

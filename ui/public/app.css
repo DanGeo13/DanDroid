@@ -626,3 +626,40 @@ html, body { overflow: hidden; }
 }
 .topbar h1, .topbar h1 > span { min-width: 0; }
 .topbar .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Chat scrolling (follow.ts). The list's content sits in .msg-list so its size can be watched; the scroller itself
+   stays above the composer, so nothing new is ever hidden behind it. The browser's own scroll anchoring is off here:
+   follow.ts decides when to stay at the end, and the two fighting caused jumps. */
+.messages { overflow-anchor: none; overscroll-behavior: contain; }
+.msg-list { display: flex; flex-direction: column; gap: .35rem; }
+.msg-list > * { flex-shrink: 0; }
+.to-live { position: sticky; bottom: .6rem; align-self: center; margin-top: -3rem; z-index: 2; display: inline-flex; align-items: center; gap: .45rem; min-height: 3rem; padding: 0 1.1rem; border: 0; border-radius: 1.5rem; background: #0b0b0b; color: #fff; box-shadow: 0 0 0 2px #ffcc00; font: inherit; font-size: .95rem; font-weight: 600; }
+.to-live .picto { width: 1.2rem; height: 1.2rem; }
+
+/* Live activity (activity.tsx): the real steps of the current request, each in a black sign square with its source. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.act { align-self: stretch; max-width: min(42rem, 100%); }
+.act.live { background: var(--theirs); box-shadow: inset 0 0 0 1px var(--line); border-radius: .6rem; border-bottom-left-radius: .15rem; padding: .35rem .55rem; }
+.act-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.act-step { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; padding: .2rem 0; }
+.act-step + .act-step { border-top: 1px solid var(--line); }
+.act-ico { flex: none; width: 2rem; height: 2rem; border-radius: .3rem; background: #0b0b0b; color: #fff; display: grid; place-items: center; }
+.act-ico .picto { width: 1.25rem; height: 1.25rem; }
+.act-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.act-summary { font-size: .95rem; line-height: 1.3; overflow-wrap: anywhere; }
+.act-sub { font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
+.act-consider { display: block; }
+.act-step.completed .act-summary, .act-step.cancelled .act-summary { color: var(--muted); }
+.act-step.failed .act-sub { color: var(--danger); }
+.act-mark { flex: none; width: 1.5rem; height: 1.5rem; display: grid; place-items: center; }
+.act-mark .picto { width: 1.1rem; height: 1.1rem; }
+.act-mark.done { color: var(--ok); }
+.act-mark.bad { color: var(--danger); }
+.act-mark.ask { color: var(--warn); }
+.act-mark.live i { width: .55rem; height: .55rem; border-radius: 50%; background: var(--text); animation: pulse 1.2s var(--ease-out) infinite; }
+.act-more, .act-toggle { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .85rem; min-height: 3rem; padding: 0 .2rem; text-align: left; text-decoration: underline; text-underline-offset: .2em; }
+.act.done-task { margin-top: .15rem; }
+.act.done-task .act-list { background: var(--panel2); border-radius: var(--radius); padding: .2rem .55rem; }
+.act-who { margin: 0 0 .35rem; font-size: .85rem; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .act-mark.live i { animation: none; } }
+.warn-text { color: var(--warn); }

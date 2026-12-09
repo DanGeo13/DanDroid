@@ -1,4 +1,5 @@
 import { emit } from "../events.ts";
+import { step as activityStep, update as activityUpdate } from "../activity.ts";
 import type { Block, ModelTurn, Msg, ToolSpec } from "../types.ts";
 import { discover, onExpert, phone, prefs, type Expert } from "./lifecycle.ts";
 import { classifyExpert, FAMILIES, rankExperts, reviewRequired, ROUTES, type Intent } from "./router.ts";
@@ -6,10 +7,34 @@ import { reviewAdvice, WorldState, type Handover } from "./world.ts";
 
 const activity = new Map<string, string>();
 export const expertActivity = (id: string) => activity.get(id);
+const lastStep = new Map<string, string | undefined>();
+/**
+ * The specialist's progress line. It is also a live-activity step (activity.ts): each new line finishes the previous
+ * one, so the stream lists what the specialists really did, in order.
+ */
 export function showActivity(id: string, text: string | null) {
   if (text === null) activity.delete(id);
   else activity.set(id, text);
   emit("expert.activity", { botId: id, text });
+  const previous = lastStep.get(id);
+  if (text === null) {
+    lastStep.delete(id);
+    return;
+  }
+  const failed = /needs attention/i.test(text);
+  const stopped = /^Stopped\.?$/.test(text);
+  activityUpdate(id, previous, { status: failed ? "failed" : stopped ? "cancelled" : "completed" });
+  // Finished, or a lookup (the tool call records its own step, with its real source).
+  if (failed || stopped || /Completed$|Reply ready$|Retrieving information/.test(text)) return void lastStep.delete(id);
+  const [who, what] = text.includes(" · ") ? text.split(" · ") : [undefined, text];
+  const typescript = who === "TypeScript";
+  const external = who === "Codex" || who === "Claude Code";
+  lastStep.set(id, activityStep(id, {
+    stage: /verif|review/i.test(text) ? "verify" : typescript ? "typescript" : /Retrieving information/.test(text) ? "sources" : /Checking available/.test(text) ? "capabilities" : /Trying another/.test(text) ? "recover" : "understand",
+    capability: typescript ? "skill" : external ? (who === "Codex" ? "codex" : "claude-code") : /verif|review/i.test(text) ? "verify" : "local-model",
+    provider: typescript ? "typescript" : external ? "remote-ai" : who ? "local-model" : undefined,
+    source: who, summary: what ?? text,
+  }));
 }
 
 const coreSources = ["playbook_read", "chat_search", "chat_read", "memory_recall", "resource_search", "file_read"];

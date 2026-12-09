@@ -73,6 +73,31 @@ function PhoneFirst() {
   );
 }
 
+/** Local AI only (engine policy.ts): everyday help never goes to an online AI. Coding work on DanDroid still can. */
+function LocalOnly() {
+  const [st, reload] = useLoad<any>("policy");
+  if (!st) return null;
+  const save = (localOnly: boolean) => run(async () => (await api("policy", { method: "PUT", body: { localOnly } }), reload()))();
+  const u = st.usage ?? {};
+  const online = (u["remote-ai"] ?? 0) as number;
+  const local = ((u["local-model"] ?? 0) + (u.typescript ?? 0) + (u.native ?? 0)) as number;
+  const coding = ((u["codex-dev"] ?? 0) + (u["claude-dev"] ?? 0) + (u["codex-review"] ?? 0) + (u["claude-review"] ?? 0)) as number;
+  return (
+    <>
+      <label class="toggle" style={{ alignItems: "flex-start" }}>
+        <span>
+          Local AI only
+          <br />
+          <span class="help">Everyday help (chats, automations, drafts) uses only the on-phone AI and DanDroid's own code. Nothing goes to Claude, ChatGPT or another online AI, and nothing quietly falls back to one. Building and checking DanDroid's own code can still use Claude Code or Codex.</span>
+        </span>
+        <input type="checkbox" checked={st.localOnly} onChange={() => save(!st.localOnly)} />
+      </label>
+      {st.localOnly && !st.localAvailable ? <p class="help warn-text">The on-phone AI isn't set up, so bots can't answer yet. Set it up under On-phone AI below, or switch this off.</p> : null}
+      <div class="kv"><span>Last 7 days</span><strong>{local} on the phone · {online} online AI · {coding} coding{u.blocked ? ` · ${u.blocked} stopped` : ""}</strong></div>
+    </>
+  );
+}
+
 /** One conversation across AIs and bots (engine shared-context.ts). */
 function SharedContext() {
   const [st, reload] = useLoad<any>("shared-context");
@@ -116,6 +141,7 @@ function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
       <h2>On-phone AI model</h2>
       <p class="help">A free, private model that runs on this phone, even offline. Nothing you ask leaves the phone. It's slower and less clever than Claude or ChatGPT, and uses a few GB of memory while it runs. Download on Wi-Fi.</p>
       <PhoneFirst />
+      <LocalOnly />
       {!st.available ? (
         <p class="muted">{st.error ?? "Update the DanDroid app to get the on-phone model."}</p>
       ) : (
