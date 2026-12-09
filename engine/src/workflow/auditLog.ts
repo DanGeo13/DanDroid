@@ -1,5 +1,6 @@
 import { collection } from "../store.ts";
 import { clip, id, now } from "../util.ts";
+import type { predictWorkflowStep, checkWorkflowEffect } from "./prediction.ts";
 import { CREDENTIAL_WORDS } from "./permissions.ts";
 
 /**
@@ -8,7 +9,7 @@ import { CREDENTIAL_WORDS } from "./permissions.ts";
  * whose name looks like a password, code, cookie or token is hidden. Sign-in steps record only
  * time, site, workflowId, userApproved and loginSucceeded.
  */
-export type ApprovedBy = "auto" | "person" | "denied" | "blocked" | "skipped" | "failed";
+export type ApprovedBy = "auto" | "person" | "denied" | "blocked" | "skipped" | "failed" | "planned";
 export interface AuditEntry {
   id: string;
   time: string;
@@ -19,6 +20,8 @@ export interface AuditEntry {
   input: string;
   output: string;
   approvedBy: ApprovedBy;
+  prediction?: ReturnType<typeof predictWorkflowStep>;
+  verification?: ReturnType<typeof checkWorkflowEffect>;
 }
 
 const log = collection<AuditEntry[]>("wf-audit", []);
@@ -31,7 +34,7 @@ function redact(v: unknown, depth = 0): unknown {
 }
 const show = (v: unknown) => (v === undefined ? "" : clip(JSON.stringify(redact(v)) ?? "", 500));
 
-export function audit(e: { goalId: string; runId: string; step: string; tool: string; input?: unknown; output?: unknown; approvedBy: ApprovedBy }): AuditEntry {
+export function audit(e: { goalId: string; runId: string; step: string; tool: string; input?: unknown; output?: unknown; approvedBy: ApprovedBy; prediction?: AuditEntry["prediction"]; verification?: AuditEntry["verification"] }): AuditEntry {
   let input = e.input;
   let output = e.output;
   if (e.tool === "openLoggedInSite") {
@@ -40,7 +43,7 @@ export function audit(e: { goalId: string; runId: string; step: string; tool: st
     input = { site: (o.site ?? String((e.input as any)?.url ?? "").replace(/^https?:\/\//, "").split("/")[0]).replace(/^www\./, "") };
     output = { workflowId: e.goalId, userApproved: e.approvedBy === "person", loginSucceeded: o.loginSucceeded ?? null };
   }
-  const entry: AuditEntry = { id: id("aud"), time: now(), goalId: e.goalId, runId: e.runId, step: e.step, tool: e.tool, input: show(input), output: show(output), approvedBy: e.approvedBy };
+  const entry: AuditEntry = { id: id("aud"), time: now(), goalId: e.goalId, runId: e.runId, step: e.step, tool: e.tool, input: show(input), output: show(output), approvedBy: e.approvedBy, prediction: e.prediction, verification: e.verification };
   log.update((all) => {
     all.push(entry);
     if (all.length > 2000) all.splice(0, all.length - 2000);

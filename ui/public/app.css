@@ -98,6 +98,10 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .banner { margin: .5rem .8rem; padding: .7rem .9rem; border-radius: var(--radius); background: color-mix(in srgb, var(--warn) 16%, transparent); font-size: .88rem; display: flex; gap: .5rem; align-items: center; border: 0; width: calc(100% - 1.6rem); text-align: left; color: var(--text); }
 @keyframes pulse { 50% { opacity: .35; } }
 
+.expert-activity { flex: none; padding: .35rem .8rem; background: var(--panel); border-bottom: 1px solid var(--panel2); font-size: .88rem; }
+.expert-file { overflow-wrap: anywhere; }
+.expert-file select { max-width: 100%; }
+.expert-file summary { min-height: 3rem; display: list-item; align-content: center; }
 .messages { flex: 1; overflow-y: auto; padding: .9rem .8rem 1rem; display: flex; flex-direction: column; gap: .35rem; }
 .day { align-self: center; font-size: .72rem; color: var(--muted); background: var(--panel2); padding: .15rem .6rem; border-radius: .3rem; margin: .5rem 0; }
 .msg { display: flex; flex-direction: column; max-width: min(42rem, 86%); }

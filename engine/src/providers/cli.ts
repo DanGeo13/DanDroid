@@ -26,6 +26,8 @@ export interface CliRun {
   mcpUrl: string;
   mcpToken: string;
   systemPrompt: string;
+  /** Supervision uses a fresh session with CLI tools and DanDroid connectors disabled. */
+  advisoryOnly?: boolean;
   /** Relative paths (in the work folder) of pictures, given to Codex as images. */
   images?: string[];
   /** For a computer: the attached files themselves (the companion saves them). */
@@ -66,6 +68,19 @@ export function cliPermission(toolName: string): "allow" | "ask" {
 }
 
 export function cliArgs(run: CliRun): string[] {
+  if (run.advisoryOnly) {
+    if (run.engine === "claude") {
+      const args = ["-p", run.prompt, "--output-format", "stream-json", "--verbose", "--tools", "",
+        "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--append-system-prompt", run.systemPrompt];
+      if (run.model && run.model !== "default") args.push("--model", run.model);
+      return args;
+    }
+    const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
+      "--disable", "apps", "--disable", "shell_tool", "-c", "mcp_servers={}", "-c", 'web_search="disabled"'];
+    if (run.model && run.model !== "default") args.push("-m", run.model);
+    args.push(`${run.systemPrompt}\n\n${run.prompt}`);
+    return args;
+  }
   if (run.engine === "claude") {
     const mcp = JSON.stringify({ mcpServers: { mausdroid: { type: "http", url: run.mcpUrl, headers: { authorization: `Bearer ${run.mcpToken}` } } } });
     const args = ["-p", run.prompt, "--output-format", "stream-json", "--verbose", "--mcp-config", mcp,

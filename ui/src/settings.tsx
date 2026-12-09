@@ -41,6 +41,8 @@ function useLoad<T>(path: string, deps: unknown[] = []): [T | null, () => void, 
   return [data, load, err];
 }
 
+const ExpertSettings = lazyScreen(() => import("./expert-settings.tsx").then((m) => m.ExpertSettings));
+
 // ---------------- AI ----------------
 /** Phone model first: the on-phone model answers by default; the bot's own AI takes over when needed. */
 function PhoneFirst() {
@@ -217,7 +219,7 @@ function DecisionIntelligence() {
     // Android's folder picker answers here with the chosen folder (a content:// tree link).
     (window as any).mausdroidFolderPicked = (uri: string | null, error: string | null) => {
       if (error) return alert(error);
-      if (uri) run(async () => (await api("local-model/folder", { method: "PUT", body: { tree: uri } }), reloadFolder()), "Folder chosen")();
+      if (uri) run(async () => (await api("local-model/folder", { method: "PUT", body: { tree: uri } }), reloadFolder(), window.dispatchEvent(new Event("dandroid-model-folder"))), "Folder chosen")();
     };
     return () => {
       clearInterval(t);
@@ -671,6 +673,7 @@ function AiTab({ bots }: { bots: Bot[] }) {
         <h2>One conversation</h2>
         <SharedContext />
       </div>
+      <ExpertSettings />
       <OnPhoneModel reloadSettings={reload} />
       <DecisionIntelligence />
       <h2 style={{ fontSize: "1rem", margin: "1.2rem 0 .3rem" }}>Other models</h2>

@@ -12,7 +12,8 @@ import { ScreenHeader } from "./nav/header.tsx";
 
 type Preview = { trigger: string; steps: string[]; sentence: string; permissions: string[] };
 type Draft = { id: string; goal: string; json: any; errors: string[]; preview: Preview | null; proposedTools: { name: string; purpose: string }[]; baseVersion?: number; diff?: { added: string[]; removed: string[]; changed: string[]; triggerChanged: boolean }; cached: boolean };
-type Wf = { id: string; name: string; enabled: boolean; activeVersion: number; preview: Preview | null; lastRun: { status: string; summary?: string; at: string } | null };
+type Supervision = { completed: number; suspended: boolean; reviewRun?: string; latest?: { provider: "claude" | "chatgpt"; status: "passed" | "needs-attention" } };
+type Wf = { supervision?: Supervision | null; id: string; name: string; enabled: boolean; activeVersion: number; preview: Preview | null; lastRun: { status: string; summary?: string; at: string } | null };
 type Waiting = { id: string; title: string; detail: string; kind: "approve" | "confirm"; options?: string[] };
 type Goals = { workflows: Wf[]; drafts: Draft[]; proposedTools: { id: string; name: string; purpose: string; fromGoal: string; status: string }[]; waiting: Waiting[]; ai: { calls: number; cacheHits: number } };
 
@@ -49,10 +50,53 @@ function DraftCard({ d, reload }: { d: Draft; reload: () => void }) {
       <button class="btn secondary small" onClick={() => setShowJson(!showJson)}>{showJson ? "Hide" : "Show"} workflow JSON</button>
       {showJson ? <pre style={{ whiteSpace: "pre-wrap", fontSize: "12px" }}>{JSON.stringify(d.json, null, 2)}</pre> : null}
       <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
-        <button class="btn" disabled={!!d.errors.length || !d.json} onClick={() => void api(`goals/drafts/${d.id}/approve`, { method: "POST" }).then(() => (toast("Approved: it runs by itself now"), reload())).catch(fail)}>Approve</button>
+        <button class="btn" disabled={!!d.errors.length || !d.json} onClick={() => void api(`goals/drafts/${d.id}/approve`, { method: "POST" }).then(() => (toast("Workflow approved"), reload())).catch(fail)}>Approve</button>
         <button class="btn secondary" onClick={() => void api(`goals/drafts/${d.id}`, { method: "DELETE" }).then(reload).catch(fail)}>Discard</button>
       </div>
     </div>
+  );
+}
+
+function WorkflowSupervision({ workflow, reload }: { workflow: Wf; reload: () => void }) {
+  const [reviewer, setReviewer] = useState<"claude" | "chatgpt">("chatgpt");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+  const state = workflow.supervision;
+  const task = async (operation: "review" | "report-failure" | "investigate", body: object) => {
+    setBusy(true);
+    setResult("");
+    try {
+      const reply = await api(`goals/${workflow.id}/${operation}`, { body });
+      setResult(reply.summary ?? reply.diagnosis ?? "Workflow suspended. You can now request an independent investigation.");
+      reload();
+    } catch (e) {
+      setResult((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details class="row-detail">
+      <summary>{state?.suspended ? "Workflow suspended" : state ? `${state.completed} of 5 supervised runs reviewed` : "Report a workflow failure"}</summary>
+      {state && (state.suspended || state.completed < 5) ? <>
+        <p class="help">{state.suspended ? "Automatic runs are paused until a repair is approved and reviewed." : "Run the workflow with supervision and review five successful runs to enable automatic execution."}</p>
+        <label class="field">Reviewer
+          <select value={reviewer} disabled={busy} onChange={(e) => setReviewer(e.currentTarget.value as "claude" | "chatgpt")}>
+            <option value="chatgpt">Codex</option><option value="claude">Claude Code</option>
+          </select>
+        </label>
+        <p class="help">A review sends tool names, data types and step outcomes to your chosen subscription.</p>
+        {state.latest ? <p class="help">{state.latest.provider === "claude" ? "Claude Code" : "Codex"} · Last review {state.latest.status === "passed" ? "passed" : "needs attention"}</p> : null}
+        {state.reviewRun && !state.suspended ? <button class="btn" disabled={busy} onClick={() => task("review", { run: state.reviewRun, provider: reviewer })}>
+          {busy ? "Reviewing…" : "Review successful run"}
+        </button> : null}
+        {state.suspended ? <button class="btn" disabled={busy} onClick={() => task("investigate", { provider: reviewer })}>
+          {busy ? "Investigating…" : "Investigate and prepare repair"}
+        </button> : null}
+      </> : null}
+      {!state?.suspended ? <button class="btn secondary" disabled={busy} onClick={() => task("report-failure", {})}>Report failure and pause</button> : null}
+      {result ? <p class="help" role="status">{result}</p> : null}
+    </details>
   );
 }
 
@@ -84,7 +128,7 @@ export function Goals({ onBack, openActivity, openAutomations }: { onBack: () =>
           <h2>New goal</h2>
           <textarea rows={3} value={goal} maxLength={500} onInput={(e) => setGoal((e.target as HTMLTextAreaElement).value)} placeholder="e.g. When I get a flight email, build a trip checklist" aria-label="Goal" />
           <button class="btn" disabled={busy || goal.trim().length < 5} onClick={() => void create()}>{busy ? "Writing it…" : "Create workflow"}</button>
-          <p class="muted">DanDroid's AI writes the workflow once. After you approve it, it runs with no AI.</p>
+          <p class="muted">DanDroid's AI writes the workflow once. DanDroid runs the approved steps using TypeScript.</p>
         </section>
         {!data ? <p class="muted" role="status">Loading…</p> : (
           <>
@@ -123,11 +167,12 @@ export function Goals({ onBack, openActivity, openAutomations }: { onBack: () =>
                   {w.preview ? <p class="muted">{w.preview.sentence}</p> : null}
                   {w.lastRun ? <p class="muted">Last run: {w.lastRun.summary ?? w.lastRun.status}</p> : null}
                   <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                    <button class="btn small" onClick={() => act(api(`goals/${w.id}/run`, { method: "POST" }))}>Run now</button>
-                    <button class="btn secondary small" onClick={() => act(api(`goals/${w.id}`, { method: "PUT", body: { enabled: !w.enabled } }))}>{w.enabled ? "Pause" : "Resume"}</button>
+                    <button class="btn small" disabled={w.supervision?.suspended} onClick={() => act(api(`goals/${w.id}/run`, { method: "POST" }))}>{w.supervision && w.supervision.completed < 5 ? "Run with supervision" : "Run now"}</button>
+                    <button class="btn secondary small" disabled={w.supervision?.suspended} onClick={() => act(api(`goals/${w.id}`, { method: "PUT", body: { enabled: !w.enabled } }))}>{w.enabled ? "Pause" : "Resume"}</button>
                     <button class="btn secondary small" onClick={() => setChanging({ id: w.id, text: "" })}>Change</button>
                     <button class="btn secondary small" onClick={() => confirm(`Delete ${w.name}?`) && act(api(`goals/${w.id}`, { method: "DELETE" }))}>Delete</button>
                   </div>
+                  <WorkflowSupervision workflow={w} reload={load} />
                   {changing?.id === w.id ? (
                     <div style={{ marginTop: "8px" }}>
                       <textarea rows={2} value={changing.text} maxLength={500} onInput={(e) => setChanging({ id: w.id, text: (e.target as HTMLTextAreaElement).value })} placeholder="What should change?" aria-label="Change" />
@@ -160,7 +205,7 @@ export function Goals({ onBack, openActivity, openAutomations }: { onBack: () =>
   );
 }
 
-type Activity = { audit: { id: string; time: string; goalId: string; step: string; tool: string; input: string; output: string; approvedBy: string }[]; facts: { id: string; category: string; text: string }[]; summaries: { id: string; text: string }[] };
+type Activity = { audit: { id: string; time: string; goalId: string; step: string; tool: string; input: string; output: string; approvedBy: string; prediction?: { expectedState: string; recovery: string }; verification?: string }[]; facts: { id: string; category: string; text: string }[]; summaries: { id: string; text: string }[] };
 
 export function ActivityLog({ onBack }: { onBack: () => void }) {
   const [data, setData] = useState<Activity | null>(null);
@@ -183,6 +228,8 @@ export function ActivityLog({ onBack }: { onBack: () => void }) {
                     <strong>{a.goalId} · {a.step} · {a.tool}</strong>
                     <small>{when(a.time)} · {a.approvedBy === "person" ? "approved by you" : a.approvedBy === "auto" ? "automatic" : a.approvedBy}</small>
                     <small>{a.output}</small>
+                    {a.prediction ? <small>Expected outcome · {a.prediction.expectedState}</small> : null}
+                    {a.verification ? <small>Outcome check · {a.verification}{a.verification === "mismatch" ? ` · ${a.prediction?.recovery ?? ""}` : ""}</small> : null}
                   </div>
                 </div>
               ))}

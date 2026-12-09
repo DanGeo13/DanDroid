@@ -3,8 +3,8 @@ import { clip, errorText, htmlToText, now } from "../util.ts";
 import { nextOccurrence, type Schedule } from "../schedule.ts";
 import { listBots } from "../bots.ts";
 import { requestNeed } from "../approvals.ts";
-import { listWorkflows, loadVersion } from "./registry.ts";
-import { startRun } from "./runner.ts";
+import { listWorkflows, loadVersion, supervisionOf, REVIEW_RUNS } from "./registry.ts";
+import { listRuns, startRun } from "./runner.ts";
 import { restorePending } from "./approvalQueue.ts";
 import type { WorkflowJson } from "./types.ts";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -23,7 +23,15 @@ const state = collection<{ nextAt: Record<string, string>; seenEmail: string[]; 
 const MIN = 60_000;
 const active = () =>
   listWorkflows()
-    .filter((r) => r.enabled)
+    .filter((r) => {
+      if (!r.enabled) return false;
+      const supervision = supervisionOf(r);
+      if (!supervision) return true;
+      if (supervision.suspendedAt) return false;
+      return supervision.reviews.length >= REVIEW_RUNS ||
+        !listRuns(300).some((run) => run.workflowId === r.id && run.version === r.activeVersion &&
+          (run.status === "running" || run.status === "waiting"));
+    })
     .flatMap((r) => {
       try {
         return [loadVersion(r.id).json];

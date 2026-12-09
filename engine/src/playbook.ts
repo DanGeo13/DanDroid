@@ -105,12 +105,12 @@ These are the person's own rules, imported from documents they wrote with a prev
 - When the person corrects you or sets a new rule, add it with playbook_add straight away so they never have to repeat it.`;
 
 /** The playbook part of a bot's instructions. */
-export function playbookContext(bot: Bot): string {
+export function playbookContext(bot: Bot, includeAll = false): string {
   if (!appliesTo(bot)) return "";
   const s = store.get();
   const always = s.docs.filter((d) => d.mode === "always");
   const ref = s.docs.filter((d) => d.mode === "reference");
-  let budget = 40_000;
+  let budget = includeAll ? Infinity : 40_000;
   const parts: string[] = [];
   for (const d of always) {
     const t = readDoc(d.id);

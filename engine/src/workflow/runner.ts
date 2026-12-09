@@ -3,10 +3,11 @@ import { collection } from "../store.ts";
 import { clip, errorText, id, now } from "../util.ts";
 import { localParts } from "../time.ts";
 import { generate, hashOf } from "./codegen.ts";
-import { loadVersion, getWorkflow } from "./registry.ts";
+import { loadVersion, getWorkflow, supervisionOf, suspendVersion, REVIEW_RUNS } from "./registry.ts";
 import { TOOLS, isPause, type ToolCtx } from "./tools.ts";
 import { decide } from "./permissions.ts";
 import { audit } from "./auditLog.ts";
+import { checkWorkflowEffect, predictWorkflowStep } from "./prediction.ts";
 import { enqueue, onSettled, type QueueItem } from "./approvalQueue.ts";
 import { addSummary } from "./facts.ts";
 import { validateWorkflow } from "./validator.ts";
@@ -27,6 +28,7 @@ export interface Run {
   workflowId: string;
   version: number;
   status: "running" | "waiting" | "done" | "failed" | "denied";
+  supervised?: boolean;
   stepIndex: number;
   outputs: Record<string, unknown>;
   approved: string[];
@@ -151,7 +153,24 @@ const serial = <T>(fn: () => Promise<T>) => {
 export function startRun(wfId: string, trigger: Record<string, unknown> = {}): Promise<Run> {
   const rec = getWorkflow(wfId);
   if (!rec) return Promise.reject(new Error(`No workflow called ${wfId}.`));
+  const supervision = supervisionOf(rec);
+  if (supervision?.suspendedAt) return Promise.reject(new Error("This workflow is suspended until a repaired version is approved."));
+  const supervised = Boolean(supervision && supervision.reviews.length < REVIEW_RUNS);
+  if (supervised) {
+    const open = runs.get().some((r) => r.workflowId === wfId && r.version === rec.activeVersion &&
+      (r.status === "running" || r.status === "waiting"));
+    if (open) return Promise.reject(new Error("A supervised run is already in progress."));
+  }
   const run: Run = { id: id("wfr"), workflowId: wfId, version: rec.activeVersion, status: "running", stepIndex: 0, outputs: {}, approved: [], answers: {}, trigger: trimTrigger(trigger), startedAt: now() };
+  if (supervised) run.supervised = true;
+  if (supervised && !isManual(trigger)) {
+    const q = enqueue({ runId: run.id, workflowId: wfId, step: "supervision", tool: "supervision", kind: "approve",
+      title: `${rec.name} · Supervised run`, detail: "Run once for validation. Each action still uses its usual approval checks." });
+    run.status = "waiting";
+    run.waitingFor = q.id;
+    save(run);
+    return Promise.resolve(run);
+  }
   save(run);
   return serial(() => execute(run.id));
 }
@@ -164,6 +183,12 @@ async function execute(runId: string): Promise<Run> {
   const run = getRun(runId)!;
   if (run.status !== "running") return run;
   try {
+    const record = getWorkflow(run.workflowId);
+    if (!record || supervisionOf(record, run.version)?.suspendedAt ||
+        (run.supervised && record.activeVersion !== run.version)) {
+      finish(run, "denied", record?.name, "The workflow was suspended or replaced.");
+      return getRun(runId)!;
+    }
     const mod = loadModule(run.workflowId, run.version);
     await mod.run({ runSteps: (steps: StepDef[]) => runSteps(run, steps, mod.json.name) });
   } catch (e) {
@@ -175,9 +200,13 @@ async function execute(runId: string): Promise<Run> {
 async function runSteps(run: Run, steps: StepDef[], name: string) {
   const ctx: ToolCtx = { workflowId: run.workflowId, runId: run.id, trigger: run.trigger };
   for (let i = run.stepIndex; i < steps.length; i++) {
+    const record = getWorkflow(run.workflowId);
+    if (!record || supervisionOf(record, run.version)?.suspendedAt) return finish(run, "denied", name, "The workflow was suspended.");
     const step = steps[i];
     const scope: Record<string, unknown> = { trigger: run.trigger };
     for (const [k, v] of Object.entries(run.outputs)) scope[k] = { output: v };
+    const watched = Boolean(supervisionOf(record, run.version));
+    const prediction = watched ? predictWorkflowStep(step.tool, run.approved.includes(step.id)) : undefined;
     const base = { goalId: run.workflowId, runId: run.id, step: step.id, tool: step.tool };
     if (step.runIf && !truthy(resolve(step.runIf, scope))) {
       audit({ ...base, approvedBy: "skipped", output: { skipped: step.runIf } });
@@ -207,7 +236,7 @@ async function runSteps(run: Run, steps: StepDef[], name: string) {
       }
       // Guard rails: consent, daily limit, quiet hours (only for automatic runs, only when switched on).
       const kind = KIND_OF[step.tool];
-      let mustAsk = d.action === "ask";
+      let mustAsk = d.action === "ask" || Boolean(run.supervised && kind);
       let decisionId = "";
       if (kind && !asked && guardsOn() && !isManual(run.trigger)) {
         const v = check({ source: sourceOf(run.trigger), name, why: whyOf(run.trigger), proposed: approvalTitle(step.tool, input, name), kind, mustAsk });
@@ -233,10 +262,11 @@ async function runSteps(run: Run, steps: StepDef[], name: string) {
         save(run);
         return;
       }
+      if (prediction) audit({ ...base, prediction, approvedBy: "planned" });
       try {
         out = await step.call(input, ctx);
       } catch (e) {
-        audit({ ...base, input, output: { error: errorText(e) }, approvedBy: "failed" });
+        audit({ ...base, input, output: { error: errorText(e) }, approvedBy: "failed", prediction, verification: prediction ? "unconfirmed" : undefined });
         return finish(run, "failed", name, `${step.tool}: ${errorText(e)}`);
       }
       if (isPause(out)) {
@@ -247,7 +277,12 @@ async function runSteps(run: Run, steps: StepDef[], name: string) {
         return;
       }
     }
-    audit({ ...base, input, output: out, approvedBy: asked ? "person" : "auto" });
+    const verification = watched ? checkWorkflowEffect(step.tool, out) : undefined;
+    audit({ ...base, input, output: out, approvedBy: asked ? "person" : "auto", prediction, verification });
+    if (verification === "mismatch" || (step.tool === "addCalendarEvent" && verification === "unconfirmed")) {
+      suspendVersion(run.workflowId, run.version);
+      return finish(run, "failed", name, prediction?.recovery ?? "The workflow's outcome could not be verified.");
+    }
     run.outputs[step.id] = out;
     run.stepIndex = i + 1;
     save(run);
@@ -267,6 +302,9 @@ function finish(run: Run, status: Run["status"], name?: string, error?: string) 
   run.outputs = {}; // summarise, don't keep: the details are dropped once a run ends
   save(run);
   addSummary(run.workflowId, run.summary);
+  if (run.supervised && status === "done") {
+    void import("./supervision.ts").then((supervision) => supervision.reviewAutomatically(run.workflowId, run.id)).catch(() => {});
+  }
 }
 
 function approvalTitle(tool: string, input: Record<string, unknown>, name: string) {
@@ -297,11 +335,11 @@ function onQueue(item: QueueItem) {
     run.waitingFor = undefined;
     if (item.kind === "approve") recordResponse(item.id, item.status === "denied" ? "rejected" : item.edits ? "edited" : "approved");
     if (item.kind === "approve") {
-      if (item.status === "denied") {
+      if (item.status !== "approved") {
         audit({ goalId: run.workflowId, runId: run.id, step: item.step, tool: item.tool, output: { denied: true }, approvedBy: "denied" });
         return finish(run, "denied", getWorkflow(run.workflowId)?.name, `You denied ${item.tool}.`);
       }
-      run.approved.push(item.step);
+      if (item.tool !== "supervision") run.approved.push(item.step);
       if (item.edits) run.edits = { ...(run.edits ?? {}), [item.step]: item.edits };
     } else run.answers[item.step] = item.answer ?? "";
     run.status = "running";

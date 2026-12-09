@@ -1,3 +1,6 @@
+import { expertActivity } from "./intelligence/assistant.ts";
+import * as experts from "./intelligence/lifecycle.ts";
+import * as expertBench from "./intelligence/benchmark.ts";
 import * as smartModels from "./model-router.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -63,6 +66,7 @@ import * as places from "./places.ts";
 import * as weather from "./weather.ts";
 import * as journeys from "./journeys.ts";
 import * as placeReminders from "./place-reminders.ts";
+import * as wfSupervision from "./workflow/supervision.ts";
 import * as wfAuthoring from "./workflow/authoring.ts";
 import * as wfRegistry from "./workflow/registry.ts";
 import * as wfRunner from "./workflow/runner.ts";
@@ -190,7 +194,7 @@ const route = (method: string, pattern: string, h: Handler, open = false) =>
 function state() {
   return {
     version: { engine: config.version, apk: config.apkVersion, platform: config.platform },
-    bots: bots.listBots().map((b) => ({ ...b, last: bots.lastMessage(b.id) ?? null, busy: busyBots().includes(b.id) })),
+    bots: bots.listBots().map((b) => ({ ...b, last: bots.lastMessage(b.id) ?? null, busy: busyBots().includes(b.id), expertActivity: expertActivity(b.id) })),
     cards: pendingCards(),
     seq: currentSeq(),
     unreadAlerts: unreadImportant(),
@@ -607,7 +611,7 @@ route("GET", "/api/goals", () =>
         /* shown without a preview */
       }
       const last = wfRunner.listRuns(300).find((x) => x.workflowId === r.id);
-      return { ...r, preview, lastRun: last ? { status: last.status, summary: last.summary, at: last.endedAt ?? last.startedAt } : null };
+      return { ...r, preview, supervision: wfSupervision.reviewStatus(r.id), lastRun: last ? { status: last.status, summary: last.summary, at: last.endedAt ?? last.startedAt } : null };
     }),
     drafts: wfAuthoring.listDrafts(),
     proposedTools: wfAuthoring.listProposedTools(),
@@ -627,6 +631,23 @@ route("POST", "/api/goals/tools/:id", (req, [id]) => goalErr(() => json(wfAuthor
 route("POST", "/api/goals/approvals/:id", (req, [id]) => json({ ok: resolveItem(id, req.body?.approve === true ? "approved" : req.body?.answer ? "answered" : "denied", req.body?.answer, req.body?.approve === true && req.body?.edits && typeof req.body.edits === "object" ? req.body.edits : undefined) }));
 route("POST", "/api/goals/:id/change", (req, [id]) => goalErr(async () => json(await wfAuthoring.draftChange(id, String(req.body?.change ?? "")))));
 route("POST", "/api/goals/:id/run", (_r, [id]) => goalErr(async () => json(await wfRunner.startRun(id, { manual: true }))));
+route("POST", "/api/goals/:id/review", (req, [id]) => goalErr(async () =>
+  json(await wfSupervision.superviseRun(id, String(req.body?.run ?? ""), req.body?.provider))));
+route("POST", "/api/goals/:id/report-failure", (_req, [id]) => goalErr(async () => {
+  const supervision = wfSupervision.reportFailure(id);
+  const prefs = experts.prefs();
+  if (prefs.external !== "blocked" && prefs.workflowReviewer) {
+    try {
+      const repair = await wfSupervision.investigateFailure(id, "", prefs.workflowReviewer);
+      return json({ supervision, ...repair });
+    } catch {
+      return json({ supervision, diagnosis: "Suspended safely. The independent investigation needs attention in Goals." });
+    }
+  }
+  return json({ supervision });
+}));
+route("POST", "/api/goals/:id/investigate", (req, [id]) => goalErr(async () =>
+  json(await wfSupervision.investigateFailure(id, String(req.body?.description ?? ""), req.body?.provider))));
 route("PUT", "/api/goals/:id", (req, [id]) => goalErr(() => json(wfRegistry.setEnabled(id, req.body?.enabled !== false))));
 route("DELETE", "/api/goals/:id", (_r, [id]) => json({ ok: wfRegistry.removeWorkflow(id) }));
 route("GET", "/api/activity", () => json({ audit: listAudit(200), runs: wfRunner.listRuns(50), facts: wfFacts.listFacts(), summaries: wfFacts.listSummaries() }));
@@ -1306,6 +1327,32 @@ route("PUT", "/api/local-model/folder", async (req) => {
     s.localModel = { ...(s.localModel ?? {}), folder: tree || undefined };
   });
   return json(await localModel.folderList());
+});
+const specialistStatus = async (refresh = false) => ({ ...await experts.status(refresh), ...expertBench.testStatus() });
+route("GET", "/api/experts", async () => json(await specialistStatus()));
+route("PUT", "/api/experts", async (req) => {
+  const before = experts.prefs().enabled;
+  const after = experts.savePrefs(req.body ?? {});
+  if (before && !after.enabled && bridgeAvailable()) {
+    expertBench.stopTest();
+    await experts.unload().catch(() => {});
+  }
+  emit("settings.changed");
+  return json(await specialistStatus());
+});
+route("POST", "/api/experts/discover", async () => json(await specialistStatus(true)));
+route("POST", "/api/experts/unload", async () => {
+  expertBench.stopTest();
+  await experts.unload();
+  return json(await specialistStatus());
+});
+route("POST", "/api/experts/test", async (req) => {
+  if (callSession.anyLiveCall()) throw new HttpError(409, "Wait until the phone call finishes to test a specialist.");
+  try {
+    return json(expertBench.startTest(String(req.body?.id ?? ""), req.body?.benchmark === true));
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
 });
 // Decision Intelligence (Decision-4B): status, settings, load/unload, and a test decision.
 route("GET", "/api/decision", async () => json(await (await import("./decision/manager.ts")).decisionStatus()));

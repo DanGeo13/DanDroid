@@ -154,6 +154,37 @@ export async function draftChange(wfId: string, change: string): Promise<Draft> 
   return d;
 }
 
+/** External review receives tool structure without the workflow's personal literals. */
+export async function draftRepair(wfId: string, description: string, provider: "claude" | "chatgpt", evidence: unknown[]) {
+  const { json } = loadVersion(wfId);
+  const { isolatedSubscription } = await import("../agent.ts");
+  const structure = json.steps.map((step, index) => ({
+    index, tool: step.tool, fields: Object.keys(step.inputs), conditional: Boolean(step.runIf), approval: step.needsApproval === true,
+  }));
+  const result = await isolatedSubscription(provider, JSON.stringify({ description, structure, evidence }),
+    "Independently investigate this DanDroid workflow. Propose only safe changes to the existing structure. Return JSON with a diagnosis string, optional stepOrder listing each step index exactly once, and optional extraApprovals listing step indexes. Do not request tools or invent inputs. Leave stepOrder absent unless the order is the root problem.",
+    AbortSignal.timeout(75_000));
+  const start = result.text.indexOf("{");
+  const end = result.text.lastIndexOf("}");
+  const plan = JSON.parse(result.text.slice(start, end + 1)) as { diagnosis?: unknown; stepOrder?: unknown; extraApprovals?: unknown };
+  if (typeof plan.diagnosis !== "string" || !plan.diagnosis.trim()) throw new Error("The external reviewer did not return a diagnosis.");
+  const indexes = structure.map(({ index }) => index);
+  const order = plan.stepOrder ?? indexes;
+  const approvals = plan.extraApprovals ?? [];
+  if (!Array.isArray(order) || order.length !== indexes.length || new Set(order).size !== indexes.length ||
+      !order.every((n) => indexes.includes(n)) || !Array.isArray(approvals) || !approvals.every((n) => indexes.includes(n))) {
+    throw new Error("The repair plan does not match the available steps.");
+  }
+  const steps = order.map((index) => {
+    const step = json.steps[index];
+    return approvals.includes(index) ? { ...step, needsApproval: true } : step;
+  });
+  if (JSON.stringify(steps) === JSON.stringify(json.steps)) return { provider: result.provider, diagnosis: clip(plan.diagnosis, 500), draft: null };
+  const draft = keepDraft(makeDraft("Repair after a supervised investigation", JSON.stringify({ ...json, steps }), false, json));
+  offerApproval(draft);
+  return { provider: result.provider, diagnosis: clip(plan.diagnosis, 500), draft };
+}
+
 /** The person approved the preview: generate the module and save it as the next version. */
 export function approveDraft(draftId: string) {
   const d = drafts.get().find((x) => x.id === draftId);

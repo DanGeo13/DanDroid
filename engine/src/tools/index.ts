@@ -46,6 +46,9 @@ import { callComposio, composioTools } from "../composio.ts";
 import * as journeys from "../journeys.ts";
 import * as placeReminders from "../place-reminders.ts";
 import { howText, lastPlaces, placeAhead } from "../ahead.ts";
+import { calendarConflict, duplicateSummary, readCalendarDay } from "../intelligence/calendar.ts";
+import { localAnswer } from "../intelligence/routines.ts";
+import { localParts } from "../time.ts";
 import fs from "node:fs";
 import { describe as describeFile, filePath, getFile, readText } from "../files.ts";
 
@@ -365,14 +368,29 @@ function runAllowlist(bot: Bot): string[] | null {
   return null;
 }
 
-export async function toolsFor(bot: Bot): Promise<Tool[]> {
-  const list = allBuiltins().filter((t) => t.group === "core" || bot.tools[t.group as keyof Bot["tools"]]);
+function specialistReadTools(): Tool[] {
+  return [
+    { group: "apps", spec: { name: "calendar_day", description: "Read event titles and times for a local date across connected calendars.", inputSchema: obj({ date: str("Local date YYYY-MM-DD") }, ["date"]) },
+      run: async (_ctx, input) => JSON.stringify(await readCalendarDay(input.date)) },
+    { group: "apps", spec: { name: "calendar_conflict", description: "Check whether a proposed period overlaps an existing event.", inputSchema: obj({ start: str("Date and time ISO 8601"), end: str("Date and time ISO 8601") }, ["start", "end"]) },
+      run: async (_ctx, input) => JSON.stringify(await calendarConflict(input)) },
+    { group: "apps", spec: { name: "calendar_duplicates_today", description: "Find possible duplicate title and time pairs today. Changes no events.", inputSchema: obj({}) },
+      run: async () => duplicateSummary(await readCalendarDay(localParts(new Date()).ymd)) },
+    { group: "apps", spec: { name: "upcoming_bills", description: "Read existing outstanding bill due dates and amounts from Payday for the next 14 days.", inputSchema: obj({}) },
+      run: async () => localAnswer("bills") },
+    { group: "web", spec: { name: "weather_warnings", description: "Read DanDroid's latest cached Bureau of Meteorology warnings affecting saved plans.", inputSchema: obj({}) },
+      run: async () => localAnswer("weather") },
+  ];
+}
+
+export async function toolsFor(bot: Bot, builtinsOnly = false): Promise<Tool[]> {
+  const list = allBuiltins().concat(builtinsOnly ? specialistReadTools() : []).filter((t) => t.group === "core" || bot.tools[t.group as keyof Bot["tools"]]);
   // Only the call bot (Maus) can phone the person.
   const off = new Set(bot.disabledTools ?? []);
   const allowed = list.filter((t) => mayHave(bot, t.spec.name) && !off.has(t.spec.name) && (t.spec.name !== "compare_options" || feature("decisions.compare")) && ((t.spec.name !== "work_assign" && t.spec.name !== "work_status") || feature("agent.workList")));
   list.length = 0;
   list.push(...allowed);
-  if (bot.tools.apps) {
+  if (bot.tools.apps && !builtinsOnly) {
     try {
       for (const spec of await composioTools())
         list.push({

@@ -237,6 +237,7 @@ function Home({ poll }: { poll: boolean }) {
         }
         if (e.type === "card") setCards((c) => [...c.filter((x) => x.id !== e.card.id), e.card]);
         if (e.type === "card.settled") setCards((c) => c.filter((x) => x.id !== e.cardId));
+        if (e.type === "expert.activity") setBots((b) => b.map((x) => x.id === e.botId ? { ...x, expertActivity: e.text } : x));
         if (e.type === "bot.busy") setBots((b) => b.map((x) => (x.id === e.botId ? { ...x, busy: e.busy } : x)));
         if (e.type === "alert" && e.alert.tier === "act") {
           setUnreadAlerts((n) => n + 1);
