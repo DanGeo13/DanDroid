@@ -60,7 +60,9 @@ test("phase 4 bundle: screens load only when opened, startup stays small, total 
   const total = gz("app.js") + chunks.reduce((a, f) => a + gz(`chunks/${f}`), 0) + gz("app.css");
   // 110 KB plus about 4.7 KB for the navigation registry (every screen's name, description and search words), which
   // the bottom bar, deep links and search need at startup. It loads from the phone itself, so this costs milliseconds.
-  assert.ok(startup < 115_000, `startup JS is ${startup} bytes gzipped (was 97,335 before Phase 4, 108,293 before the navigation registry)`);
+  // Live activity (activity.tsx, its pictograms and follow.ts) must show the moment a message is sent, so it loads with
+  // the chat: about 3.5 KB on top of 114,174.
+  assert.ok(startup < 120_000, `startup JS is ${startup} bytes gzipped (was 97,335 before Phase 4, 108,293 before the navigation registry, 114,174 before live activity)`);
   assert.ok(total - 97_335 - 9_674 < 150_000, `Phase 4 adds ${total - 97_335 - 9_674} bytes gzipped`);
 });
 

@@ -59,6 +59,8 @@ export interface Settings {
   /** Phone model first (local-first.ts): on by default; "calls" also uses it in voice calls. */
   experts?: Partial<import("./intelligence/lifecycle.ts").ExpertPrefs>;
   localFirst?: { on?: boolean; calls?: boolean };
+  /** Who may think for DanDroid (policy.ts). localOnly: everyday help uses only the phone's own AI. Off by default. */
+  policy?: { localOnly?: boolean };
   /** One conversation across AIs and bots (shared-context.ts): "acrossBots" off hides other bots' chats. */
   sharedContext?: { acrossBots?: boolean };
   onboardingDone: boolean;

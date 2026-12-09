@@ -53,6 +53,8 @@ async function main() {
     });
   process.on("exit", flushAll);
 
+  // A task left "running" when DanDroid last stopped can't still be running (live activity history).
+  await step("activity", async () => (await import("./activity.ts")).settleInterrupted());
   await step("server", () => startServer());
   await step("secrets", () => initSecrets());
   await step("bots", () => ensureDefaultBots());

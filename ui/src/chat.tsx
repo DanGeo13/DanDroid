@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { aboutBot } from "./bot-about.ts";
 import { dictate } from "./dictate.ts";
+import { useFollow } from "./follow.ts";
+import { DONE, LiveActivity, TaskDetails, type Task } from "./activity.tsx";
 import { Markdown } from "./markdown.tsx";
 import { ResponseActions } from "./actions.tsx";
 import { ReplyCard } from "./reply.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { IconBack, IconCamera, IconClip, IconEdit, IconMic, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
+import { IconBack, IconCamera, IconClip, IconDown, IconEdit, IconMic, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
 import { fileIcon, fileSize, uploadFile, type Attachment } from "./files.ts";
 
 /** Bot picture: emoji on its colour. `size` in rem so it follows the text-size setting. */
@@ -162,8 +164,8 @@ function FileChip({ a }: { a: Attachment }) {
   );
 }
 
-export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voiceOk, remote, initial, openSettings, onCall, openBot }: {
-  bot: Bot; messages: Msg[]; cards: Card[]; busy: boolean; onBack: () => void; onEdit: () => void; refresh: () => void; voiceOk: boolean;
+export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh, busy, voiceOk, remote, initial, openSettings, onCall, openBot }: {
+  bot: Bot; messages: Msg[]; tasks?: Task[]; cards: Card[]; busy: boolean; onBack: () => void; onEdit: () => void; refresh: () => void; voiceOk: boolean;
   remote: boolean; initial?: { text?: string; attachments?: Attachment[] }; openSettings?: (tab: string) => void; onCall?: () => void; openBot?: (botId: string, text: string) => void;
 }) {
   const [text, setText] = useState(initial?.text ?? "");
@@ -217,8 +219,8 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
     }
   };
   const [sending, setSending] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages.length, cards.length, messages[messages.length - 1]?.text]);
+  // Keeps the newest reply and the live activity in view unless the person has scrolled up to read (follow.ts).
+  const { scroller, content, away, toEnd } = useFollow(bot.id);
   useEffect(() => {
     void api(`bots/${bot.id}/read`, { body: {} }).catch(() => {});
   }, [bot.id, messages.length]);
@@ -228,6 +230,8 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
     if (!t && !pending.length) return;
     setSending(true);
     setText("");
+    // Sending means "show me the answer": jump to the end and follow it from here.
+    toEnd();
     const files = pending;
     setPending([]);
     try {
@@ -244,6 +248,11 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
   const send2 = (t: string) => {
     setText(t);
   };
+  // The task being worked on now, and finished tasks by the reply they produced.
+  const live = [...tasks].reverse().find((t) => !DONE.includes(t.status));
+  const doneTasks = new Map(tasks.filter((t) => t.replyId && DONE.includes(t.status)).map((t) => [t.replyId!, t] as const));
+  const spans = tasks.filter((t) => t.steps.length).map((t) => [t.at, t.endedAt ?? "\uffff"] as const);
+  const covered = (at: string) => spans.some(([a, b]) => at >= a && at <= b);
   let lastDay = "";
   return (
     <>
@@ -270,8 +279,8 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
           <IconEdit />
         </button>
       </div>
-      {bot.expertActivity ? <div class="expert-activity" role="status">{bot.expertActivity}</div> : null}
-      <div class="messages">
+      <div class="messages" ref={scroller}>
+        <div class="msg-list" ref={content}>
         {messages.length === 0 ? (
           <div class="empty">
             <div class="big avatar" style={{ width: "5rem", height: "5rem", margin: "0 auto" }}>
@@ -293,7 +302,8 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
           const d = dayLabel(m.at);
           const sep = d !== lastDay ? <div class="day">{d}</div> : null;
           lastDay = d;
-          if (m.role === "tool") return [sep, <ToolLine m={m} key={m.id} />];
+          // Tool work inside a request with live activity is shown there (with its source), not twice.
+          if (m.role === "tool") return covered(m.at) ? sep : [sep, <ToolLine m={m} key={m.id} />];
           if (m.role === "note" && m.card?.kind === "reply") return [sep, <ReplyCard id={m.card.id} key={m.id} openBot={openBot} />];
           if (m.role === "note")
             return [
@@ -327,21 +337,32 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
               </div>
               {m.role === "user" && m.noted && m.noted.status !== "dismissed" ? <NotedRow botId={bot.id} m={m} /> : null}
               {m.role === "assistant" && m.status !== "streaming" && m.status !== "error" ? <ResponseActions id={m.id} text={m.text} title={bot.name} openBot={openBot} /> : null}
+              {m.role === "assistant" && m.status !== "streaming" && doneTasks.get(m.id) ? <TaskDetails task={doneTasks.get(m.id)!} /> : null}
               <div class="stamp">{time(m.at)}</div>
             </div>,
           ];
         })}
         {busy && !(messages[messages.length - 1]?.status === "streaming" && messages[messages.length - 1]?.text) ? (
-          <div class="typing" aria-label="Working">
-            <i />
-            <i />
-            <i />
-          </div>
+          live?.steps.length ? (
+            <LiveActivity task={live} />
+          ) : (
+            <div class="typing" role="status" aria-label="Working">
+              <i />
+              <i />
+              <i />
+            </div>
+          )
         ) : null}
         {cards.map((c) => (
           <CardView card={c} key={c.id} onDone={refresh} />
         ))}
-        <div ref={end} />
+        </div>
+        {away ? (
+          <button class="to-live" onClick={() => toEnd(true)}>
+            <IconDown />
+            {busy ? "Back to live activity" : "Back to latest"}
+          </button>
+        ) : null}
       </div>
       {matches.length ? (
         <div class="slash">

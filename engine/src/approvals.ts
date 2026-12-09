@@ -1,4 +1,5 @@
 import { emit } from "./events.ts";
+import { step as activityStep, update as activityUpdate } from "./activity.ts";
 import { id } from "./util.ts";
 import { getBot, updateBot } from "./bots.ts";
 import { notifyUser } from "./notify.ts";
@@ -64,10 +65,18 @@ export function askQuestion(botId: string, question: string, options: string[] |
   return open({ kind: "question", botId, title: question, detail: "", options }, signal);
 }
 
+/** Live-activity step for each waiting card. */
+const steps = new Map<string, string | undefined>();
+
 function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSignal, userInitiated?: (card: Pending) => void, notifyAnyway = false, skipRoutineTriggers = false) {
   return new Promise<{ allow: boolean; answer?: string; always?: boolean }>((resolve) => {
     const card: Pending = { ...p, id: id("card"), createdAt: new Date().toISOString(), resolve };
     pending.set(card.id, card);
+    // Live activity: the bot is now waiting on the person (only shows while that bot has a task running).
+    steps.set(card.id, activityStep(p.botId, {
+      stage: "approval", capability: "approval", status: p.kind === "approval" ? "approval" : "input",
+      summary: p.kind === "approval" ? `Waiting for your OK: ${p.title.slice(0, 80)}` : "Waiting for your answer",
+    }));
     const { resolve: _r, ...pub } = card;
     emit("card", { card: pub });
     const bot = getBot(p.botId);
@@ -90,6 +99,8 @@ export function settle(cardId: string, r: { allow: boolean; answer?: string; alw
   const card = pending.get(cardId);
   if (!card) return false;
   pending.delete(cardId);
+  activityUpdate(card.botId, steps.get(cardId), { status: r.allow ? "completed" : card.kind === "approval" ? "blocked" : "completed", ...(card.kind === "approval" ? { summary: r.allow ? `You said yes: ${card.title.slice(0, 80)}` : `You said no: ${card.title.slice(0, 80)}` } : {}) });
+  steps.delete(cardId);
   if (r.always && card.tool) {
     const bot = getBot(card.botId);
     if (bot && !bot.alwaysAllow.includes(card.tool)) updateBot(bot.id, { alwaysAllow: [...bot.alwaysAllow, card.tool] });

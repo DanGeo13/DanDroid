@@ -2,6 +2,7 @@ import { render } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, listen, type EngineEvent } from "./api.ts";
 import { Avatar, CardView, Chat } from "./chat.tsx";
+import { applyActivity, type Task } from "./activity.tsx";
 import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
 import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconInbox, IconLink, IconPlus, IconRing, IconSearch, IconSpark } from "./icons.tsx";
@@ -178,6 +179,8 @@ function Home({ poll }: { poll: boolean }) {
     else setView({ kind: "list" });
   };
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  // Live activity for the open chat (activity.tsx): the latest tasks, kept up to date from engine events.
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [onboarding, setOnboarding] = useState(false);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [pendingReplies, setPendingReplies] = useState(0);
@@ -231,6 +234,7 @@ function Home({ poll }: { poll: boolean }) {
         if (e.type === "message" && here) setMsgs((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
         else if (e.type === "message.delta" && here) setMsgs((m) => m.map((x) => (x.id === e.messageId ? { ...x, text: x.text + e.delta } : x)));
         else if (e.type === "message.updated" && here) void loadMsgs(e.botId);
+        if (e.type === "activity" && here) setTasks((t) => applyActivity(t, e as any));
         if (e.type === "location") {
           setLoc({ state: e.state, requester: e.requester, outcome: e.outcome });
           if (e.state === "done") setTimeout(() => setLoc((cur) => (cur?.state === "done" ? null : cur)), 8000);
@@ -271,7 +275,11 @@ function Home({ poll }: { poll: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (view.kind === "chat") void loadMsgs(view.botId);
+    if (view.kind === "chat") {
+      void loadMsgs(view.botId);
+      setTasks([]);
+      void api<Task[]>(`live-activity?botId=${encodeURIComponent(view.botId)}`).then(setTasks).catch(() => {});
+    }
   }, [view.kind === "chat" ? view.botId : null]);
 
   // Coming back to a screen: put it where it was scrolled to, once its content has loaded (up to 2 seconds).
@@ -475,6 +483,7 @@ function Home({ poll }: { poll: boolean }) {
             bot={current}
             busy={Boolean(current.busy)}
             messages={msgs}
+            tasks={tasks.filter((t) => t.botId === current.id)}
             cards={cards.filter((c) => c.botId === current.id)}
             onBack={goBack}
             onEdit={() => setView({ kind: "edit", botId: current.id })}
