@@ -13,7 +13,8 @@ export interface WorldEntry {
 export class WorldState {
   private entries = new Map<string, WorldEntry>();
 
-  observe(source: string, data: unknown, options: Pick<WorldEntry, "freshForMs" | "verification" | "permissions" | "uncertainties">) {
+  observe(source: string, data: unknown, options: Pick<WorldEntry, "freshForMs" | "verification" | "permissions" | "uncertainties"> & { retrievedAt?: string }) {
+    // One timestamp per fact: a caller that also shares it passes the same time to rememberWorld.
     this.entries.set(source, { source, data, retrievedAt: new Date().toISOString(), ...options });
   }
 
