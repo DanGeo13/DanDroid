@@ -35,6 +35,10 @@ import { randomBytes } from "node:crypto";
 import { catchUp, hasMark, markSeen, otherChats } from "./shared-context.ts";
 import { ESCALATE, LOCAL_RULES, isEscalation, localFirstPrefs, logDecision, noteLocalTurn, phoneProvider, route, takeCatchUp } from "./local-first.ts";
 import { coreBlock } from "./memory-layers/core.ts";
+import { answerLocally, expertActivity, showActivity } from "./intelligence/assistant.ts";
+import { prefs as expertPrefs } from "./intelligence/lifecycle.ts";
+import { deterministicRequest, localAnswer } from "./intelligence/routines.ts";
+import { EXTERNAL_REQUEST } from "./intelligence/router.ts";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
@@ -307,6 +311,7 @@ async function drain(botId: string) {
       }
       tags = batch.map((b) => b.tag).filter((t): t is string => Boolean(t));
       currentTags.set(botId, tags);
+      if (expertPrefs().enabled || expertActivity(botId)) showActivity(botId, null);
       for (const l of turnStartListeners) {
         try {
           l(botId, tags);
@@ -315,9 +320,12 @@ async function drain(botId: string) {
         }
       }
       try {
-        const own = resolveProvider(bot);
-        // Phone model first: the on-phone model answers when it can; otherwise (or if it passes it on) the bot's own AI.
-        if (!(await tryPhoneFirst(bot, own, batch, ctl.signal))) await runWithBackups(bot, chainFor(own), batch, ctl.signal);
+        if (expertPrefs().enabled && batch.every((b) => b.source === "you")) {
+          await runSpecialistTurn(bot, batch, ctl.signal);
+        } else {
+          const own = resolveProvider(bot);
+          if (!(await tryPhoneFirst(bot, own, batch, ctl.signal))) await runWithBackups(bot, chainFor(own), batch, ctl.signal);
+        }
       } catch (e) {
         if (ctl.signal.aborted) break;
         // One alert per failed turn: an API turn has already shown its error in the chat.
@@ -777,6 +785,109 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
   if (b) updateBot(bot.id, { unread: b.unread + 1, lastMessageAt: new Date().toISOString() });
 }
 
+/** A new external session accepts only the supplied task. */
+export async function isolatedSubscription(subId: "claude" | "chatgpt", prompt: string, system: string, signal: AbortSignal, advisoryOnly = true) {
+  const p = settings().providers.find((candidate) => candidate.kind === "subscription" && candidate.subId === subId && candidate.enabled);
+  if (!p || advisoryOnly && (p.runOn === "computer" || !isSignedIn(subId)) || !advisoryOnly && !isSignedIn(subId) && !p.computerUrl) {
+    throw new Error(advisoryOnly ? "Sign in to the reviewer on this phone in Settings → AI first." : "Sign in to the selected subscription in Settings → AI first.");
+  }
+  const provider = advisoryOnly ? { ...p, computerUrl: undefined } : p;
+  let text = "";
+  for await (const event of runCli(provider, { prompt, model: p.defaultModel, mcpUrl: "http://127.0.0.1:1/none", mcpToken: "-", systemPrompt: system, advisoryOnly }, signal)) {
+    if (event.kind === "text") text += event.text ?? "";
+    if (event.kind === "error") throw new Error(event.text);
+    if (event.kind === "usage" && event.usage) void noteUsage(p, event.usage).catch(() => {});
+  }
+  return { text: text.trim(), provider: p.id, model: p.defaultModel };
+}
+
+async function runSpecialistTurn(bot: Bot, batch: Queued[], signal: AbortSignal) {
+  const raw = batch.map((item) => item.raw ?? item.text).join("\n\n");
+  const objective = batch.map((item) => item.text).join("\n\n");
+  const explicit = batch.length === 1 ? EXTERNAL_REQUEST.exec(raw) : null;
+  const attachments = batch.flatMap((item) => item.attachments ?? []);
+  const deterministic = !attachments.length && !playbookContext(bot) ? deterministicRequest(raw) : undefined;
+  let p = "local";
+  let externalLabel: string | undefined;
+  let model = "TypeScript";
+  let text: string;
+  try {
+    if (explicit) {
+      if (expertPrefs().external === "blocked") throw new Error("External inference is blocked in specialist settings.");
+      if (attachments.length) throw new Error("Send a text-only request to the external expert.");
+      const request = raw.slice(explicit[0].length).replace(/^\s*(?:to\b[: ]*|[:,-]\s*)?/i, "").trim();
+      if (!request) throw new Error("Include the task you want to send to the external expert.");
+      const name = explicit[1].toLowerCase().startsWith("claude") ? "Claude Code" : "Codex";
+      externalLabel = name;
+      showActivity(bot.id, `${name} · Sending the requested text to your subscription`);
+      const timeout = AbortSignal.timeout(120_000);
+      const ctl = new AbortController();
+      const stop = () => ctl.abort();
+      timeout.addEventListener("abort", stop, { once: true });
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        signal.throwIfAborted();
+        const result = await isolatedSubscription(name === "Claude Code" ? "claude" : "chatgpt", request,
+          "Respond to the person's supplied request. Do not retrieve DanDroid data or execute actions on the person's behalf.", ctl.signal, false);
+        ({ text, provider: p, model } = result);
+      } finally {
+        timeout.removeEventListener("abort", stop);
+        signal.removeEventListener("abort", stop);
+      }
+    } else if (deterministic) {
+      showActivity(bot.id, "TypeScript · Running the requested check");
+      if (deterministic === "clock") text = localAnswer("clock");
+      else {
+        const tools = await toolsFor(bot, true);
+        const name = { weather: "weather_warnings", bills: "upcoming_bills", duplicates: "calendar_duplicates_today" }[deterministic];
+        const tool = tools.find((t) => t.spec.name === name);
+        if (!tool) throw new Error("This bot doesn't have permission for that check.");
+        const result = await runTool(bot, [tool], { type: "tool_use", id: newTurnId(), name, input: {} }, signal);
+        if (result.type !== "tool_result" || result.isError) throw new Error(result.type === "tool_result" ? result.content : "The check did not return a result.");
+        text = result.content;
+      }
+    } else {
+      const tools = await toolsFor(bot, true);
+      const blocks = toBlocks(attachments);
+      const supported = attachments.every((a) => a.kind === "text" || a.kind === "image") &&
+        blocks.filter((b) => b.type === "image").length === attachments.filter((a) => a.kind === "image").length;
+      if (!supported) throw new Error("The specialist can read text and supported image attachments. This attachment needs your usual bot provider.");
+      const system = [bot.persona || `You are ${bot.name}, a helpful assistant.`, approvalContext(bot),
+        clip(coreBlock(bot.id).text, 1800), clip(memoryContext(bot.id), 1200), playbookContext(bot, true),
+        otherChats(bot.id, { maxChars: 700, perItem: 160, hours: 48 }), `It is ${fmtLong(new Date())} (${settings().timeZone}).`].filter(Boolean).join("\n\n");
+      const result = await answerLocally({
+        id: bot.id, text: raw, system, history: phoneHistory(bot.id, batch.length, 4096, waitingIds(bot.id)),
+        current: [{ type: "text", text: objective || "(see attached)" }, ...blocks], tools: tools.map((t) => t.spec),
+        run: async (call) => await runTool(bot, tools, call, signal) as Extract<Block, { type: "tool_result" }>, signal,
+      });
+      ({ text, model } = result);
+    }
+    signal.throwIfAborted();
+    if (!text) throw new Error("The expert didn't return a reply.");
+    const reply = addMessage(bot.id, { role: "assistant", text, status: "done" });
+    emit("message", { botId: bot.id, message: reply });
+    // Keep the existing shared chat and provider catch-up paths.
+    const h = history(bot.id);
+    const fresh = h.length === 0;
+    const exclude = [...batch.map((b) => b.msgId).filter((id): id is string => Boolean(id)), ...waitingIds(bot.id), reply.id];
+    const caught = fresh || hasMark(bot.id, "api") ? catchUp(bot.id, "api", { fresh, exclude }) : "";
+    h.push({ role: "user", content: [{ type: "text", text: caught ? `${caught}\n\n${raw}` : raw }] },
+      { role: "assistant", content: [{ type: "text", text }] });
+    setHistory(bot.id, h);
+    markSeen(bot.id, "api", waitingIds(bot.id));
+    lastReply.set(bot.id, text);
+    const report = { provider: p, model, fallback: false, failed: [] };
+    lastReport.set(bot.id, report);
+    updateSettings((s) => void (s.lastProvider[bot.id] = { ...report, at: new Date().toISOString() }));
+    const cur = getBot(bot.id);
+    if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
+    showActivity(bot.id, model === "TypeScript" ? "TypeScript · Completed" : `${externalLabel ?? model} · Reply ready`);
+  } catch (e) {
+    showActivity(bot.id, signal.aborted ? "Stopped." : "Specialist request needs attention.");
+    throw e;
+  }
+}
+
 // ---------------- Phone model first (local-first.ts) ----------------
 
 let phoneState: { at: number; ready: boolean; ctx: number } = { at: 0, ready: false, ctx: 4096 };
@@ -798,7 +909,7 @@ function phoneSystem(bot: Bot): string {
   const style = speechPrefs().humanStyle ? "Sound like a real, warm, direct person: say the point first, use contractions, keep it short unless they want detail, and match their mood. No filler like \"Great question!\"." : "Reply in plain, friendly language.";
   const core = clip(coreBlock(bot.id).text, 2000);
   const others = otherChats(bot.id, { maxChars: 900, perItem: 160, hours: 48 }).trim();
-  return [bot.persona || `You are ${bot.name}, a helpful assistant.`, `You are ${bot.name}, one of the person's bots in DanDroid on their Android phone.`, style, LOCAL_RULES, core, others, `It is ${fmtLong(new Date())} (${s.timeZone}).`].filter(Boolean).join("\n\n");
+  return [bot.persona || `You are ${bot.name}, a helpful assistant.`, `You are ${bot.name}, one of the person's bots in DanDroid on their Android phone.`, style, LOCAL_RULES, playbookContext(bot), core, others, `It is ${fmtLong(new Date())} (${s.timeZone}).`].filter(Boolean).join("\n\n");
 }
 
 /**

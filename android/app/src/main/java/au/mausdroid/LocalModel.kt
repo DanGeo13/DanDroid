@@ -2,6 +2,13 @@ package au.mausdroid
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.LocalServerSocket
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,6 +16,8 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * DanDroid's on-phone AI model: llama.cpp's llama-server (built into the app as libllamaserver.so) running a GGUF
@@ -29,6 +38,10 @@ class LocalModel(private val ctx: Context) {
     /** The chat model (the "Local" provider) and the decision model (Decision-4B), each its own llama-server and port. */
     private val chat = Runner("chat", MausApp.LOCAL_MODEL_PORT)
     private val decision = Runner("decision", MausApp.LOCAL_MODEL_PORT + 30)
+    private val expert = Runner("expert", MausApp.LOCAL_MODEL_PORT + 60)
+    private var expertSocket: LocalServerSocket? = null
+    private val metadata = mutableMapOf<String, JSONObject>()
+
     private fun runner(slot: String?) = if (slot == "decision") decision else chat
 
     // One download at a time.
@@ -185,13 +198,16 @@ class LocalModel(private val ctx: Context) {
         return JSONObject().put("ok", true)
     }
 
+    @Synchronized
     fun start(name: String, context: Int, threads: Int, slot: String? = null, lowMemory: Boolean = false): JSONObject {
+        require(!expert.hasProcess() && expert.wanted == null) { "A specialist is using the model runner. Try again when it finishes." }
         val f = file(name)
         require(f.isFile) { "Download $name first." }
-        runner(slot).start(f, context, threads, lowMemory)
+        runner(slot).start(f.absolutePath, context, threads, lowMemory)
         return JSONObject().put("ok", true)
     }
 
+    @Synchronized
     fun stop(slot: String? = null): JSONObject {
         runner(slot).stop()
         return JSONObject().put("ok", true)
@@ -208,6 +224,132 @@ class LocalModel(private val ctx: Context) {
         java.net.ServerSocket().use { it.reuseAddress = true; it.bind(java.net.InetSocketAddress("127.0.0.1", at)) }
         true
     } catch (e: Exception) { false }
+
+    private data class FolderModel(val name: String, val uri: Uri, val size: Long, val modified: Long) {
+        val id: String get() = MessageDigest.getInstance("SHA-256")
+            .digest("${uri}|${size}|${modified}".toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun folderModels(tree: String): List<FolderModel> {
+        if (tree.isBlank()) return emptyList()
+        val t = Uri.parse(tree)
+        require(t.scheme == "content" && ctx.contentResolver.persistedUriPermissions.any {
+            it.uri == t && it.isReadPermission
+        }) { "Choose the AIModels folder again to grant DanDroid access." }
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(t, DocumentsContract.getTreeDocumentId(t))
+        val doc = ctx.contentResolver.query(children, arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        ), null, null, null) ?: error("Couldn't list the model files.")
+        return doc.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val name = c.getString(1) ?: continue
+                    if (!name.endsWith(".gguf", ignoreCase = true)) continue
+                    add(FolderModel(name, DocumentsContract.buildDocumentUriUsingTree(t, c.getString(0)), c.getLong(2), c.getLong(3)))
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun experts(tree: String, refresh: Boolean): JSONObject {
+        val files = folderModels(tree)
+        if (refresh) metadata.clear()
+        metadata.keys.retainAll(files.map { it.id }.toSet())
+        return JSONObject().put("models", JSONArray(files.map { f ->
+            metadata.getOrPut(f.id) {
+                val entry = JSONObject().put("id", f.id).put("name", f.name).put("size", f.size)
+                try {
+                    val input = ctx.contentResolver.openFileDescriptor(f.uri, "r") ?: error("Couldn't open the GGUF file.")
+                    ParcelFileDescriptor.AutoCloseInputStream(input).use { stream ->
+                        entry.put("metadata", JSONObject(readGguf(stream.channel)))
+                        entry.put("size", stream.channel.size())
+                    }
+                } catch (e: Exception) {
+                    entry.put("error", e.message ?: "Couldn't read the GGUF directory.")
+                }
+                entry
+            }
+        }))
+    }
+
+    @Synchronized
+    fun startExpert(body: JSONObject): JSONObject {
+        require(!chat.hasProcess() && !decision.hasProcess() && chat.wanted == null && decision.wanted == null) { "Stop the other on-phone model before starting a specialist." }
+        require(!expert.hasProcess() && expert.wanted == null) { "Another specialist is already running." }
+        val tree = body.getString("tree")
+        val files = folderModels(tree)
+        val model = files.find { it.id == body.getString("id") } ?: error("The model file changed. Refresh the AIModels folder.")
+        val projector = body.optString("projector").takeIf { it.isNotBlank() }?.let { id ->
+            files.find { it.id == id } ?: error("The vision file changed. Refresh the AIModels folder.")
+        }
+        val available = ActivityManager.MemoryInfo().also { (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
+        val device = deviceState()
+        require(device.optInt("thermalStatus") < 3) { "The phone is too hot to load a specialist." }
+        val limit = minOf(available.availMem - 768L * 1024 * 1024, body.getLong("maxBytes"))
+        val apiKey = body.getString("apiKey")
+        require(apiKey.matches(Regex("[a-f0-9]{64}"))) { "Invalid specialist session key." }
+        val handles = mutableListOf<ParcelFileDescriptor>()
+        try {
+            for (f in listOfNotNull(model, projector)) {
+                val fd = ctx.contentResolver.openFileDescriptor(f.uri, "r") ?: error("Couldn't open the model file.")
+                handles.add(fd)
+                require(fd.statSize > 0) { "The model needs a seekable file on this phone." }
+            }
+            require(!available.lowMemory && handles.sumOf { it.statSize } + 768L * 1024 * 1024 <= limit) {
+                "There isn't enough available phone memory for this model."
+            }
+            val args = mutableListOf("-b", body.getInt("batch").coerceIn(16, 256).toString(),
+                "-ub", body.getInt("microBatch").coerceIn(16, 128).toString(), "-ngl", "0",
+                "--reasoning-budget", "96", "--reasoning-format", "deepseek", "--no-reasoning-preserve")
+            if (body.optBoolean("check")) args.add("--check-tensors")
+            if (projector != null) args.addAll(listOf("--mmproj", "dandroid-projector.gguf"))
+            val socketName = "dandroid-model-${UUID.randomUUID()}"
+            val socket = LocalServerSocket(socketName)
+            expertSocket = socket
+            expert.start("dandroid-model.gguf", body.getInt("contextSize").coerceIn(1024, 8192),
+                body.getInt("threads").coerceIn(1, 6), true, model.id, args, mapOf("DANDROID_MODEL_SOCKET" to socketName, "LLAMA_API_KEY" to apiKey))
+            require(expert.wanted != null) { expert.lastError ?: "The specialist couldn't start." }
+            Thread {
+                try {
+                    socket.use {
+                        val ready = StructPollfd().apply {
+                            fd = socket.fileDescriptor
+                            events = OsConstants.POLLIN.toShort()
+                        }
+                        check(Os.poll(arrayOf(ready), 12_000) > 0 && (ready.revents.toInt() and OsConstants.POLLIN) != 0) {
+                            "The native runner did not request its model file."
+                        }
+                        it.accept().use { peer ->
+                            require(peer.peerCredentials.uid == android.os.Process.myUid()) { "Unexpected model runner identity." }
+                            peer.setFileDescriptorsForSend(handles.map { fd -> fd.fileDescriptor }.toTypedArray())
+                            peer.outputStream.write(1)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Specialist file descriptor handoff ended", e)
+                } finally {
+                    handles.forEach { runCatching { it.close() } }
+                }
+            }.apply { isDaemon = true; start() }
+            return JSONObject().put("ok", true)
+        } catch (e: Exception) {
+            try { stopExpert() } finally { handles.forEach { runCatching { it.close() } } }
+            throw e
+        }
+    }
+
+    @Synchronized
+    fun stopExpert(): JSONObject {
+        val socket = expertSocket
+        expertSocket = null
+        runCatching { socket?.close() }
+        expert.stop()
+        return JSONObject().put("ok", true)
+    }
 
     private fun defaultThreads() = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6)
 
@@ -228,14 +370,15 @@ class LocalModel(private val ctx: Context) {
         val logTail = ArrayDeque<String>()
 
         @Synchronized
-        fun start(f: File, context: Int, threads: Int, lowMemory: Boolean) {
+        fun start(modelPath: String, context: Int, threads: Int, lowMemory: Boolean,
+                  alias: String = File(modelPath).name.removeSuffix(".gguf"), extra: List<String> = emptyList(), environment: Map<String, String> = emptyMap()) {
             ctxSize = context.coerceIn(512, 32768)
             noRepack = lowMemory
-            wanted = f.name
+            wanted = alias
             restarts = 0
             lastError = null
             stopProcess()
-            launch(f, threads)
+            launch(modelPath, threads, alias, extra, environment)
         }
 
         @Synchronized
@@ -246,16 +389,18 @@ class LocalModel(private val ctx: Context) {
 
         private fun stopProcess() {
             val p = proc
-            proc = null
             if (p != null) {
-                // Ask it to stop, then make sure it has really gone, so the port is free for the next start.
+                // Keep the handle until the process has actually exited.
                 p.destroy()
                 if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
                     p.destroyForcibly()
-                    p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+                    check(p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) { "The model runner did not stop." }
                 }
+                proc = null
             }
         }
+
+        fun hasProcess() = proc?.isAlive == true
 
         private fun ports() = basePort..basePort + 20
 
@@ -286,7 +431,7 @@ class LocalModel(private val ctx: Context) {
 
         private fun freePort(): Int? = ports().firstOrNull { !portInUse(it) && canBind(it) }
 
-        fun launch(f: File, threadsAsked: Int) {
+        fun launch(modelPath: String, threadsAsked: Int, alias: String, extra: List<String>, environment: Map<String, String>) {
             val bin = File(ctx.applicationInfo.nativeLibraryDir, "libllamaserver.so")
             if (!bin.exists()) { lastError = "This app version has no built-in model runner."; wanted = null; return }
             val threads = if (threadsAsked > 0) threadsAsked else defaultThreads()
@@ -301,42 +446,59 @@ class LocalModel(private val ctx: Context) {
             port = at
             val pb = ProcessBuilder(
                 bin.absolutePath,
-                "-m", f.absolutePath,
+                "-m", modelPath,
                 "--host", "127.0.0.1",
                 "--port", at.toString(),
                 "-c", ctxSize.toString(),
                 "-t", threads.toString(),
-                "--alias", f.name.removeSuffix(".gguf"),
+                "--alias", alias,
                 "--jinja",
                 "--no-webui",
                 // One request at a time, and a bounded prompt cache: llama.cpp's default (4 slots, an 8 GB prompt
                 // cache) grew to 13 GB in a desktop test with a Qwen3.5 model (about 156 MB per cached prompt).
                 "-np", "1",
-                "--cache-ram", if (slot == "decision") "0" else "1024",
+                "--cache-ram", if (slot == "chat") "1024" else "0",
+                *extra.toTypedArray(),
                 *(if (noRepack) arrayOf("--no-repack") else emptyArray()),
             ).redirectErrorStream(true)
             pb.environment()["HOME"] = dir.absolutePath
             pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
+            pb.environment().putAll(environment)
             val p = pb.start()
             proc = p
             startedAt = System.currentTimeMillis()
             Thread {
                 p.inputStream.bufferedReader().forEachLine { line ->
-                    Log.i(TAG, "[$slot] $line")
+                    if (slot != "expert") Log.i(TAG, "[$slot] $line")
                     synchronized(logTail) { logTail.addLast(line.take(300)); while (logTail.size > 40) logTail.removeFirst() }
                 }
                 val code = p.waitFor()
                 Log.w(TAG, "$slot llama-server exited with $code")
                 if (proc === p) {
-                    lastError = "The model runner stopped (code $code). " + synchronized(logTail) { logTail.takeLast(3).joinToString(" | ") }
+                    lastError = "The model runner stopped (code $code)." +
+                        if (slot == "expert") "" else " " + synchronized(logTail) { logTail.takeLast(3).joinToString(" | ") }
                     // Restart a few times while it's switched on (e.g. after the system killed it), then give up.
-                    if (wanted == f.name && restarts < 3) {
+                    if (slot != "expert" && wanted == alias && restarts < 3) {
                         restarts++
                         Thread.sleep(3000)
-                        synchronized(this) { if (wanted == f.name && proc === p) launch(f, threadsAsked) }
+                        synchronized(this) { if (wanted == alias && proc === p) launch(modelPath, threadsAsked, alias, extra, environment) }
                     } else if (proc === p) proc = null
                 }
             }.apply { isDaemon = true }.start()
+        }
+
+        private fun rssBytes(): Long? {
+            return File("/proc").listFiles()?.firstNotNullOfOrNull { d ->
+                if (d.name.toIntOrNull() == null) return@firstNotNullOfOrNull null
+                runCatching {
+                    val args = File(d, "cmdline").readText().split('\u0000')
+                    if (args.firstOrNull()?.endsWith("/libllamaserver.so") != true ||
+                        args.getOrNull(args.indexOf("--port").takeIf { it >= 0 }?.plus(1) ?: -1) != port.toString()) return@runCatching null
+                    File(d, "status").useLines { lines ->
+                        lines.firstOrNull { it.startsWith("VmRSS:") }?.trim()?.split(Regex("\\s+"))?.getOrNull(1)?.toLongOrNull()?.times(1024)
+                    }
+                }.getOrNull()
+            }
         }
 
         /** True once llama-server answers its health check (the model is loaded). */
@@ -364,6 +526,7 @@ class LocalModel(private val ctx: Context) {
                 .put("error", lastError ?: JSONObject.NULL)
                 .put("startedAt", if (running) startedAt else 0)
                 .put("lowMemory", noRepack)
+                .put("rssBytes", if (slot == "expert" && running) rssBytes() ?: JSONObject.NULL else JSONObject.NULL)
         }
     }
 
@@ -374,6 +537,8 @@ class LocalModel(private val ctx: Context) {
             val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
             o.put("batteryPct", bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY))
             o.put("charging", bm.isCharging)
+            val charge = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+            if (charge > 0) o.put("chargeMicroAh", charge)
         } catch (e: Exception) { }
         try {
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
@@ -399,6 +564,7 @@ class LocalModel(private val ctx: Context) {
             .put("download", dlName?.let { JSONObject().put("name", it).put("done", dlDone).put("total", dlTotal) } ?: JSONObject.NULL)
             .put("downloadError", dlError ?: JSONObject.NULL)
             .put("decision", decision.status())
+            .put("expert", expert.status())
             .put("device", deviceState())
             .put("slots", true)
         for (k in c.keys()) out.put(k, c.get(k))

@@ -31,6 +31,8 @@ export interface ModelRequest {
   onText: (delta: string) => void;
   /** Most tokens the AI may write back (sent to OpenRouter only). */
   maxTokens?: number;
+  /** Request caps and token counts from the native specialist runner. */
+  local?: { maxTokens: number; temperature?: number };
   /** Add prompt-cache markers (compress.layerCache; Claude API only). Off: the request is exactly as before. */
   cache?: boolean;
 }

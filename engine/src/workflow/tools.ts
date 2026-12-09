@@ -230,7 +230,7 @@ export const TOOLS: Record<string, ToolDef> = {
     run: async (i) => {
       const { createEvent } = await import("../calendar.ts");
       const r = await createEvent({ summary: String(i.title), start: String(i.start), durationMinutes: Number(i.durationMinutes) || 60, location: i.location ? String(i.location) : undefined, description: "Added by a DanDroid workflow." });
-      return { added: r.status === "created" || r.status === "duplicate", summary: r.detail };
+      return { added: r.status === "created" || r.status === "duplicate", verified: r.verified, summary: r.detail };
     },
   },
   openLoggedInSite: {

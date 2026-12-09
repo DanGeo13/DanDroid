@@ -270,6 +270,7 @@ export function Chat({ bot, messages, cards, onBack, onEdit, refresh, busy, voic
           <IconEdit />
         </button>
       </div>
+      {bot.expertActivity ? <div class="expert-activity" role="status">{bot.expertActivity}</div> : null}
       <div class="messages">
         {messages.length === 0 ? (
           <div class="empty">

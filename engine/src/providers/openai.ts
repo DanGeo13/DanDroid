@@ -50,6 +50,7 @@ export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: str
       body: JSON.stringify({
         model: req.model,
         stream: true,
+        ...(req.local ? { max_tokens: req.local.maxTokens, temperature: req.local.temperature ?? 0.2, stream_options: { include_usage: true } } : {}),
         ...(openRouter && maxTokens ? { max_tokens: maxTokens } : {}),
         messages: toOpenAI(req.system, req.messages),
         tools: req.tools.length
@@ -109,6 +110,7 @@ export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: str
     }
     blocks.push({ type: "tool_use", id: c.id, name: c.name, input });
   }
+  if (req.local && !finish) throw new Error("The specialist's response ended early.");
   // Cut off by the length limit: the answer isn't complete and a half-written tool call must never run.
   if (finish === "length") return { blocks: blocks.filter((b) => b.type !== "tool_use"), stopReason: "max_tokens", usage };
   return { blocks, stopReason: calls.length ? "tool_use" : "end", usage };

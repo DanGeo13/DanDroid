@@ -15,6 +15,7 @@ trap 'rm -rf "$src"' EXIT
 git clone -q --depth 1 --branch "$TAG" https://github.com/ggml-org/llama.cpp "$src/llama" 2>/dev/null
 got=$(git -C "$src/llama" rev-parse HEAD)
 [ "$got" = "$COMMIT" ] || { echo "llama.cpp $TAG is $got, expected $COMMIT" >&2; exit 1; }
+python3 scripts/patch-llama-android-saf.py "$src/llama"
 "$CMAKE_DIR/cmake" -S "$src/llama" -B "$src/build" -G Ninja -DCMAKE_MAKE_PROGRAM="$CMAKE_DIR/ninja" \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DGGML_OPENMP=OFF \
