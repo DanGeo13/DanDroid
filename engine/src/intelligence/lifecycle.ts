@@ -9,6 +9,7 @@ import type { ModelRequest, ModelTurn } from "../types.ts";
 import { LEVELS } from "./orchestrator.ts";
 import { worldOverview } from "./world.ts";
 import { FAMILIES, ROUTES, identifyFamily, type Family, type Intent } from "./router.ts";
+import { wizardRunning } from "./test-lock.ts";
 
 const MiB = 2 ** 20;
 
@@ -117,7 +118,7 @@ export type Expert = Awaited<ReturnType<typeof discover>>[number];
  * Whether typed chat should try the specialists at all: they're on, this is the Android app, and some model has
  * passed its text test. Cheap (no call to the phone), so a phone without specialists keeps its usual path untouched.
  */
-export const specialistsReady = () => prefs().enabled && bridgeAvailable() && Object.values(results.get().smoke).some((r) => r?.text);
+export const specialistsReady = () => !wizardRunning() && prefs().enabled && bridgeAvailable() && Object.values(results.get().smoke).some((r) => r?.text);
 export const saveSmoke = (key: string, smoke: SmokeResult) => results.update((s) => void (s.smoke[key] = smoke));
 export const saveBench = (key: string, benchmark: BenchmarkResult) => results.update((s) => void (s.bench[key] = benchmark));
 

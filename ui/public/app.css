@@ -671,3 +671,33 @@ html, body { overflow: hidden; }
 .act-who { margin: 0 0 .35rem; font-size: .85rem; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .act-mark.live i { animation: none; } }
 .warn-text { color: var(--warn); }
+/* Settings → AI → On-phone specialists: the model setup wizard (model-wizard.tsx). */
+.wizard { margin: .4rem 0 1rem; padding: .9rem; border-radius: var(--radius); background: var(--panel); box-shadow: inset 0 0 0 2px var(--sign); }
+.wizard-title { font-size: 1rem; margin: 0 0 .5rem; font-weight: 700; }
+.wizard-steps, .wizard-phases, .wizard-models { list-style: none; margin: .4rem 0 .8rem; padding: 0; }
+.wizard-steps li, .wizard-phases li { display: flex; align-items: center; justify-content: space-between; gap: .6rem; min-height: 2.6rem; padding: .25rem 0 .25rem 1.7rem; position: relative; color: var(--muted); }
+.wizard-steps li::before, .wizard-phases li::before { content: "○"; position: absolute; left: .2rem; font-weight: 700; }
+.wizard-steps li.done, .wizard-phases li.done { color: var(--text); }
+.wizard-steps li.done::before, .wizard-phases li.done::before { content: "✓"; color: var(--ok); }
+.wizard-steps li.now, .wizard-phases li.now { color: var(--text); font-weight: 600; }
+.wizard-steps li.now::before, .wizard-phases li.now::before { content: "●"; }
+.wizard-bar { height: .75rem; border-radius: 999px; background: var(--panel2); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+.wizard-bar span { display: block; height: 100%; background: var(--sign); transition: width .6s var(--ease-out); }
+.wizard-numbers { display: flex; justify-content: space-between; align-items: baseline; margin: .35rem 0 .6rem; font-variant-numeric: tabular-nums; }
+.wizard-numbers strong { font-size: 1.35rem; }
+.wizard-numbers span { color: var(--muted); font-size: .86rem; }
+.wizard-time { font-variant-numeric: tabular-nums; font-weight: 600; }
+.wizard-slow { margin: 0 0 .6rem; padding: .55rem .7rem; border-radius: var(--radius); color: var(--text); background: color-mix(in srgb, var(--warn) 16%, transparent); box-shadow: inset 3px 0 0 var(--warn); }
+.wizard-problem { margin: 0 0 .8rem; padding: .7rem; border-radius: var(--radius); background: color-mix(in srgb, var(--danger) 12%, transparent); box-shadow: inset 3px 0 0 var(--danger); }
+.wizard-problem p { margin: 0 0 .5rem; }
+.wizard-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.wizard-models li { display: flex; gap: .6rem; padding: .45rem 0; border-top: 1px solid var(--panel2); }
+.wizard-mark { width: 1.1rem; flex: none; text-align: center; font-weight: 700; color: var(--muted); }
+.wizard-models .is-passed .wizard-mark { color: var(--ok); }
+.wizard-models .is-failed .wizard-mark { color: var(--danger); }
+.wizard-models .is-testing .wizard-mark { color: var(--text); }
+.wizard-name { min-width: 0; }
+.wizard-error, .wizard-warning { display: block; font-size: .84rem; margin-top: .15rem; }
+.wizard-error { color: var(--danger); }
+.wizard-warning { color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .wizard-bar span { transition: none; } }

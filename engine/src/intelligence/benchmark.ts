@@ -1,6 +1,7 @@
 import type { ModelTurn, ToolSpec } from "../types.ts";
 import { discover, onExpert, phone, saveBench, saveSmoke, type BenchmarkResult, type Expert } from "./lifecycle.ts";
 import type { Intent } from "./router.ts";
+import { wizardRunning } from "./test-lock.ts";
 
 const textOf = (turn: ModelTurn) => turn.blocks.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
 const probeTool: ToolSpec = { name: "calendar_lookup", description: "Look up the person's work calendar on a given day.", inputSchema: {
@@ -12,10 +13,19 @@ function callsExpected(turn: ModelTurn) {
   return calls.length === 1 && calls[0].name === probeTool.name && calls[0].input?.date === "2026-12-09";
 }
 
-async function verify(file: Expert, signal?: AbortSignal) {
+/** The steps of a model's compatibility test, in order (the setup wizard shows them and its progress). */
+export const testPhases = (file: Pick<Expert, "family">) => [
+  "Loading the model into memory", "Checking it can write text", "Checking it can use tools",
+  ...file.family === "gemma" ? ["Loading the image part", "Checking it can read images"] : [],
+];
+type OnPhase = (index: number) => void;
+
+async function verify(file: Expert, signal?: AbortSignal, onPhase: OnPhase = () => {}) {
   const result = { at: new Date().toISOString(), text: false, tools: false, vision: false, error: undefined as string | undefined, projector: file.visionFile };
   try {
+    onPhase(0);
     await onExpert(file, { check: true, conservative: true, signal }, async ({ infer }) => {
+      onPhase(1);
       const answer = await infer({
         system: "You are completing a diagnostic. Follow the person's requested output format.",
         messages: [{ role: "user", content: [{ type: "text", text: "Reply with exactly the word READY." }] }],
@@ -23,6 +33,7 @@ async function verify(file: Expert, signal?: AbortSignal) {
       }, 256);
       result.text = answer.stopReason === "end" && /^READY[.!]?$/i.test(textOf(answer));
       if (!result.text) throw new Error("The runner loaded the file, but the text probe did not return the expected answer.");
+      onPhase(2);
       try {
         result.tools = callsExpected(await infer({
           system: "Call the available tool with the supplied argument.",
@@ -34,7 +45,10 @@ async function verify(file: Expert, signal?: AbortSignal) {
       }
     });
     if (file.family === "gemma") {
+      signal?.throwIfAborted();
+      onPhase(3);
       result.vision = await onExpert(file, { vision: true, conservative: true, signal }, async ({ infer }) => {
+        onPhase(4);
         const probe = async (data: string, expected: string) => textOf(await infer({
           system: "Report the colour in the supplied image. Use one word.",
           messages: [{ role: "user", content: [{ type: "text", text: "What colour fills this image?" }, { type: "image", mediaType: "image/png", data }] }],
@@ -75,10 +89,10 @@ const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floo
 const average = (values: number[]) => values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
 const weights = { tools: 20, planning: 20, prediction: 15, context: 15, recovery: 10, speed: 10, ram: 5, battery: 5 } as const;
 
-export async function testInstalled(id: string, benchmark = false, signal?: AbortSignal) {
+export async function testInstalled(id: string, benchmark = false, signal?: AbortSignal, onPhase?: OnPhase) {
   const file = (await discover(true)).find((x) => x.id === id);
   if (!file) throw new Error("Refresh the model folder and choose an installed model.");
-  const smoke = await verify(file, signal);
+  const smoke = await verify(file, signal, onPhase);
   signal?.throwIfAborted();
   if (!benchmark || !smoke.text) return { smoke };
   const before = await phone();
@@ -132,7 +146,9 @@ export const testStatus = () => ({
 });
 export function stopTest() { currentTest?.controller.abort(); }
 
+export const testRunning = () => Boolean(currentTest);
 export function startTest(id: string, benchmark: boolean) {
+  if (wizardRunning()) throw new Error("The model setup wizard is testing the models. Wait for it to finish or stop it.");
   if (currentTest) throw new Error("A specialist test is already running.");
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("Choose a discovered model.");
   const controller = new AbortController();

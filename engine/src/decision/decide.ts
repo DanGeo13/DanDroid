@@ -37,7 +37,7 @@ export interface Task {
   /** The key used when the model can't answer (plain-code behaviour). Must be one of the options. */
   fallback: string;
 }
-export type FallbackReason = "disabled" | "no-model" | "voice-busy" | "not-enough-memory" | "too-hot" | "low-battery" | "timeout" | "error" | "invalid-output" | "unsure" | "stale-context";
+export type FallbackReason = "disabled" | "no-model" | "voice-busy" | "testing" | "not-enough-memory" | "too-hot" | "low-battery" | "timeout" | "error" | "invalid-output" | "unsure" | "stale-context";
 
 export interface Result {
   kind: string;

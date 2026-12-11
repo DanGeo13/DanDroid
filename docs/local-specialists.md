@@ -83,6 +83,22 @@ The first deterministic chat checks cover the phone clock, cached weather warnin
 
 ## Testing on the POCO F8 Pro
 
+**The easy way: Test all models.** At the top of Settings → AI → On-phone specialists, the setup wizard checks the
+folder, finds the models and tests them one at a time, smallest file first (`engine/src/intelligence/wizard.ts`,
+`ui/src/model-wizard.tsx`). While it runs:
+
+- the ordinary on-phone AI is stopped (and started again afterwards), the Decision model is unloaded and waits, and
+  chat doesn't use specialists (`intelligence/test-lock.ts`). Cloud AIs keep answering;
+- it shows the model and step under way, a timer for that step, the overall percentage and a rough time left, which
+  improves as this phone measures its own steps;
+- a step that takes 90 seconds gets an alert; a step that reaches 5 minutes is stopped and reported as a problem;
+- a model that passes leads straight on to the next. A failure pauses the wizard with an alert, and you choose
+  **Try again**, **Skip this model** or **Stop**. The other on-phone AIs stay paused until you choose;
+- at the end you get an alert with how many passed. A model that passes text but not tools or images is marked
+  with a warning, and isn't given tools or pictures.
+
+The manual steps below still work for one model at a time.
+
 1. On a test build with the matching engine and APK, open Settings → AI → On-phone specialists. Choose the existing **AIModels** folder. The grant applies to that folder. The app leaves its files in place.
 2. Stop the ordinary phone model and Decision Intelligence model for the test, if either is loaded. Close any active voice call and let the phone cool first.
 3. Run **Test model** separately on each recognized file. The checks inspect the GGUF directory, ask the native loader to check tensors, and probe text and tool-call syntax. The image probe checks recognition on two distinct fixture images. If a projector is available, the test tries the one matched to the Gemma file. A successful text probe alone does not grant image capability.
