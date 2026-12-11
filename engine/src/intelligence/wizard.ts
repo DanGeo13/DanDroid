@@ -170,7 +170,7 @@ async function testModel(i: number) {
     if (!smoke.text) throw new Error(smoke.error ?? "It loaded, but didn't give the expected answer to the text check.");
     m.state = "passed";
     const notes = [!smoke.tools && `Tool use didn't pass${smoke.toolError ? ` (${smoke.toolError.replace(/\.$/, "")})` : ""}, so it won't be given tools.`,
-      m.phases.length > 3 && !smoke.vision && "Image reading didn't pass, so it won't be sent pictures."].filter(Boolean);
+      m.phases.length > 3 && !smoke.vision && `Image reading didn't pass${smoke.error ? ` (${smoke.error.replace(/\.$/, "")})` : ""}, so it won't be sent pictures.`].filter(Boolean);
     if (notes.length) m.warning = notes.join(" ");
     return true;
   } catch (e) {
