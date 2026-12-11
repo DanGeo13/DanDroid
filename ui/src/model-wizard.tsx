@@ -69,7 +69,10 @@ export function ModelWizard(props: {
             {!props.folderGranted && props.pickFolder ? <button class="btn small" onClick={props.pickFolder}>Choose folder</button> : null}
           </li>
           <li class={!props.folderGranted ? "" : testable.length ? "done" : "now"}>
-            <span>{testable.length ? `Found ${testable.length} model${testable.length === 1 ? "" : "s"}: ${testable.map((m) => props.families[m.family!] ?? m.name).join(", ")}` : "Find the models"}</span>
+            <span>{testable.length ? `Found ${testable.length} model${testable.length === 1 ? "" : "s"}: ${testable.map((m) => {
+              const label = props.families[m.family!] ?? m.name;
+              return testable.filter((o) => o.family === m.family).length > 1 ? `${label} (${m.name})` : label;
+            }).join(", ")}` : "Find the models"}</span>
             {props.folderGranted && !testable.length ? <button class="btn small secondary" onClick={props.refresh}>Look again</button> : null}
           </li>
           <li class={testable.length ? "now" : ""}><span>Test them</span></li>
@@ -126,6 +129,7 @@ export function ModelWizard(props: {
             <span class="wizard-mark" aria-hidden="true">{MARK[x.state]}</span>
             <span class="wizard-name"><strong>{x.name}</strong>
               <span class="help"> · {WORD[x.state]}{x.ms && x.state !== "testing" ? ` in ${clock(x.ms)}` : ""}</span>
+              {w.models.filter((y) => y.name === x.name).length > 1 ? <span class="wizard-file">{x.file}</span> : null}
               {x.error && x.state === "failed" ? <span class="wizard-error">{x.error}</span> : null}
               {x.warning ? <span class="wizard-warning">{x.warning}</span> : null}
             </span>

@@ -697,6 +697,7 @@ html, body { overflow: hidden; }
 .wizard-models .is-failed .wizard-mark { color: var(--danger); }
 .wizard-models .is-testing .wizard-mark { color: var(--text); }
 .wizard-name { min-width: 0; }
+.wizard-file { display: block; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .wizard-error, .wizard-warning { display: block; font-size: .84rem; margin-top: .15rem; }
 .wizard-error { color: var(--danger); }
 .wizard-warning { color: var(--warn); }

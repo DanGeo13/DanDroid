@@ -70,7 +70,7 @@ export type Phone = Slot & {
 };
 export interface FileEntry { id: string; name: string; size: number; metadata?: Record<string, unknown>; error?: string }
 export interface SmokeResult {
-  at: string; text: boolean; tools: boolean; vision: boolean; error?: string; projector?: string;
+  at: string; text: boolean; tools: boolean; vision: boolean; error?: string; toolError?: string; projector?: string;
 }
 export interface BenchmarkResult {
   at: string; passed: number; total: number; score: number | null;

@@ -34,6 +34,7 @@ export interface WizardStatus {
 // A step that takes this long gets an alert; one that takes the limit is stopped and reported as a problem.
 const slowAfterMs = () => Number(process.env.MAUSDROID_WIZARD_SLOW_MS ?? 90_000);
 const limitMs = () => Number(process.env.MAUSDROID_WIZARD_LIMIT_MS ?? 5 * 60_000);
+const memoryWaitMs = () => Number(process.env.MAUSDROID_WIZARD_MEMORY_WAIT_MS ?? 15_000);
 // Until this phone has measured a step, a guess: loading takes longest.
 const GUESS_MS = [40_000, 15_000, 15_000, 30_000, 20_000];
 
@@ -142,11 +143,25 @@ async function testModel(i: number) {
   r.controller = new AbortController();
   const signal = r.controller.signal;
   try {
-    const { smoke } = await testInstalled(m.id, false, signal, (index) => {
+    const onPhase = (index: number) => {
       if (r.phase && index > r.phase.index) (r.measured[r.phase.index] ??= []).push(Date.now() - r.phase.startedAt);
       r.phase = { index, startedAt: Date.now() };
       r.slow = null;
-    });
+    };
+    let { smoke } = await testInstalled(m.id, false, signal, onPhase);
+    // Android can take a little while to hand back the memory the previous model used: wait, then try once more.
+    if (!smoke.text && /enough available phone memory/i.test(smoke.error ?? "") && !signal.aborted) {
+      r.slow = `${m.name}: waiting ${Math.round(memoryWaitMs() / 1000)} seconds for the phone to free the memory the last model used, then trying again.`;
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, memoryWaitMs());
+        signal.addEventListener("abort", () => { clearTimeout(timer); resolve(null); }, { once: true });
+      });
+      if (!signal.aborted) {
+        r.phase = { index: 0, startedAt: Date.now() };
+        r.slow = null;
+        ({ smoke } = await testInstalled(m.id, false, signal, onPhase));
+      }
+    }
     if (r.phase) (r.measured[r.phase.index] ??= []).push(Date.now() - r.phase.startedAt);
     m.ms = Date.now() - r.modelStartedAt;
     m.tools = smoke.tools;
@@ -154,7 +169,7 @@ async function testModel(i: number) {
     if (signal.aborted) throw signal.reason;
     if (!smoke.text) throw new Error(smoke.error ?? "It loaded, but didn't give the expected answer to the text check.");
     m.state = "passed";
-    const notes = [!smoke.tools && "Tool use didn't pass, so it won't be given tools.",
+    const notes = [!smoke.tools && `Tool use didn't pass${smoke.toolError ? ` (${smoke.toolError.replace(/\.$/, "")})` : ""}, so it won't be given tools.`,
       m.phases.length > 3 && !smoke.vision && "Image reading didn't pass, so it won't be sent pictures."].filter(Boolean);
     if (notes.length) m.warning = notes.join(" ");
     return true;
