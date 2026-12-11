@@ -190,16 +190,18 @@ async function proceed(from: number) {
       return;
     }
   }
-  r.state = "done";
   r.current = null;
   r.phase = null;
-  r.finishedAt = new Date().toISOString();
   clearInterval(r.timer);
   await unload().catch(() => {});
   await restoreOthers();
+  if (run !== r || r.state !== "running") return; // stopped while putting things back
   const passed = r.models.filter((m) => m.state === "passed").length;
   const skipped = r.models.filter((m) => m.state === "skipped").length;
   alert("Model tests finished", `${passed} of ${r.models.length} passed${skipped ? `, ${skipped} skipped` : ""}.`);
+  // Only now "done": the other on-phone AIs are back when the screen says finished.
+  r.finishedAt = new Date().toISOString();
+  r.state = "done";
 }
 
 export async function startWizard() {
