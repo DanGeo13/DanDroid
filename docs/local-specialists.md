@@ -97,6 +97,26 @@ folder, finds the models and tests them one at a time, smallest file first (`eng
 - at the end you get an alert with how many passed. A model that passes text but not tools or images is marked
   with a warning, and isn't given tools or pictures.
 
+**The skills benchmark.** The wizard's second choice, **Skills benchmark**, runs 17 tasks on each model that has
+passed the quick check (`engine/src/intelligence/skills-bench.ts`), covering eight skills: coding, creating a product,
+using allowed skills (including not calling a skill that needs approval), following instructions, reviewing,
+testing, writing in your style (Australian spelling, plain words, short sentences, and your sign-off if you paste a
+writing sample) and multi-step workflows (a plan, and a calendar lookup followed by a reminder). Each answer is
+marked by plain code with named checks, never by another model. Model-written code is never run: coding is marked by
+the answer it gives, the bug it finds, and a regular expression it writes, matched against fixed strings.
+
+- Each task runs on its own; one that takes over 5 minutes is stopped and recorded, and the rest still run.
+- Every answer is kept. **Skills benchmark results** (below the wizard) shows who does each team job, each model's
+  scores, and **Read the answers**: what was asked, what the model answered (including skills it used and what they
+  returned) and each check.
+- Each job's score weights the skills it needs (Planner: workflows and instructions; Builder: coding, product,
+  skills and workflows; Inspector: reviewing and testing; Communicator: style and instructions), minus up to 30
+  points for slow answers. A model scoring 40 or more takes the job, chosen by file, so two copies of one model are
+  told apart. Your choice in Settings still comes first, and the Inspector is always a different kind of model from
+  the Builder.
+- These are phone-sized models. The scores show how each does on these tasks; they don't show it matches a cloud
+  assistant.
+
 The manual steps below still work for one model at a time.
 
 1. On a test build with the matching engine and APK, open Settings → AI → On-phone specialists. Choose the existing **AIModels** folder. The grant applies to that folder. The app leaves its files in place.

@@ -26,6 +26,8 @@ export interface ExpertPrefs {
   roles?: Partial<Record<"planner" | "executor" | "inspector" | "synthesiser", Family>>;
   /** Seconds a specialist stays loaded after its work, so the next step using it doesn't reload. 0: unload at once. */
   keepWarmSeconds?: number;
+  /** A sample of your own writing, pasted in Settings: the skills benchmark checks models write like it. */
+  styleSample?: string;
 }
 export const prefs = (): ExpertPrefs => ({
   enabled: true, routing: "auto", external: "explicit", maxMemoryMiB: 4608, disabled: [], responsibilities: {},
@@ -43,6 +45,11 @@ export function savePrefs(input: Omit<Partial<ExpertPrefs>, "workflowReviewer"> 
   if (input.workflowReviewer === null) delete current.workflowReviewer;
   if (Number.isFinite(input.maxMemoryMiB)) current.maxMemoryMiB = Math.round(Math.max(1024, Math.min(8192, input.maxMemoryMiB!)));
   if (Array.isArray(input.disabled)) current.disabled = [...new Set(input.disabled.filter(isId))].slice(0, 250);
+  if (typeof input.styleSample === "string") {
+    const sample = input.styleSample.replace(/\r/g, "").trim().slice(0, 2000);
+    if (sample) current.styleSample = sample;
+    else delete current.styleSample;
+  }
   if (Number.isFinite(input.keepWarmSeconds)) current.keepWarmSeconds = Math.round(Math.max(0, Math.min(300, input.keepWarmSeconds!)));
   if (input.roles && typeof input.roles === "object") {
     current.roles = Object.fromEntries(Object.entries(input.roles).filter(

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { ModelWizard } from "./model-wizard.tsx";
+import { SkillsResults } from "./skills-results.tsx";
 import { TeamPanel } from "./team-panel.tsx";
 
 type FileModel = {
@@ -15,7 +16,7 @@ type Settings = {
   enabled: boolean; routing: "auto" | "manual"; manual?: string; external: "explicit" | "blocked";
   workflowReviewer?: "chatgpt" | "claude" | null;
   maxMemoryMiB: number; disabled: string[]; responsibilities: Record<string, string>;
-  roles?: Record<string, string>; keepWarmSeconds?: number;
+  roles?: Record<string, string>; keepWarmSeconds?: number; styleSample?: string;
 };
 type Status = {
   error?: string; folderGranted: boolean; models: FileModel[];
@@ -37,6 +38,7 @@ export function ExpertSettings() {
   const [st, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [finished, setFinished] = useState(0);
   const load = () => api<Status>("experts").then(setStatus).catch((e: Error) => setError(e.message));
   useEffect(() => {
     void load();
@@ -73,8 +75,9 @@ export function ExpertSettings() {
     <section class="section">
       <h2>On-phone specialists</h2>
       <p class="help">Typed chat goes to the tested models in your AIModels folder first, one model in memory at a time. Until one passes its test, or when a request needs DanDroid to change something, your bot's usual AI answers and the activity says why.</p>
-      <ModelWizard folderGranted={st.folderGranted} models={st.models} families={families} onChange={() => void load()}
+      <ModelWizard folderGranted={st.folderGranted} models={st.models} families={families} onChange={() => { void load(); setFinished((n) => n + 1); }}
         pickFolder={shell?.pickModelFolder ? () => shell.pickModelFolder?.() : undefined} refresh={() => void action("experts/discover", {})} />
+      <SkillsResults stamp={finished} styleSample={prefs.styleSample} roleChoices={prefs.roles} families={families} onSaved={() => void load()} />
       <label class="toggle"><span>Use on-phone specialists for typed chat</span>
         <input type="checkbox" checked={prefs.enabled} disabled={busy || (!prefs.enabled && !available.some((m) => m.text && m.enabled))} onChange={() => save({ enabled: !prefs.enabled })} />
       </label>

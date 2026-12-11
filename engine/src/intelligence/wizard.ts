@@ -8,15 +8,21 @@ import { settings } from "../settings.ts";
 import { stopTest, testInstalled, testPhases, testRunning } from "./benchmark.ts";
 import { discover, phone, RUNNER_UPDATE, runnerSafe, unload, type Expert } from "./lifecycle.ts";
 import { FAMILIES } from "./router.ts";
+import { runSkills, SKILL_CASES, SKILLS } from "./skills-bench.ts";
 import { setWizardRunning } from "./test-lock.ts";
 
 export type ModelState = "waiting" | "testing" | "passed" | "failed" | "skipped";
 export interface WizardModel {
   id: string; name: string; file: string; phases: string[];
   state: ModelState; ms?: number; error?: string; warning?: string; tools?: boolean; vision?: boolean;
+  /** Skills benchmark: the scores, in one line. */
+  note?: string;
 }
+/** "check": the quick compatibility check. "skills": the skills benchmark (skills-bench.ts), which takes longer. */
+export type WizardMode = "check" | "skills";
 export interface WizardStatus {
   state: "idle" | "running" | "problem" | "done" | "stopped";
+  mode: WizardMode;
   startedAt?: string; finishedAt?: string;
   models: WizardModel[];
   current: number | null;
@@ -39,6 +45,7 @@ const memoryWaitMs = () => Number(process.env.MAUSDROID_WIZARD_MEMORY_WAIT_MS ??
 const GUESS_MS = [40_000, 15_000, 15_000, 30_000, 20_000];
 
 let run: {
+  mode: WizardMode; step?: AbortController;
   state: WizardStatus["state"]; startedAt: string; finishedAt?: string; models: WizardModel[]; current: number | null;
   phase: { index: number; startedAt: number } | null; modelStartedAt: number; slow: string | null; problem: string | null;
   paused: string[]; resumeLocal?: { model: string; contextSize?: number }; controller?: AbortController;
@@ -49,12 +56,12 @@ const label = (m: Expert) => m.family ? FAMILIES[m.family as keyof typeof FAMILI
 
 function estimate(index: number) {
   const seen = run!.measured.map((list) => list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0);
-  return seen[index] || GUESS_MS[index] || 20_000;
+  return seen[index] || (run!.mode === "skills" ? (index ? 40_000 : GUESS_MS[0]) : GUESS_MS[index]) || 20_000;
 }
 
 export function wizardStatus(): WizardStatus {
   const base = { slowAfterMs: slowAfterMs(), limitMs: limitMs() };
-  if (!run) return { state: "idle", models: [], current: null, phase: null, percent: 0, remainingMs: null, slow: null, problem: null, paused: [], ...base };
+  if (!run) return { state: "idle", mode: "check", models: [], current: null, phase: null, percent: 0, remainingMs: null, slow: null, problem: null, paused: [], ...base };
   const now = Date.now();
   // Each model counts in proportion to its steps' expected time; a step under way counts by its elapsed time,
   // up to 90% of what it's expected to take, so the bar never claims a step is finished before it is.
@@ -75,7 +82,7 @@ export function wizardStatus(): WizardStatus {
   const remainingMs = run.state === "running" ? Math.max(0, Math.round(total - done)) : null;
   const m = run.current === null ? undefined : run.models[run.current];
   return {
-    state: run.state, startedAt: run.startedAt, finishedAt: run.finishedAt, models: run.models, current: run.current,
+    state: run.state, mode: run.mode, startedAt: run.startedAt, finishedAt: run.finishedAt, models: run.models, current: run.current,
     phase: m && run.phase ? { index: run.phase.index, name: m.phases[run.phase.index], startedAt: new Date(run.phase.startedAt).toISOString(), elapsedMs: now - run.phase.startedAt } : null,
     percent, remainingMs, slow: run.slow, problem: run.problem, paused: run.paused, ...base,
   };
@@ -91,6 +98,11 @@ function watch() {
   const elapsed = Date.now() - run.phase.startedAt;
   const step = m.phases[run.phase.index].toLowerCase();
   if (elapsed >= limitMs()) {
+    // In the skills benchmark only the stuck case stops; the model's other cases still run.
+    if (run.mode === "skills" && run.phase.index > 0) {
+      if (run.step && !run.step.signal.aborted) run.step.abort(new Error(`Stopped after ${Math.round(elapsed / 60_000)} min.`));
+      return;
+    }
     run.controller?.abort(new Error(`Stopped after ${Math.round(elapsed / 60_000)} min: ${step} didn't finish.`));
     return;
   }
@@ -134,7 +146,7 @@ async function testModel(i: number) {
   const m = r.models[i];
   r.current = i;
   m.state = "testing";
-  m.error = m.warning = undefined;
+  m.error = m.warning = m.note = undefined;
   r.slow = null;
   r.alerted = false;
   r.problem = null;
@@ -148,6 +160,7 @@ async function testModel(i: number) {
       r.phase = { index, startedAt: Date.now() };
       r.slow = null;
     };
+    if (r.mode === "skills") return await benchModel(m, signal, onPhase);
     let { smoke } = await testInstalled(m.id, false, signal, onPhase);
     // Android can take a little while to hand back the memory the previous model used: wait, then try once more.
     if (!smoke.text && /enough available phone memory/i.test(smoke.error ?? "") && !signal.aborted) {
@@ -181,8 +194,28 @@ async function testModel(i: number) {
     if (r.state === "stopped") { m.state = "waiting"; m.error = undefined; }
     return false;
   } finally {
-    r.controller = undefined;
+    r.controller = r.step = undefined;
   }
+}
+
+/** The skills benchmark for one model: every case runs, a stuck or failed one is recorded and the next starts. */
+async function benchModel(m: WizardModel, signal: AbortSignal, onPhase: (index: number) => void) {
+  const r = run!;
+  const file = (await discover(true)).find((x) => x.id === m.id);
+  if (!file) throw new Error("This model isn't in the AIModels folder any more. Tap Refresh files.");
+  const result = await runSkills(file, {
+    signal,
+    onCase: (i) => onPhase(i + 1),
+    step: () => (r.step = new AbortController()).signal,
+  });
+  if (r.phase) (r.measured[r.phase.index] ??= []).push(Date.now() - r.phase.startedAt);
+  m.ms = Date.now() - r.modelStartedAt;
+  if (result.cases.every((c) => c.error)) throw new Error(`Every case failed. The first: ${result.cases[0].error}`);
+  m.state = "passed";
+  m.note = (Object.keys(SKILLS) as (keyof typeof SKILLS)[]).map((k) => `${SKILLS[k]} ${result.skills[k]}`).join(" · ");
+  const failed = result.cases.filter((c) => c.error).length;
+  if (failed) m.warning = `${failed} case${failed === 1 ? "" : "s"} didn't finish (open the results to see why).`;
+  return true;
 }
 
 /** Tests the models from `from` on, one at a time, until all are done or one fails. */
@@ -213,14 +246,15 @@ async function proceed(from: number) {
   if (run !== r || r.state !== "running") return; // stopped while putting things back
   const passed = r.models.filter((m) => m.state === "passed").length;
   const skipped = r.models.filter((m) => m.state === "skipped").length;
-  alert("Model tests finished", `${passed} of ${r.models.length} passed${skipped ? `, ${skipped} skipped` : ""}.`);
+  if (r.mode === "skills") alert("Skills benchmark finished", `${passed} of ${r.models.length} benchmarked${skipped ? `, ${skipped} skipped` : ""}. Open Settings → AI to read the answers and see the roles.`);
+  else alert("Model tests finished", `${passed} of ${r.models.length} passed${skipped ? `, ${skipped} skipped` : ""}.`);
   // Only now "done": the other on-phone AIs are back when the screen says finished.
   r.finishedAt = new Date().toISOString();
   r.state = "done";
 }
 
 /** Tests the chosen models (all of them when `ids` is left out or empty). */
-export async function startWizard(ids?: string[]) {
+export async function startWizard(ids?: string[], mode: WizardMode = "check") {
   if (run && (run.state === "running" || run.state === "problem")) throw new Error("The wizard is already open. Stop it before starting again.");
   if (!bridgeAvailable()) throw new Error("Testing on-phone models needs the Android app.");
   if (!runnerSafe()) throw new Error(RUNNER_UPDATE);
@@ -229,14 +263,18 @@ export async function startWizard(ids?: string[]) {
   if (testRunning()) stopTest();
   const found = (await discover(true)).filter((m) => m.family && !m.projector && !m.error);
   if (!found.length) throw new Error("No specialist models were found in your AIModels folder. Check the folder, then tap Refresh files.");
-  const models = ids?.length ? found.filter((m) => ids.includes(m.id)) : found;
-  if (!models.length) throw new Error("Those models aren't in the AIModels folder any more. Tap Refresh files and choose again.");
+  const listed = ids?.length ? found.filter((m) => ids.includes(m.id)) : found;
+  if (!listed.length) throw new Error("Those models aren't in the AIModels folder any more. Tap Refresh files and choose again.");
+  // The benchmark needs a model that can write text at all: the quick check shows that.
+  const models = mode === "skills" ? listed.filter((m) => m.text) : listed;
+  if (!models.length) throw new Error("Run the quick check first: none of the chosen models has passed it yet.");
   // Smallest first: a quick early pass shows the runner works before the bigger files.
   models.sort((a, b) => a.size - b.size);
   run = {
-    state: "running", startedAt: new Date().toISOString(), current: null, phase: null, modelStartedAt: Date.now(),
+    mode, state: "running", startedAt: new Date().toISOString(), current: null, phase: null, modelStartedAt: Date.now(),
     slow: null, problem: null, paused: [], measured: [], alerted: false,
-    models: models.map((m) => ({ id: m.id, name: label(m), file: m.name, phases: testPhases(m), state: "waiting" })),
+    models: models.map((m) => ({ id: m.id, name: label(m), file: m.name, state: "waiting",
+      phases: mode === "skills" ? ["Loading the model into memory", ...SKILL_CASES.map((c) => `${SKILLS[c.skill]}: ${c.title}`)] : testPhases(m) })),
   };
   setWizardRunning(true);
   try {

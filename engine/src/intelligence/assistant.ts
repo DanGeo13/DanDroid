@@ -6,6 +6,8 @@ import { FAMILIES, rankExperts, ROUTES, type Family, type Intent } from "./route
 import { recallWorld, rememberWorld, reviewAdvice, WorldState, type Handover } from "./world.ts";
 import { LEVELS, planTask, unsupportedFigures, type TaskPlan } from "./orchestrator.ts";
 import { readPlan, readVerdict, recordRole, roleFamily, ROLES, type ModelRole, type Plan } from "./roles.ts";
+import { benchRanking } from "./skills-bench.ts";
+import { settings } from "../settings.ts";
 import { addNode, createTask, endTeamTask, finishNode, getTeamTask, noteTask, readyNodes, reopenTask, retryNode, skipNode, startNode, type Pattern, type TeamTask } from "./tasks.ts";
 
 /** Where team work runs. Only this phone for now; each step records it so other phones can join later. */
@@ -277,8 +279,18 @@ export async function answerLocally(input: {
   const available = [...new Set(installed.filter((m) => m.family && m.text && m.enabled && !m.projector).map((m) => m.family!))];
   const pattern: Pattern = plan.level === 4 ? "adversarial" : intent === "finance" || intent === "logic" ? "parallel" : "sequential";
   const pick = (role: ModelRole, avoid: Family[] = []) => {
-    const choice = roleFamily(role, available.filter((f) => !avoid.includes(f)));
     const needsTools = role === "executor" && toolTask;
+    // Your choice in Settings comes first; then the skills benchmark's best model for the role that's available now
+    // (by file, so two copies of one family are told apart); then measured results and the defaults.
+    const chosen = settings().experts?.roles?.[role];
+    if (!chosen || !available.includes(chosen)) {
+      for (const ranked of benchRanking(role)) {
+        if (avoid.includes(ranked.family)) continue;
+        const model = pool(ranked.family, needsTools, false).find((m) => m.id === ranked.id);
+        if (model) return { model, why: `best in the skills benchmark for this role (${ranked.score})` };
+      }
+    }
+    const choice = roleFamily(role, available.filter((f) => !avoid.includes(f)));
     const model = choice.family ? pool(choice.family, needsTools, false).find((m) => m.family === choice.family) : undefined;
     if (model) return { model, why: choice.why };
     const stand = pool(choice.family, needsTools, false).find((m) => !avoid.includes(m.family!));

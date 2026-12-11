@@ -23,7 +23,7 @@ type OnPhase = (index: number) => void;
 const PROBE_TOKENS = 1024;
 // Reasoning models think first (<think>…</think>); maths-trained ones (Phi-4 Mini Reasoning) box their final answer
 // as \boxed{…}. Both are removed so the answer itself is checked.
-const withoutThinking = (text: string) => text.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
+export const withoutThinking = (text: string) => text.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
   .replace(/\\boxed\{([^{}]*)\}/g, "$1").replace(/^\s*\\\[|\\\]\s*$/gm, "").trim();
 /** Why a tool check didn't pass, in plain words (shown in the setup wizard). */
 function toolProblem(reply: ModelTurn) {
