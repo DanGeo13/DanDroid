@@ -20,28 +20,50 @@ export const testPhases = (file: Pick<Expert, "family">) => [
 ];
 type OnPhase = (index: number) => void;
 
+const PROBE_TOKENS = 1024;
+const withoutThinking = (text: string) => text.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "").trim();
+/** Why a tool check didn't pass, in plain words (shown in the setup wizard). */
+function toolProblem(reply: ModelTurn) {
+  const calls = reply.blocks.filter((b) => b.type === "tool_use");
+  if (reply.stopReason === "max_tokens") return "It ran out of room before calling the tool.";
+  if (!calls.length) return "It answered in words instead of calling the tool.";
+  if (calls.length > 1) return "It called the tool more than once.";
+  if (calls[0].name !== probeTool.name) return `It called a tool that doesn't exist ("${calls[0].name}").`;
+  return "It called the tool with the wrong date.";
+}
+
 async function verify(file: Expert, signal?: AbortSignal, onPhase: OnPhase = () => {}) {
-  const result = { at: new Date().toISOString(), text: false, tools: false, vision: false, error: undefined as string | undefined, projector: file.visionFile };
+  const result = { at: new Date().toISOString(), text: false, tools: false, vision: false, error: undefined as string | undefined,
+    toolError: undefined as string | undefined, projector: file.visionFile };
   try {
     onPhase(0);
     await onExpert(file, { check: true, conservative: true, signal }, async ({ infer }) => {
       onPhase(1);
+      // Reasoning models (Phi-4 Mini Reasoning, Qwen with thinking on) think before they answer, and that thinking
+      // counts towards the limit: they get room for it, and the answer is the last line once any thinking is removed.
       const answer = await infer({
         system: "You are completing a diagnostic. Follow the person's requested output format.",
         messages: [{ role: "user", content: [{ type: "text", text: "Reply with exactly the word READY." }] }],
         tools: [],
-      }, 256);
-      result.text = answer.stopReason === "end" && /^READY[.!]?$/i.test(textOf(answer));
-      if (!result.text) throw new Error("The runner loaded the file, but the text probe did not return the expected answer.");
+      }, PROBE_TOKENS);
+      const said = withoutThinking(textOf(answer));
+      result.text = answer.stopReason === "end" && /^\W*READY\W*$/i.test(said.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) ?? "");
+      if (!result.text) {
+        throw new Error(answer.stopReason === "max_tokens" ? "It was still writing or thinking when it ran out of room, so it never gave the one-word answer."
+          : said ? `It answered "${said.replace(/\s+/g, " ").slice(0, 80)}" instead of the one word READY.` : "It loaded, but gave an empty answer.");
+      }
       onPhase(2);
       try {
-        result.tools = callsExpected(await infer({
+        const reply = await infer({
           system: "Call the available tool with the supplied argument.",
           messages: [{ role: "user", content: [{ type: "text", text: toolPrompt }] }],
           tools: [probeTool],
-        }, 256));
-      } catch {
+        }, PROBE_TOKENS);
+        result.tools = callsExpected(reply);
+        if (!result.tools) result.toolError = toolProblem(reply);
+      } catch (e) {
         // Text inference can be usable with a template that has no tool-call support.
+        result.toolError = e instanceof Error ? e.message : "The tool check failed.";
       }
     });
     if (file.family === "gemma") {

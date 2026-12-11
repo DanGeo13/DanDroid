@@ -289,7 +289,10 @@ class LocalModel(private val ctx: Context) {
         val available = ActivityManager.MemoryInfo().also { (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
         val device = deviceState()
         require(device.optInt("thermalStatus") < 3) { "The phone is too hot to load a specialist." }
-        val limit = minOf(available.availMem - 768L * 1024 * 1024, body.getLong("maxBytes"))
+        // The model's files plus 768 MB of working room must fit in what Android reports free and in the
+        // "Maximum model memory" setting. (The 768 MB used to be taken off twice, so a model needed 1.5 GB spare.)
+        val maxBytes = body.getLong("maxBytes")
+        val limit = minOf(available.availMem, maxBytes)
         val apiKey = body.getString("apiKey")
         require(apiKey.matches(Regex("[a-f0-9]{64}"))) { "Invalid specialist session key." }
         val handles = mutableListOf<ParcelFileDescriptor>()
@@ -299,8 +302,11 @@ class LocalModel(private val ctx: Context) {
                 handles.add(fd)
                 require(fd.statSize > 0) { "The model needs a seekable file on this phone." }
             }
-            require(!available.lowMemory && handles.sumOf { it.statSize } + 768L * 1024 * 1024 <= limit) {
-                "There isn't enough available phone memory for this model."
+            val need = handles.sumOf { it.statSize } + 768L * 1024 * 1024
+            val gb = { b: Long -> String.format(java.util.Locale.ROOT, "%.1f", b / 1e9) }
+            require(!available.lowMemory && need <= limit) {
+                if (maxBytes < available.availMem) "This model needs about ${gb(need)} GB, more than your Maximum model memory setting (${gb(maxBytes)} GB). Raise it in Settings → AI → Routing and memory settings."
+                else "There isn't enough available phone memory for this model: it needs about ${gb(need)} GB and ${gb(available.availMem)} GB is free. Close other apps and try again."
             }
             val args = mutableListOf("-b", body.getInt("batch").coerceIn(16, 256).toString(),
                 "-ub", body.getInt("microBatch").coerceIn(16, 128).toString(), "-ngl", "0",

@@ -19,13 +19,18 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
   let wrongAnswer = new Set(); // models that give the wrong answer to the text check
   let stuck = new Set(); // models that never finish loading
   let overlapping = false;
+  const wordsNotTools = new Set([models[1].id]); // Qwen answers the tool check in words
+  let shortOfMemory = new Set([models[1].id]); // the first load of Qwen finds the memory not yet freed
+  const starts = [];
   const runner = http.createServer(async (req, res) => {
     let data = "";
     for await (const chunk of req) data += chunk;
     const body = JSON.parse(data);
     const user = body.messages.at(-1)?.content;
-    const tool = typeof user === "string" && user.startsWith("Call calendar_lookup") ? { name: "calendar_lookup", arguments: '{"date":"2026-12-09"}' } : undefined;
-    const content = wrongAnswer.has(body.model) ? "Hello there" : "READY";
+    const asksTool = typeof user === "string" && user.startsWith("Call calendar_lookup");
+    const tool = asksTool && !wordsNotTools.has(body.model) ? { name: "calendar_lookup", arguments: '{"date":"2026-12-09"}' } : undefined;
+    // Qwen thinks out loud first, like a reasoning model; the answer is its last line.
+    const content = wrongAnswer.has(body.model) ? "Hello there" : asksTool ? "I would look up the calendar." : body.model === models[1].id ? "<think>The person wants one word.</think>\nSure.\nREADY" : "READY";
     res.writeHead(200, { "content-type": "text/event-stream" });
     const choice = tool ? { delta: { tool_calls: [{ index: 0, id: "t1", function: tool }] }, finish_reason: "tool_calls" } : { delta: { content }, finish_reason: "stop" };
     res.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
@@ -54,7 +59,16 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
       };
     }
     if (req.url === "/local-model/experts") out = { models };
-    if (req.url === "/local-model/expert/start") { overlapping ||= Boolean(resident); resident = body.id; }
+    if (req.url === "/local-model/expert/start") {
+      starts.push(body.id);
+      if (shortOfMemory.delete(body.id)) {
+        res.writeHead(500);
+        res.end(JSON.stringify({ error: "There isn't enough available phone memory for this model: it needs about 3.9 GB and 3.1 GB is free. Close other apps and try again." }));
+        return;
+      }
+      overlapping ||= Boolean(resident);
+      resident = body.id;
+    }
     if (req.url === "/local-model/expert/stop") resident = null;
     if (req.url === "/local-model/stop") body.slot === "decision" ? decision = "off" : mainModel = "off";
     if (req.url === "/local-model/start") mainModel = "ready";
@@ -64,7 +78,7 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
   t.after(() => { bridge.closeAllConnections(); bridge.close(); });
   const e = await startEngine({ env: {
     MAUSDROID_BRIDGE_URL: `http://127.0.0.1:${bridge.address().port}`, MAUSDROID_BRIDGE_TOKEN: "x",
-    MAUSDROID_WIZARD_SLOW_MS: "1500", MAUSDROID_WIZARD_LIMIT_MS: "5000", MAUSDROID_WIZARD_WATCH_MS: "100",
+    MAUSDROID_WIZARD_SLOW_MS: "1500", MAUSDROID_WIZARD_LIMIT_MS: "5000", MAUSDROID_WIZARD_WATCH_MS: "100", MAUSDROID_WIZARD_MEMORY_WAIT_MS: "200",
   } });
   t.after(() => e.stop());
   const wizard = async () => (await e.call("/api/experts/wizard")).data;
@@ -98,8 +112,11 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
   // Qwen passes and the wizard carries on to Granite, which fails: it stops there and alerts.
   await e.until(async () => (await wizard()).state === "problem", "the failed model pauses the wizard");
   let w = await wizard();
-  assert.equal(w.models[0].state, "passed");
+  assert.equal(w.models[0].state, "passed", "a reasoning model's last line counts as its answer");
+  assert.equal(starts.filter((id) => id === models[1].id).length, 2, "short of memory: waited, then loaded again");
+  assert.match(w.models[0].warning, /Tool use didn't pass \(It answered in words instead of calling the tool\)/);
   assert.equal(w.models[1].state, "failed");
+  assert.match(w.models[1].error, /It answered "Hello there" instead of the one word READY/);
   assert.match(w.problem, /Granite.*failed/);
   assert.equal(w.models[2].state, "waiting");
   assert.ok(w.percent > 0 && w.percent < 100);
