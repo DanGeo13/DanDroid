@@ -4,16 +4,36 @@ DanDroid's typed chat tries a team of on-phone specialists first, with version-s
 
 ## How the team works
 
-The five models work as a mixture of agents: a plain-code lead decides who does what, specialists do the work, and plain code checks the result. Only one model is in memory at a time, so a team works in turns, not at once. The code is in `engine/src/intelligence/orchestrator.ts`, and `assistant.ts` runs it.
+The five models work as a mixture of agents run by plain code: a dispatcher (plain code) sorts each request, expert roles do the work, and plain code checks it and keeps the record. It is not one merged model. Everything runs on this phone (the POCO), one model in memory at a time. Code: `orchestrator.ts` (dispatcher and levels), `roles.ts` (roles and measured results), `tasks.ts` (saved task graphs) and `assistant.ts` (runs the patterns).
 
-| Level | Name | Who works |
+**Expert roles** (`roles.ts`). Each role has its own instructions, a narrow duty, what it may use, the shape of its answer, a done-when check, a context budget and a retry limit.
+
+| Role | Default model | Duty | Answer, checked by plain code |
+|---|---|---|---|
+| Dispatcher | Plain code | Sorts the request: kind, difficulty, experts, facts to fetch | Not a model: instant and repeatable |
+| Planner | Phi-4 Mini Reasoning | Breaks the goal into up to 5 steps with done-when checks | JSON plan; unusable plans are retried once, then skipped |
+| Builder | Qwen3.5-4B | Does the work with permitted read-only lookups | Text; never accepted without the inspector |
+| Inspector | Granite 4.1 3B | Decides what a correct answer needs, then checks the draft | JSON verdict; unreadable counts as a fail, never a pass |
+| Communicator | Gemma 4 E2B | Writes the checked answer clearly | Text; if it adds any figure, the checked wording is used instead |
+
+These are starting points. Each piece of role work is recorded (accepted or not, first try or not, time). A role moves to another model only when that model has at least 8 runs and at least 15 points more accepted work than the default, or when you choose one in Settings. Model weights are never changed.
+
+**Levels and patterns.**
+
+| Level | Pattern | What happens |
 |---|---|---|
-| 0 | Plain code | TypeScript answers from DanDroid's data: clock, weather warnings, upcoming bills, duplicate calendar events. No model. |
-| 1 | Fast | LFM2 for quick conversation, summaries and update checks. |
-| 2 | One specialist | The best tested model for the kind of request: Granite for calendar, email and tools; Phi for logic; Gemma for images; Qwen for detailed conversation. |
-| 3 | Team | Planning and money questions. A lead drafts (Qwen for plans, Phi for money), a second model from another family checks it and replies AGREE or a corrected answer, and plain code compares the figures in both with the evidence. |
-| 4 | Independent check | "Double-check" requests, and consequential ones. The second model assesses the evidence without seeing the first answer. Figures that aren't in the evidence are listed. |
+| 0 | Plain code | TypeScript answers from DanDroid's data: clock, weather warnings, upcoming bills, duplicate events. No model. |
+| 1–2 | Direct | The best tested specialist answers, using lookups if needed. Simple requests never get the full team. |
+| 3 | Plan, do, check, write up | Planning requests: planner → builder → inspector → communicator. |
+| 3 | Two independent analyses | Money and logic: two builders from different families answer separately from the same evidence. The inspector compares them and treats disagreements as problems (agreement alone isn't proof). On one phone the second runs after the first. |
+| 4 | Proposal and critic | "Double-check" requests: the builder proposes, and an inspector from another family works out what the evidence supports and looks for flaws. |
 | 5 | Coding agent | Claude Code or Codex, only when asked by name. |
+
+**Fix and recheck.** When the inspector fails the work, or plain code finds figures that aren't in the evidence, the builder gets the specific problems and corrects its work, and the inspector checks again. A second failure changes approach: a builder from another family tries. After 2 corrections the answer is given with "Not fully verified" and the open problems, never as checked.
+
+**Saved tasks** (`tasks.ts`). Team work is a small dependency graph, saved after every step: each step's role, model, device, tries, output and a note, plus the task's verified facts, unchecked assumptions (never saved as memories), history and corrections. Plain code decides what runs next. If DanDroid restarts mid-task, the task shows as interrupted with its finished steps kept; **Resume** in Settings continues it without repeating finished steps. You can also pause or cancel a task there. A paused task finishes its current step and starts nothing new.
+
+**Fewer reloads.** After a successful step, a specialist stays loaded for 45 seconds (Settings: off, 45 seconds or 2 minutes), so the next step with the same model doesn't reload it. A failure unloads at once. The ordinary on-phone AI and the decisions model always get the memory first: they unload a waiting specialist before they start.
 
 Before any model answers, plain code fetches the facts the request needs (bills for money questions, weather warnings and transport status for update checks, today's duplicates for calendar questions). Results go into a shared world state with their source, time, freshness, verification and uncertainties (`world.ts`). A fresh entry is reused by the next request instead of being fetched again. Settings lists what is shared and whether it is still fresh. The checker receives a structured handover: objective, evidence, constraints, completed steps, outstanding steps and the proposal. A choice in **Expert responsibilities** changes the lead for that kind of request.
 
@@ -27,6 +47,25 @@ The chat's live activity shows each step with who did it and why: the plan ("Mul
 - a specialist fails before any reply is shown.
 
 With **Local AI only** on, the fallback is the ordinary on-phone AI, never an online one. With **External inference for specialist chat** set to **Blocked**, there is no fallback: the specialist's error is shown and no other AI is used. A phone with no tested specialist skips the team entirely, with no extra steps. Requests from calls, voice and background routines keep their existing paths.
+
+## Status against the distributed team plan
+
+Built for the POCO first, as asked. Verified with the engine's automated tests against a simulated phone, not yet on the POCO.
+
+| Area | Status |
+|---|---|
+| Expert roles with their own instructions, limits, answer formats and done-when checks | Built |
+| Plain-code dispatcher and orchestrator (models never hold execution state) | Built |
+| Saved task graphs that survive restarts, with pause, resume and cancel | Built |
+| Plan-do-check-write, independent analyses, proposal-and-critic, fix-and-recheck | Built (independent analyses run one after another on one phone) |
+| Measured results per role and model, and routing that follows them | Built (results build up with use) |
+| Keeping a model loaded between steps to cut reloads | Built |
+| Evidence first: plain-code facts and figure checks outrank model claims; assumptions aren't saved as memories | Built |
+| Five-run review of new workflows; local-first with optional, explicit frontier models | Existing, unchanged |
+| Persistent goals, routines and the work list | Existing (Goals, Routines, Work list); not yet connected to team tasks |
+| Other phones (Pixel 9 Pro, Pixel 7 Pro) as workers, scheduling between phones, true parallel steps | Not started, by request. Each step already records its device so phones can be added later |
+| Benchmark of team patterns against single models and frontier reference answers | Not started. The existing benchmark scores single models |
+| Device dashboard across phones | Not started (single phone); Settings shows this phone's tasks and roles |
 
 ## Repository audit
 

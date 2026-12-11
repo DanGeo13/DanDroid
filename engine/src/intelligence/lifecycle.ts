@@ -21,6 +21,10 @@ export interface ExpertPrefs {
   maxMemoryMiB: number;
   disabled: string[];
   responsibilities: Partial<Record<Intent, Family>>;
+  /** Which model fills each expert role (roles.ts). Unset: measured results, then the defaults. */
+  roles?: Partial<Record<"planner" | "executor" | "inspector" | "synthesiser", Family>>;
+  /** Seconds a specialist stays loaded after its work, so the next step using it doesn't reload. 0: unload at once. */
+  keepWarmSeconds?: number;
 }
 export const prefs = (): ExpertPrefs => ({
   enabled: true, routing: "auto", external: "explicit", maxMemoryMiB: 4608, disabled: [], responsibilities: {},
@@ -38,6 +42,12 @@ export function savePrefs(input: Omit<Partial<ExpertPrefs>, "workflowReviewer"> 
   if (input.workflowReviewer === null) delete current.workflowReviewer;
   if (Number.isFinite(input.maxMemoryMiB)) current.maxMemoryMiB = Math.round(Math.max(1024, Math.min(8192, input.maxMemoryMiB!)));
   if (Array.isArray(input.disabled)) current.disabled = [...new Set(input.disabled.filter(isId))].slice(0, 250);
+  if (Number.isFinite(input.keepWarmSeconds)) current.keepWarmSeconds = Math.round(Math.max(0, Math.min(300, input.keepWarmSeconds!)));
+  if (input.roles && typeof input.roles === "object") {
+    current.roles = Object.fromEntries(Object.entries(input.roles).filter(
+      ([role, family]) => ["planner", "executor", "inspector", "synthesiser"].includes(role) && Object.hasOwn(FAMILIES, family as string),
+    )) as ExpertPrefs["roles"];
+  }
   if (input.responsibilities && typeof input.responsibilities === "object") {
     current.responsibilities = Object.fromEntries(Object.entries(input.responsibilities).filter(
       ([intent, family]) => Object.hasOwn(ROUTES, intent) && Object.hasOwn(FAMILIES, family),
@@ -143,9 +153,24 @@ type Inference = {
   infer: (request: Omit<ModelRequest, "model" | "onText" | "signal" | "local">, maxTokens?: number) => Promise<ModelTurn>;
 };
 
-// Each job owns the one specialist process until its final inference ends. Every path then unloads it.
+// Each job owns the one specialist process until its final inference ends. After a successful job the model stays
+// loaded for keepWarmSeconds (default 45), so a team's next step with the same model doesn't reload it; then, or on
+// any failure, or when another model or the ordinary on-phone AI needs the slot, it's unloaded.
 let queue: Promise<unknown> = Promise.resolve();
 let active: AbortController | undefined;
+type Warm = { id: string; port: number; apiKey: string; timer?: ReturnType<typeof setTimeout> };
+let warm: Warm | undefined;
+const keepWarmMs = () => (prefs().keepWarmSeconds ?? 45) * 1000;
+function coolDown() {
+  if (warm?.timer) clearTimeout(warm.timer);
+  warm = undefined;
+}
+/** Stops a specialist kept loaded between steps (not one that is working), so another model can use the slot. */
+export async function releaseSpecialist() {
+  if (!warm || active) return;
+  coolDown();
+  await serial(() => bridge("/local-model/expert/stop", {}, 12_000)).catch(() => {});
+}
 let depth = 0;
 let queueGeneration = 0;
 function serial<T>(fn: () => Promise<T>) {
@@ -158,6 +183,7 @@ function serial<T>(fn: () => Promise<T>) {
 
 export function unload() {
   queueGeneration++;
+  coolDown();
   active?.abort();
   const pending = queue.then(() => bridge("/local-model/expert/stop", {}));
   queue = pending.catch(() => {});
@@ -184,7 +210,8 @@ export function onExpert<T>(
     const started = Date.now();
     let loaded = false;
     let port = 0;
-    const apiKey = randomBytes(32).toString("hex");
+    let apiKey = randomBytes(32).toString("hex");
+    let keep = false;
     let peakRss: number | undefined;
     let tokens = 0;
     let generationMs = 0;
@@ -201,8 +228,17 @@ export function onExpert<T>(
       if (typeof modelContext === "number" && modelContext >= 1024) cfg.contextSize = Math.min(cfg.contextSize, modelContext);
       const projector = options.vision ? file.visionFile : undefined;
       local.signal.throwIfAborted();
+      const reuse = warm && warm.id === `${file.id}:${projector ?? ""}` && !options.check &&
+        st.expert.state === "ready" && st.expert.model === file.id && st.expert.port === warm.port ? warm : undefined;
+      if (warm?.timer) clearTimeout(warm.timer);
+      if (reuse) apiKey = reuse.apiKey;
+      else if (warm || st.expert.state === "ready" || st.expert.state === "loading") {
+        warm = undefined;
+        await bridge("/local-model/expert/stop", {}, 12_000);
+      }
+      warm = undefined;
       loaded = true;
-      await bridge("/local-model/expert/start", { ...cfg, tree: settings().localModel?.folder ?? "", id: file.id, projector, check: options.check, apiKey });
+      if (!reuse) await bridge("/local-model/expert/start", { ...cfg, tree: settings().localModel?.folder ?? "", id: file.id, projector, check: options.check, apiKey });
       const until = Date.now() + (options.check ? 180_000 : 100_000);
       for (;;) {
         local.signal.throwIfAborted();
@@ -217,7 +253,7 @@ export function onExpert<T>(
         if (Date.now() > until) throw new Error("Loading the specialist timed out.");
         await delay(400, undefined, { signal: local.signal });
       }
-      return await job({ model: file, profile: cfg, infer: async (req, maxTokens = 512) => {
+      const result = await job({ model: file, profile: cfg, infer: async (req, maxTokens = 512) => {
         local.signal.throwIfAborted();
         const at = Date.now();
         const timed = new AbortController();
@@ -254,11 +290,23 @@ export function onExpert<T>(
           local.signal.removeEventListener("abort", abort);
         }
       } });
+      keep = !options.check && keepWarmMs() > 0;
+      if (keep) {
+        const held: Warm = { id: `${file.id}:${projector ?? ""}`, port, apiKey };
+        held.timer = setTimeout(() => {
+          if (warm !== held) return;
+          warm = undefined;
+          void serial(() => bridge("/local-model/expert/stop", {}, 12_000)).catch(() => {});
+        }, keepWarmMs());
+        held.timer.unref?.();
+        warm = held;
+      }
+      return result;
     } catch (e) {
       failure = local.signal.aborted ? "Cancelled or timed out." : e instanceof Error ? e.message.slice(0, 240) : "Inference failed.";
       throw e;
     } finally {
-      if (loaded) {
+      if (loaded && !keep) {
         try { await bridge("/local-model/expert/stop", {}, 12_000); } catch { failure ??= "Couldn't unload the specialist."; }
       }
       active = undefined;
