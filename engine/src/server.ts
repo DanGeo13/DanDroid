@@ -1364,10 +1364,13 @@ route("POST", "/api/experts/unload", async () => {
 });
 // The model setup wizard (intelligence/wizard.ts): tests every specialist in turn with the other on-phone AIs paused.
 route("GET", "/api/experts/wizard", async () => json((await import("./intelligence/wizard.ts")).wizardStatus()));
-route("POST", "/api/experts/wizard/:action", async (_req, [action]) => {
+route("POST", "/api/experts/wizard/:action", async (req, [action]) => {
   const w = await import("./intelligence/wizard.ts");
   try {
-    if (action === "start") return json(await w.startWizard());
+    if (action === "start") {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((id: unknown): id is string => typeof id === "string").slice(0, 50) : undefined;
+      return json(await w.startWizard(ids));
+    }
     if (action === "close") return json(w.closeWizard());
     if (action === "retry" || action === "skip" || action === "stop") return json(await w.wizardAction(action));
   } catch (e) {

@@ -44,11 +44,14 @@ export function ModelWizard(props: {
   // When the run ends, the model list above it has new results.
   useEffect(() => { if (w && (w.state === "done" || w.state === "stopped")) props.onChange(); }, [w?.state]);
 
-  async function act(action: "start" | "retry" | "skip" | "stop" | "close") {
+  // Which models to test: by default the ones that haven't passed yet (all of them if every one has).
+  const [picked, setPicked] = useState<string[] | null>(null);
+  async function act(action: "start" | "retry" | "skip" | "stop" | "close", body: object = {}) {
     setError("");
     setBusy(true);
     try {
-      setW(await api<Wizard>(`experts/wizard/${action}`, { method: "POST", body: {} }));
+      setW(await api<Wizard>(`experts/wizard/${action}`, { method: "POST", body }));
+      if (action === "close") setPicked(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -57,28 +60,50 @@ export function ModelWizard(props: {
   }
   if (!w) return null;
   const testable = props.folderGranted ? props.models.filter((m) => m.family && !m.projector && !m.error) : [];
+  const notPassed = testable.filter((m) => !m.text).map((m) => m.id);
+  const chosen = (picked ?? (notPassed.length ? notPassed : testable.map((m) => m.id))).filter((id) => testable.some((m) => m.id === id));
 
   if (w.state === "idle") {
     return (
       <div class="wizard">
-        <h3 class="wizard-title">Test all models</h3>
-        <p class="help">Tests each model in your AIModels folder, one at a time. While it runs, the other on-phone AIs are paused. Cloud AIs keep answering.</p>
+        <h3 class="wizard-title">Test your models</h3>
+        <p class="help">Tests the models you choose, one at a time. While it runs, the other on-phone AIs are paused. Cloud AIs keep answering.</p>
         <ol class="wizard-steps">
           <li class={props.folderGranted ? "done" : "now"}>
             <span>{props.folderGranted ? "AIModels folder chosen" : "Choose your AIModels folder"}</span>
             {!props.folderGranted && props.pickFolder ? <button class="btn small" onClick={props.pickFolder}>Choose folder</button> : null}
           </li>
           <li class={!props.folderGranted ? "" : testable.length ? "done" : "now"}>
-            <span>{testable.length ? `Found ${testable.length} model${testable.length === 1 ? "" : "s"}: ${testable.map((m) => {
-              const label = props.families[m.family!] ?? m.name;
-              return testable.filter((o) => o.family === m.family).length > 1 ? `${label} (${m.name})` : label;
-            }).join(", ")}` : "Find the models"}</span>
+            <span>{testable.length ? `Found ${testable.length} model${testable.length === 1 ? "" : "s"}` : "Find the models"}</span>
             {props.folderGranted && !testable.length ? <button class="btn small secondary" onClick={props.refresh}>Look again</button> : null}
           </li>
-          <li class={testable.length ? "now" : ""}><span>Test them</span></li>
+          <li class={testable.length ? "now" : ""}><span>Choose which to test</span></li>
         </ol>
+        {testable.length ? (
+          <fieldset class="wizard-pick">
+            <legend class="help">Models to test</legend>
+            {testable.map((m) => {
+              const label = props.families[m.family!] ?? m.name;
+              const twin = testable.filter((o) => o.family === m.family).length > 1;
+              return (
+                <label key={m.id} class="wizard-choice">
+                  <input type="checkbox" checked={chosen.includes(m.id)} disabled={busy}
+                    onChange={() => setPicked(chosen.includes(m.id) ? chosen.filter((id) => id !== m.id) : [...chosen, m.id])} />
+                  <span><strong>{label}</strong><span class="help"> · {m.text ? "Passed before" : "Not passed yet"}</span>
+                    {twin ? <span class="wizard-file">{m.name}</span> : null}</span>
+                </label>
+              );
+            })}
+            <div class="wizard-actions">
+              <button type="button" class="btn small secondary" disabled={busy} onClick={() => setPicked(testable.map((m) => m.id))}>Select all</button>
+              <button type="button" class="btn small secondary" disabled={busy} onClick={() => setPicked([])}>Clear</button>
+            </div>
+          </fieldset>
+        ) : null}
         {error ? <p role="alert">{error}</p> : null}
-        <button class="btn" disabled={busy || !testable.length} onClick={() => act("start")}>Start testing</button>
+        <button class="btn" disabled={busy || !chosen.length} onClick={() => act("start", { ids: chosen })}>
+          {chosen.length === testable.length && testable.length > 1 ? `Test all ${testable.length}` : `Test ${chosen.length} model${chosen.length === 1 ? "" : "s"}`}
+        </button>
       </div>
     );
   }
@@ -142,7 +167,7 @@ export function ModelWizard(props: {
       {w.state === "done" || w.state === "stopped" ? (
         <div class="wizard-actions">
           <button class="btn small" disabled={busy} onClick={() => act("close")}>Done</button>
-          <button class="btn small secondary" disabled={busy} onClick={() => act("start")}>Test again</button>
+          <button class="btn small secondary" disabled={busy} onClick={() => act("close")}>Test again</button>
         </div>
       ) : null}
     </div>

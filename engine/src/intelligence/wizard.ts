@@ -219,15 +219,18 @@ async function proceed(from: number) {
   r.state = "done";
 }
 
-export async function startWizard() {
+/** Tests the chosen models (all of them when `ids` is left out or empty). */
+export async function startWizard(ids?: string[]) {
   if (run && (run.state === "running" || run.state === "problem")) throw new Error("The wizard is already open. Stop it before starting again.");
   if (!bridgeAvailable()) throw new Error("Testing on-phone models needs the Android app.");
   if (!runnerSafe()) throw new Error(RUNNER_UPDATE);
   if (!settings().localModel?.folder) throw new Error("Choose your AIModels folder first, so DanDroid can find the models.");
   if ((await import("../call-session.ts")).anyLiveCall()) throw new Error("Wait until the phone call finishes.");
   if (testRunning()) stopTest();
-  const models = (await discover(true)).filter((m) => m.family && !m.projector && !m.error);
-  if (!models.length) throw new Error("No specialist models were found in your AIModels folder. Check the folder, then tap Refresh files.");
+  const found = (await discover(true)).filter((m) => m.family && !m.projector && !m.error);
+  if (!found.length) throw new Error("No specialist models were found in your AIModels folder. Check the folder, then tap Refresh files.");
+  const models = ids?.length ? found.filter((m) => ids.includes(m.id)) : found;
+  if (!models.length) throw new Error("Those models aren't in the AIModels folder any more. Tap Refresh files and choose again.");
   // Smallest first: a quick early pass shows the runner works before the bigger files.
   models.sort((a, b) => a.size - b.size);
   run = {

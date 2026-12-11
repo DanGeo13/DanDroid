@@ -697,6 +697,11 @@ html, body { overflow: hidden; }
 .wizard-models .is-failed .wizard-mark { color: var(--danger); }
 .wizard-models .is-testing .wizard-mark { color: var(--text); }
 .wizard-name { min-width: 0; }
+.wizard-pick { border: 0; margin: 0 0 .8rem; padding: 0; }
+.wizard-pick legend { padding: 0; margin-bottom: .2rem; }
+.wizard-choice { display: flex; align-items: flex-start; gap: .7rem; min-height: 2.75rem; padding: .45rem 0; border-top: 1px solid var(--panel2); }
+.wizard-choice input { width: 1.3rem; height: 1.3rem; margin-top: .15rem; flex: none; accent-color: var(--text); }
+.wizard-pick .wizard-actions { margin-top: .5rem; }
 .wizard-file { display: block; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .wizard-error, .wizard-warning { display: block; font-size: .84rem; margin-top: .15rem; }
 .wizard-error { color: var(--danger); }
