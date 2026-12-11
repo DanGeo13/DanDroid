@@ -1,0 +1,266 @@
+// The model setup wizard: tests every on-phone specialist one after another, with nothing else using the model
+// runner. It pauses the other on-phone AIs, shows which model and which step is running, how far along it is and
+// roughly how long is left, alerts you when a step is slow, and stops a stuck step after a time limit. A model that
+// passes leads straight on to the next; a problem pauses the wizard until you retry, skip or stop.
+import { bridge, bridgeAvailable } from "../bridge.ts";
+import { notifyUser } from "../notify.ts";
+import { settings } from "../settings.ts";
+import { stopTest, testInstalled, testPhases, testRunning } from "./benchmark.ts";
+import { discover, phone, unload, type Expert } from "./lifecycle.ts";
+import { FAMILIES } from "./router.ts";
+import { setWizardRunning } from "./test-lock.ts";
+
+export type ModelState = "waiting" | "testing" | "passed" | "failed" | "skipped";
+export interface WizardModel {
+  id: string; name: string; file: string; phases: string[];
+  state: ModelState; ms?: number; error?: string; warning?: string; tools?: boolean; vision?: boolean;
+}
+export interface WizardStatus {
+  state: "idle" | "running" | "problem" | "done" | "stopped";
+  startedAt?: string; finishedAt?: string;
+  models: WizardModel[];
+  current: number | null;
+  phase: { index: number; name: string; startedAt: string; elapsedMs: number } | null;
+  /** The whole run, 0 to 100. */
+  percent: number;
+  /** A rough estimate from this phone's measurements so far. */
+  remainingMs: number | null;
+  slow: string | null;
+  problem: string | null;
+  paused: string[];
+  slowAfterMs: number; limitMs: number;
+}
+
+// A step that takes this long gets an alert; one that takes the limit is stopped and reported as a problem.
+const slowAfterMs = () => Number(process.env.MAUSDROID_WIZARD_SLOW_MS ?? 90_000);
+const limitMs = () => Number(process.env.MAUSDROID_WIZARD_LIMIT_MS ?? 5 * 60_000);
+// Until this phone has measured a step, a guess: loading takes longest.
+const GUESS_MS = [40_000, 15_000, 15_000, 30_000, 20_000];
+
+let run: {
+  state: WizardStatus["state"]; startedAt: string; finishedAt?: string; models: WizardModel[]; current: number | null;
+  phase: { index: number; startedAt: number } | null; modelStartedAt: number; slow: string | null; problem: string | null;
+  paused: string[]; resumeLocal?: { model: string; contextSize?: number }; controller?: AbortController;
+  measured: number[][]; alerted: boolean; timer?: ReturnType<typeof setInterval>;
+} | undefined;
+
+const label = (m: Expert) => m.family ? FAMILIES[m.family as keyof typeof FAMILIES] ?? m.name : m.name;
+
+function estimate(index: number) {
+  const seen = run!.measured.map((list) => list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0);
+  return seen[index] || GUESS_MS[index] || 20_000;
+}
+
+export function wizardStatus(): WizardStatus {
+  const base = { slowAfterMs: slowAfterMs(), limitMs: limitMs() };
+  if (!run) return { state: "idle", models: [], current: null, phase: null, percent: 0, remainingMs: null, slow: null, problem: null, paused: [], ...base };
+  const now = Date.now();
+  // Each model counts in proportion to its steps' expected time; a step under way counts by its elapsed time,
+  // up to 90% of what it's expected to take, so the bar never claims a step is finished before it is.
+  let total = 0;
+  let done = 0;
+  run.models.forEach((m, i) => {
+    m.phases.forEach((_, p) => {
+      const expected = estimate(p);
+      total += expected;
+      if (m.state !== "waiting" && m.state !== "testing") done += expected;
+      else if (i === run!.current && run!.phase) {
+        if (p < run!.phase.index) done += expected;
+        else if (p === run!.phase.index) done += Math.min(expected * 0.9, now - run!.phase.startedAt);
+      }
+    });
+  });
+  const percent = run.state === "done" ? 100 : total ? Math.min(99, Math.floor(100 * done / total)) : 0;
+  const remainingMs = run.state === "running" ? Math.max(0, Math.round(total - done)) : null;
+  const m = run.current === null ? undefined : run.models[run.current];
+  return {
+    state: run.state, startedAt: run.startedAt, finishedAt: run.finishedAt, models: run.models, current: run.current,
+    phase: m && run.phase ? { index: run.phase.index, name: m.phases[run.phase.index], startedAt: new Date(run.phase.startedAt).toISOString(), elapsedMs: now - run.phase.startedAt } : null,
+    percent, remainingMs, slow: run.slow, problem: run.problem, paused: run.paused, ...base,
+  };
+}
+
+const alert = (title: string, body: string) =>
+  void notifyUser({ title, body, type: "model-test", priority: "high", link: "settings:ai", skipRoutineTriggers: true }).catch(() => {});
+
+/** Every few seconds: is the step under way slow (alert once) or past its limit (stop it)? */
+function watch() {
+  if (!run || run.state !== "running" || !run.phase || run.current === null) return;
+  const m = run.models[run.current];
+  const elapsed = Date.now() - run.phase.startedAt;
+  const step = m.phases[run.phase.index].toLowerCase();
+  if (elapsed >= limitMs()) {
+    run.controller?.abort(new Error(`Stopped after ${Math.round(elapsed / 60_000)} min: ${step} didn't finish.`));
+    return;
+  }
+  if (elapsed >= slowAfterMs() && !run.slow) {
+    run.slow = `${m.name}: ${step} has taken ${Math.round(elapsed / 1000)} seconds. It stops at ${Math.round(limitMs() / 60_000)} minutes if it doesn't finish.`;
+    if (!run.alerted) alert(`${m.name} test is slow`, run.slow);
+    run.alerted = true;
+  }
+}
+
+/** Pauses the other on-phone AIs so the tests have the model runner and the memory to themselves. */
+async function pauseOthers() {
+  const paused: string[] = [];
+  stopTest();
+  await unload().catch(() => {});
+  const st = await phone();
+  if (st.decision?.state === "ready" || st.decision?.state === "loading") {
+    await (await import("../decision/manager.ts")).unload("asked");
+    paused.push("Decision model");
+  }
+  if (st.state === "ready" || st.state === "loading") {
+    const pref = settings().localModel;
+    await bridge("/local-model/stop", {}).catch(() => {});
+    if (pref?.model) run!.resumeLocal = { model: pref.model, contextSize: pref.contextSize };
+    paused.push("On-phone AI");
+  }
+  paused.push("Specialists in chat");
+  run!.paused = paused;
+}
+
+/** Puts back what was paused (the ordinary on-phone AI is started again if it was running). */
+async function restoreOthers() {
+  setWizardRunning(false);
+  const back = run?.resumeLocal;
+  if (run) run.resumeLocal = undefined;
+  if (back) await (await import("../local-model.ts")).start(back.model, back.contextSize).catch(() => {});
+}
+
+async function testModel(i: number) {
+  const r = run!;
+  const m = r.models[i];
+  r.current = i;
+  m.state = "testing";
+  m.error = m.warning = undefined;
+  r.slow = null;
+  r.alerted = false;
+  r.problem = null;
+  r.modelStartedAt = Date.now();
+  r.phase = { index: 0, startedAt: Date.now() };
+  r.controller = new AbortController();
+  const signal = r.controller.signal;
+  try {
+    const { smoke } = await testInstalled(m.id, false, signal, (index) => {
+      if (r.phase && index > r.phase.index) (r.measured[r.phase.index] ??= []).push(Date.now() - r.phase.startedAt);
+      r.phase = { index, startedAt: Date.now() };
+      r.slow = null;
+    });
+    if (r.phase) (r.measured[r.phase.index] ??= []).push(Date.now() - r.phase.startedAt);
+    m.ms = Date.now() - r.modelStartedAt;
+    m.tools = smoke.tools;
+    m.vision = smoke.vision;
+    if (signal.aborted) throw signal.reason;
+    if (!smoke.text) throw new Error(smoke.error ?? "It loaded, but didn't give the expected answer to the text check.");
+    m.state = "passed";
+    const notes = [!smoke.tools && "Tool use didn't pass, so it won't be given tools.",
+      m.phases.length > 3 && !smoke.vision && "Image reading didn't pass, so it won't be sent pictures."].filter(Boolean);
+    if (notes.length) m.warning = notes.join(" ");
+    return true;
+  } catch (e) {
+    m.ms = Date.now() - r.modelStartedAt;
+    m.state = "failed";
+    const why = signal.aborted && signal.reason instanceof Error ? signal.reason.message : e instanceof Error ? e.message : "The test failed.";
+    m.error = why;
+    if (r.state === "stopped") { m.state = "waiting"; m.error = undefined; }
+    return false;
+  } finally {
+    r.controller = undefined;
+  }
+}
+
+/** Tests the models from `from` on, one at a time, until all are done or one fails. */
+async function proceed(from: number) {
+  const r = run!;
+  r.state = "running";
+  setWizardRunning(true);
+  for (let i = from; i < r.models.length; i++) {
+    if (run !== r || r.state !== "running") return;
+    if (r.models[i].state === "passed" || r.models[i].state === "skipped") continue;
+    const passed = await testModel(i);
+    if (run !== r || r.state !== "running") return; // stopped meanwhile
+    if (!passed) {
+      r.state = "problem";
+      r.phase = null;
+      r.problem = `${r.models[i].name} failed: ${r.models[i].error}`;
+      // The other on-phone AIs stay paused until you retry, skip or stop.
+      await unload().catch(() => {});
+      alert(`${r.models[i].name} failed its test`, `${r.models[i].error} Open Settings → AI to retry, skip it or stop.`);
+      return;
+    }
+  }
+  r.state = "done";
+  r.current = null;
+  r.phase = null;
+  r.finishedAt = new Date().toISOString();
+  clearInterval(r.timer);
+  await unload().catch(() => {});
+  await restoreOthers();
+  const passed = r.models.filter((m) => m.state === "passed").length;
+  const skipped = r.models.filter((m) => m.state === "skipped").length;
+  alert("Model tests finished", `${passed} of ${r.models.length} passed${skipped ? `, ${skipped} skipped` : ""}.`);
+}
+
+export async function startWizard() {
+  if (run && (run.state === "running" || run.state === "problem")) throw new Error("The wizard is already open. Stop it before starting again.");
+  if (!bridgeAvailable()) throw new Error("Testing on-phone models needs the Android app.");
+  if (!settings().localModel?.folder) throw new Error("Choose your AIModels folder first, so DanDroid can find the models.");
+  if ((await import("../call-session.ts")).anyLiveCall()) throw new Error("Wait until the phone call finishes.");
+  if (testRunning()) stopTest();
+  const models = (await discover(true)).filter((m) => m.family && !m.projector && !m.error);
+  if (!models.length) throw new Error("No specialist models were found in your AIModels folder. Check the folder, then tap Refresh files.");
+  // Smallest first: a quick early pass shows the runner works before the bigger files.
+  models.sort((a, b) => a.size - b.size);
+  run = {
+    state: "running", startedAt: new Date().toISOString(), current: null, phase: null, modelStartedAt: Date.now(),
+    slow: null, problem: null, paused: [], measured: [], alerted: false,
+    models: models.map((m) => ({ id: m.id, name: label(m), file: m.name, phases: testPhases(m), state: "waiting" })),
+  };
+  setWizardRunning(true);
+  try {
+    await pauseOthers();
+  } catch (e) {
+    await restoreOthers();
+    run = undefined;
+    throw new Error(`Couldn't pause the other on-phone AIs: ${(e as Error).message}`);
+  }
+  run.timer = setInterval(watch, Number(process.env.MAUSDROID_WIZARD_WATCH_MS ?? 2000));
+  run.timer.unref?.();
+  void proceed(0);
+  return wizardStatus();
+}
+
+/** After a problem: test the same model again, skip it, or stop the wizard. */
+export async function wizardAction(action: "retry" | "skip" | "stop") {
+  const r = run;
+  if (!r) throw new Error("The wizard isn't running.");
+  if (action === "stop") {
+    if (r.state === "running" || r.state === "problem") {
+      r.state = "stopped";
+      r.finishedAt = new Date().toISOString();
+      r.controller?.abort(new Error("Stopped."));
+      const m = r.current === null ? undefined : r.models[r.current];
+      if (m?.state === "testing") { m.state = "waiting"; m.error = undefined; }
+      r.phase = null;
+      r.current = null;
+      clearInterval(r.timer);
+      await unload().catch(() => {});
+      await restoreOthers();
+    }
+    return wizardStatus();
+  }
+  if (r.state !== "problem" || r.current === null) throw new Error("There's nothing to retry or skip right now.");
+  const from = action === "skip" ? r.current + 1 : r.current;
+  r.models[r.current].state = action === "skip" ? "skipped" : "waiting";
+  r.problem = null;
+  void proceed(from);
+  return wizardStatus();
+}
+
+/** Clears a finished or stopped run, so the screen goes back to its start. */
+export function closeWizard() {
+  if (run && (run.state === "running" || run.state === "problem")) throw new Error("Stop the wizard first.");
+  run = undefined;
+  return wizardStatus();
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
+import { ModelWizard } from "./model-wizard.tsx";
 import { TeamPanel } from "./team-panel.tsx";
 
 type FileModel = {
@@ -72,6 +73,8 @@ export function ExpertSettings() {
     <section class="section">
       <h2>On-phone specialists</h2>
       <p class="help">Typed chat goes to the tested models in your AIModels folder first, one model in memory at a time. Until one passes its test, or when a request needs DanDroid to change something, your bot's usual AI answers and the activity says why.</p>
+      <ModelWizard folderGranted={st.folderGranted} models={st.models} families={families} onChange={() => void load()}
+        pickFolder={shell?.pickModelFolder ? () => shell.pickModelFolder?.() : undefined} refresh={() => void action("experts/discover", {})} />
       <label class="toggle"><span>Use on-phone specialists for typed chat</span>
         <input type="checkbox" checked={prefs.enabled} disabled={busy || (!prefs.enabled && !available.some((m) => m.text && m.enabled))} onChange={() => save({ enabled: !prefs.enabled })} />
       </label>

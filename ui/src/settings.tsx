@@ -221,6 +221,7 @@ const WHY: Record<string, string> = {
   disabled: "Decision Intelligence is off",
   "no-model": "no Decision model ready",
   "voice-busy": "waited for a call",
+  testing: "waited for the model tests",
   "not-enough-memory": "not enough free memory",
   "too-hot": "the phone was hot",
   "low-battery": "battery low",

@@ -75,6 +75,8 @@ export async function readiness(urgent = false): Promise<{ reason: FallbackReaso
   const p = decisionPrefs();
   if (p.mode === "disabled") return { reason: "disabled", detail: "Decision Intelligence is off." };
   if (!p.model) return { reason: "no-model", detail: "Choose a Decision model first." };
+  const lock = await import("../intelligence/test-lock.ts");
+  if (lock.wizardRunning()) return { reason: "testing", detail: lock.WIZARD_BUSY };
   if (!urgent && (await voiceBusy())) return { reason: "voice-busy", detail: "A call is on; decisions wait." };
   const st = await phone();
   if (!st?.available) return { reason: "no-model", detail: "Needs the DanDroid app with the model runner." };

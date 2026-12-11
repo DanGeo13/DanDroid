@@ -1362,6 +1362,19 @@ route("POST", "/api/experts/unload", async () => {
   await experts.unload();
   return json(await specialistStatus());
 });
+// The model setup wizard (intelligence/wizard.ts): tests every specialist in turn with the other on-phone AIs paused.
+route("GET", "/api/experts/wizard", async () => json((await import("./intelligence/wizard.ts")).wizardStatus()));
+route("POST", "/api/experts/wizard/:action", async (_req, [action]) => {
+  const w = await import("./intelligence/wizard.ts");
+  try {
+    if (action === "start") return json(await w.startWizard());
+    if (action === "close") return json(w.closeWizard());
+    if (action === "retry" || action === "skip" || action === "stop") return json(await w.wizardAction(action));
+  } catch (e) {
+    throw new HttpError(409, (e as Error).message);
+  }
+  throw new HttpError(404, "Not found");
+});
 route("POST", "/api/experts/test", async (req) => {
   if (callSession.anyLiveCall()) throw new HttpError(409, "Wait until the phone call finishes to test a specialist.");
   try {
