@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
 import { startEngine } from "./_engine.mjs";
+import { load } from "./_load.mjs";
 
 // Three specialists of different sizes. The wizard tests the smallest first.
 const models = [
@@ -144,4 +145,21 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
   await new Promise((r) => setTimeout(r, 300));
   assert.equal((await wizard()).models[0].state, "waiting");
   assert.equal((await e.call("/api/experts/wizard/close", "POST", {})).data.state, "idle");
+});
+
+test("on app versions that close when a specialist stops, specialists don't load, test or run the wizard", async (t) => {
+  const { runnerSafe } = await load("src/intelligence/lifecycle.ts");
+  assert.equal(runnerSafe("0.19.5"), false);
+  assert.equal(runnerSafe("0.19.6"), true);
+  assert.equal(runnerSafe("0.20.0"), true);
+  assert.equal(runnerSafe("1.0.0"), true);
+  assert.equal(runnerSafe("dev"), true);
+  const e = await startEngine({ env: { MAUSDROID_APK_VERSION: "0.19.5", MAUSDROID_BRIDGE_URL: "http://127.0.0.1:9", MAUSDROID_BRIDGE_TOKEN: "x" } });
+  t.after(() => e.stop());
+  const single = await e.call("/api/experts/test", "POST", { id: "a".repeat(64) });
+  assert.equal(single.status, 400);
+  assert.match(single.data.error, /Update the DanDroid app to 0\.19\.6/);
+  const wizard = await e.call("/api/experts/wizard/start", "POST", {});
+  assert.equal(wizard.status, 409);
+  assert.match(wizard.data.error, /Update the DanDroid app to 0\.19\.6/);
 });

@@ -468,9 +468,16 @@ class LocalModel(private val ctx: Context) {
             proc = p
             startedAt = System.currentTimeMillis()
             Thread {
-                p.inputStream.bufferedReader().forEachLine { line ->
-                    if (slot != "expert") Log.i(TAG, "[$slot] $line")
-                    synchronized(logTail) { logTail.addLast(line.take(300)); while (logTail.size > 40) logTail.removeFirst() }
+              // Never let this watcher crash the app: an uncaught exception here closes all of DanDroid.
+              try {
+                try {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        if (slot != "expert") Log.i(TAG, "[$slot] $line")
+                        synchronized(logTail) { logTail.addLast(line.take(300)); while (logTail.size > 40) logTail.removeFirst() }
+                    }
+                } catch (e: java.io.IOException) {
+                    // Stopping the runner closes its output while this thread is reading it
+                    // ("read interrupted by close() on another thread"). That's expected.
                 }
                 val code = p.waitFor()
                 Log.w(TAG, "$slot llama-server exited with $code")
@@ -484,6 +491,9 @@ class LocalModel(private val ctx: Context) {
                         synchronized(this) { if (wanted == alias && proc === p) launch(modelPath, threadsAsked, alias, extra, environment) }
                     } else if (proc === p) proc = null
                 }
+              } catch (e: Exception) {
+                Log.w(TAG, "$slot runner watcher ended", e)
+              }
             }.apply { isDaemon = true }.start()
         }
 

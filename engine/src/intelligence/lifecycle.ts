@@ -118,7 +118,19 @@ export type Expert = Awaited<ReturnType<typeof discover>>[number];
  * Whether typed chat should try the specialists at all: they're on, this is the Android app, and some model has
  * passed its text test. Cheap (no call to the phone), so a phone without specialists keeps its usual path untouched.
  */
-export const specialistsReady = () => !wizardRunning() && prefs().enabled && bridgeAvailable() && Object.values(results.get().smoke).some((r) => r?.text);
+/**
+ * App versions before 0.19.6 close completely when a specialist is stopped to switch models (the runner's output
+ * reader in LocalModel.kt didn't expect the stream to close). On those, specialists don't run at all.
+ */
+export const RUNNER_FIX_APK = "0.19.6";
+export function runnerSafe(version = config.apkVersion) {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!parts) return true; // a development build
+  const [a, b, c] = parts.slice(1).map(Number);
+  return a * 1e6 + b * 1e3 + c >= 19_006;
+}
+export const RUNNER_UPDATE = `Update the DanDroid app to ${RUNNER_FIX_APK} or later to test or use specialists. Older versions can close when a model is switched.`;
+export const specialistsReady = () => !wizardRunning() && runnerSafe() && prefs().enabled && bridgeAvailable() && Object.values(results.get().smoke).some((r) => r?.text);
 export const saveSmoke = (key: string, smoke: SmokeResult) => results.update((s) => void (s.smoke[key] = smoke));
 export const saveBench = (key: string, benchmark: BenchmarkResult) => results.update((s) => void (s.bench[key] = benchmark));
 
@@ -129,7 +141,7 @@ export async function status(refresh = false) {
     const st = await phone();
     if (!st.expert) return { ...base, models: [], error: "This app version needs an update to run specialists." };
     if (!st.available) return { ...base, models: [], error: "The app has no native model runner." };
-    return { ...base, models: await discover(refresh), runner: st.expert, device: st.device, ramFree: st.ramFree, ramTotal: st.ramTotal };
+    return { ...base, ...runnerSafe() ? {} : { error: RUNNER_UPDATE }, models: await discover(refresh), runner: st.expert, device: st.device, ramFree: st.ramFree, ramTotal: st.ramTotal };
   } catch {
     return { ...base, models: [], error: "Couldn't read the phone's model folder. Check the folder permission and try again." };
   }
@@ -203,6 +215,7 @@ export function onExpert<T>(
     options.signal?.throwIfAborted();
     deadline.throwIfAborted();
     if (!file.family || file.error || !file.size) throw new Error("Choose a recognised specialist with a readable GGUF file.");
+    if (!runnerSafe()) throw new Error(RUNNER_UPDATE);
     const local = new AbortController();
     active = local;
     const stop = () => local.abort();

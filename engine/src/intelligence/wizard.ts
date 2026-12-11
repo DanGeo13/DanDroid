@@ -6,7 +6,7 @@ import { bridge, bridgeAvailable } from "../bridge.ts";
 import { notifyUser } from "../notify.ts";
 import { settings } from "../settings.ts";
 import { stopTest, testInstalled, testPhases, testRunning } from "./benchmark.ts";
-import { discover, phone, unload, type Expert } from "./lifecycle.ts";
+import { discover, phone, RUNNER_UPDATE, runnerSafe, unload, type Expert } from "./lifecycle.ts";
 import { FAMILIES } from "./router.ts";
 import { setWizardRunning } from "./test-lock.ts";
 
@@ -207,6 +207,7 @@ async function proceed(from: number) {
 export async function startWizard() {
   if (run && (run.state === "running" || run.state === "problem")) throw new Error("The wizard is already open. Stop it before starting again.");
   if (!bridgeAvailable()) throw new Error("Testing on-phone models needs the Android app.");
+  if (!runnerSafe()) throw new Error(RUNNER_UPDATE);
   if (!settings().localModel?.folder) throw new Error("Choose your AIModels folder first, so DanDroid can find the models.");
   if ((await import("../call-session.ts")).anyLiveCall()) throw new Error("Wait until the phone call finishes.");
   if (testRunning()) stopTest();
