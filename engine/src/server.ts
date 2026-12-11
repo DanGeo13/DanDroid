@@ -1369,7 +1369,7 @@ route("POST", "/api/experts/wizard/:action", async (req, [action]) => {
   try {
     if (action === "start") {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((id: unknown): id is string => typeof id === "string").slice(0, 50) : undefined;
-      return json(await w.startWizard(ids));
+      return json(await w.startWizard(ids, req.body?.mode === "skills" ? "skills" : "check"));
     }
     if (action === "close") return json(w.closeWizard());
     if (action === "retry" || action === "skip" || action === "stop") return json(await w.wizardAction(action));
@@ -1377,6 +1377,18 @@ route("POST", "/api/experts/wizard/:action", async (req, [action]) => {
     throw new HttpError(409, (e as Error).message);
   }
   throw new HttpError(404, "Not found");
+});
+// The skills benchmark's results (intelligence/skills-bench.ts): scores and roles, and each model's answers to read.
+route("GET", "/api/skills-bench", async () => json((await import("./intelligence/skills-bench.ts")).skillsSummary()));
+route("GET", "/api/skills-bench/:id", async (_req, [id]) => {
+  const result = (await import("./intelligence/skills-bench.ts")).skillsResult(id);
+  if (!result) throw new HttpError(404, "This model hasn't taken the skills benchmark.");
+  return json(result);
+});
+route("DELETE", "/api/skills-bench/:id", async (_req, [id]) => {
+  const bench = await import("./intelligence/skills-bench.ts");
+  bench.forgetSkills(id);
+  return json(bench.skillsSummary());
 });
 route("POST", "/api/experts/test", async (req) => {
   if (callSession.anyLiveCall()) throw new HttpError(409, "Wait until the phone call finishes to test a specialist.");
