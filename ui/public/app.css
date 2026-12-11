@@ -222,6 +222,12 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .row-detail summary { cursor: pointer; }
 .levels { margin: .5rem 0; padding-left: 1.25rem; line-height: 1.45; }
 .levels li { margin: .3rem 0; }
+.team-role { padding: .5rem 0; border-bottom: 1px solid var(--panel2); }
+.team-role p { margin: .2rem 0; }
+.team-tasks { list-style: none; margin: .5rem 0; padding: 0; }
+.team-tasks > li { padding: .6rem 0; border-bottom: 1px solid var(--panel2); }
+.team-tasks > li p { margin: .2rem 0; }
+.team-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .tool-row { padding: .55rem 0; border-bottom: 1px solid var(--panel2); }
 .tool-row .seg button { font-size: .78rem; }
 

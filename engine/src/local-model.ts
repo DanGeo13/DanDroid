@@ -151,6 +151,7 @@ export async function start(name?: string, contextSize?: number) {
   const model = name ?? pref.model;
   if (!model) throw new Error("Choose a downloaded model to start.");
   const ctx = contextSize ?? pref.contextSize ?? 4096;
+  await (await import("./intelligence/lifecycle.ts")).releaseSpecialist(); // a specialist kept loaded between steps gives way
   await bridge("/local-model/start", { name: model, contextSize: ctx });
   updateSettings((s) => {
     s.localModel = { ...(s.localModel ?? {}), model, contextSize: ctx, autoStart: true };

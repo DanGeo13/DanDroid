@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
+import { TeamPanel } from "./team-panel.tsx";
 
 type FileModel = {
   id: string; name: string; family?: string; size: number; text: boolean; tools: boolean; vision: boolean;
@@ -13,6 +14,7 @@ type Settings = {
   enabled: boolean; routing: "auto" | "manual"; manual?: string; external: "explicit" | "blocked";
   workflowReviewer?: "chatgpt" | "claude" | null;
   maxMemoryMiB: number; disabled: string[]; responsibilities: Record<string, string>;
+  roles?: Record<string, string>; keepWarmSeconds?: number;
 };
 type Status = {
   error?: string; folderGranted: boolean; models: FileModel[];
@@ -159,6 +161,7 @@ export function ExpertSettings() {
           )}
         </details> : null}
       </details>
+      <TeamPanel families={families} roles={prefs.roles} keepWarmSeconds={prefs.keepWarmSeconds} busy={busy} save={save} />
       {st.levels ? <details class="row-detail"><summary>How DanDroid shares out the work</summary>
         <ol class="levels">
           {Object.entries(st.levels).map(([level, l]) => <li key={level}><strong>{l.name}.</strong> {l.help}</li>)}

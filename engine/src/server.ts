@@ -1330,6 +1330,22 @@ route("PUT", "/api/local-model/folder", async (req) => {
 });
 const specialistStatus = async (refresh = false) => ({ ...await experts.status(refresh), ...expertBench.testStatus() });
 route("GET", "/api/experts", async () => json(await specialistStatus()));
+// Team tasks (intelligence/tasks.ts): inspect, pause, resume or cancel the specialists' saved work.
+route("GET", "/api/team-tasks", async () => json((await import("./intelligence/tasks.ts")).listTeamTasks(20)));
+route("GET", "/api/team-roles", async () => json((await import("./intelligence/roles.ts")).roleOverview()));
+route("POST", "/api/team-tasks/:id/:action", async (_req, [id, action]) => {
+  const t = await import("./intelligence/tasks.ts");
+  if (action === "pause" || action === "cancel") return json(t.controlTeamTask(id, action));
+  if (action !== "resume") throw new HttpError(404, "Not found");
+  const task = t.getTeamTask(id);
+  if (!task) throw new HttpError(404, "That task is no longer kept.");
+  if (task.status === "paused") return json(t.controlTeamTask(id, "resume"));
+  if (task.status !== "interrupted") throw new HttpError(409, "Only a paused or interrupted task can be resumed.");
+  // An interrupted task continues as the same request, keeping its finished steps (assistant.ts queueResume).
+  (await import("./intelligence/assistant.ts")).queueResume(task.botId, task.id);
+  sendToBot(task.botId, task.objective);
+  return json(task);
+});
 route("PUT", "/api/experts", async (req) => {
   const before = experts.prefs().enabled;
   const after = experts.savePrefs(req.body ?? {});

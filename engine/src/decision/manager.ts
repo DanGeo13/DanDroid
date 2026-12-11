@@ -102,6 +102,7 @@ async function ensureLoaded(waitMs = Number(process.env.MAUSDROID_DECISION_LOAD_
   let st = await phone();
   if (st?.decision?.state !== "ready" || st.decision.model !== p.model) {
     if (st?.decision?.state !== "loading" || st.decision.model !== p.model) {
+      await (await import("../intelligence/lifecycle.ts")).releaseSpecialist();
       await bridge("/local-model/start", { name: p.model, contextSize: CONTEXT_SIZE, threads: p.threads, slot: "decision", lowMemory: p.lowMemory });
       loads++;
     }
