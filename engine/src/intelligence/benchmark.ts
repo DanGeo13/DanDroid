@@ -1,5 +1,5 @@
 import type { ModelTurn, ToolSpec } from "../types.ts";
-import { discover, onExpert, phone, saveBench, saveSmoke, type BenchmarkResult, type Expert } from "./lifecycle.ts";
+import { discover, onExpert, phone, RUNNER_UPDATE, runnerSafe, saveBench, saveSmoke, type BenchmarkResult, type Expert } from "./lifecycle.ts";
 import type { Intent } from "./router.ts";
 import { wizardRunning } from "./test-lock.ts";
 
@@ -151,6 +151,7 @@ export function startTest(id: string, benchmark: boolean) {
   if (wizardRunning()) throw new Error("The model setup wizard is testing the models. Wait for it to finish or stop it.");
   if (currentTest) throw new Error("A specialist test is already running.");
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("Choose a discovered model.");
+  if (!runnerSafe()) throw new Error(RUNNER_UPDATE);
   const controller = new AbortController();
   currentTest = { id, benchmark, controller };
   testError = null;
