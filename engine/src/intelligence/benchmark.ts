@@ -68,17 +68,32 @@ async function verify(file: Expert, signal?: AbortSignal, onPhase: OnPhase = () 
     });
     if (file.family === "gemma") {
       signal?.throwIfAborted();
-      onPhase(3);
-      result.vision = await onExpert(file, { vision: true, conservative: true, signal }, async ({ infer }) => {
-        onPhase(4);
-        const probe = async (data: string, expected: string) => textOf(await infer({
-          system: "Report the colour in the supplied image. Use one word.",
-          messages: [{ role: "user", content: [{ type: "text", text: "What colour fills this image?" }, { type: "image", mediaType: "image/png", data }] }],
-          tools: [],
-        }, 256)).toLowerCase().replace(/[.!]$/, "") === expected;
-        return await probe(RED, "red") && await probe(BLUE, "blue");
-      });
-      if (!result.vision) result.error = "Image inference did not identify the two test colours.";
+      if (!file.visionFile) result.error = "No image part (an mmproj .gguf file for Gemma 4 E2B) was found in the AIModels folder.";
+      else {
+        const heard: string[] = [];
+        try {
+          onPhase(3);
+          result.vision = await onExpert(file, { vision: true, conservative: true, signal }, async ({ infer }) => {
+            onPhase(4);
+            const probe = async (data: string, expected: string) => {
+              const said = withoutThinking(textOf(await infer({
+                system: "Report the colour in the supplied image. Use one word.",
+                messages: [{ role: "user", content: [{ type: "text", text: "What colour fills this image?" }, { type: "image", mediaType: "image/png", data }] }],
+                tools: [],
+              }, PROBE_TOKENS)));
+              const ok = said.toLowerCase().split(/[^a-z]+/).filter(Boolean).at(-1) === expected;
+              if (!ok) heard.push(said ? `it said "${said.replace(/\s+/g, " ").slice(0, 50)}" for the ${expected} picture` : `it gave no answer for the ${expected} picture`);
+              return ok;
+            };
+            const red = await probe(RED, "red");
+            const blue = await probe(BLUE, "blue");
+            return red && blue;
+          });
+          if (!result.vision) result.error = `It didn't name the test colours: ${heard.join("; ")}.`;
+        } catch (e) {
+          result.error = `The image part couldn't run: ${e instanceof Error ? e.message : "unknown problem"}`;
+        }
+      }
     }
   } catch (e) {
     result.error = e instanceof Error ? e.message : "The compatibility test failed.";

@@ -271,9 +271,14 @@ export function onExpert<T>(
         local.signal.throwIfAborted();
         const at = Date.now();
         const timed = new AbortController();
-        const abort = () => timed.abort();
-        const timer = setTimeout(abort, 90_000);
-        local.signal.addEventListener("abort", abort, { once: true });
+        // Why it was stopped, so the message can say so.
+        let why = "it was stopped";
+        const abort = (reason?: string) => { if (!timed.signal.aborted && reason) why = reason; timed.abort(); };
+        // Longer replies (a reasoning model's thinking counts) get longer: about 5 tokens a second, at least 90 s.
+        const limitMs = Math.max(90_000, maxTokens * 200);
+        const timer = setTimeout(() => abort(`it took longer than ${Math.round(limitMs / 1000)} seconds`), limitMs);
+        const cancelled = () => abort("it was cancelled");
+        local.signal.addEventListener("abort", cancelled, { once: true });
         let pendingCheck = false;
         const check = async () => {
           if (pendingCheck) return;
@@ -281,10 +286,12 @@ export function onExpert<T>(
           try {
             const now = await phone();
             peakRss = Math.max(peakRss ?? 0, now.expert.rssBytes ?? 0) || undefined;
-            if (now.expert.model !== file.id || now.expert.state !== "ready" || now.lowMemory ||
-                (now.device?.thermalStatus ?? 0) >= 3 || (now.expert.rssBytes ?? 0) > cfg.maxBytes) abort();
+            if (now.expert.model !== file.id || now.expert.state !== "ready") abort("the model runner stopped");
+            else if (now.lowMemory) abort("the phone ran low on memory");
+            else if ((now.device?.thermalStatus ?? 0) >= 3) abort("the phone got too hot");
+            else if ((now.expert.rssBytes ?? 0) > cfg.maxBytes) abort(`it used more than the Maximum model memory setting (${(cfg.maxBytes / 1e9).toFixed(1)} GB)`);
           } catch {
-            abort();
+            abort("DanDroid lost contact with the model runner");
           } finally {
             pendingCheck = false;
           }
@@ -297,11 +304,11 @@ export function onExpert<T>(
           tokens += turn.usage?.output ?? 0;
           return turn;
         } catch {
-          throw new Error(timed.signal.aborted ? "Inference stopped due to a timeout, cancellation or phone resource limits." : "The model runner couldn't finish inference.");
+          throw new Error(timed.signal.aborted ? `The answer was stopped because ${why}.` : "The model runner couldn't finish inference.");
         } finally {
           clearInterval(monitor);
           clearTimeout(timer);
-          local.signal.removeEventListener("abort", abort);
+          local.signal.removeEventListener("abort", cancelled);
         }
       } });
       keep = !options.check && keepWarmMs() > 0;
