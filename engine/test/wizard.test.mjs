@@ -30,7 +30,8 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
     const asksTool = typeof user === "string" && user.startsWith("Call calendar_lookup");
     const tool = asksTool && !wordsNotTools.has(body.model) ? { name: "calendar_lookup", arguments: '{"date":"2026-12-09"}' } : undefined;
     // Qwen thinks out loud first, like a reasoning model; the answer is its last line.
-    const content = wrongAnswer.has(body.model) ? "Hello there" : asksTool ? "I would look up the calendar." : body.model === models[1].id ? "<think>The person wants one word.</think>\nSure.\nREADY" : "READY";
+    const content = wrongAnswer.has(body.model) ? "Hello there" : asksTool ? "I would look up the calendar." : body.model === models[1].id ? "<think>The person wants one word.</think>\nSure.\nREADY"
+      : body.model === models[2].id ? "\\boxed{READY}" : "READY"; // Phi boxes its answer, maths style
     res.writeHead(200, { "content-type": "text/event-stream" });
     const choice = tool ? { delta: { tool_calls: [{ index: 0, id: "t1", function: tool }] }, finish_reason: "tool_calls" } : { delta: { content }, finish_reason: "stop" };
     res.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
@@ -162,6 +163,18 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
   await new Promise((r) => setTimeout(r, 300));
   assert.equal((await wizard()).models[0].state, "waiting");
   assert.equal((await e.call("/api/experts/wizard/close", "POST", {})).data.state, "idle");
+
+  // Only the chosen model is tested; Phi's boxed answer counts.
+  stuck = new Set();
+  const one = await e.call("/api/experts/wizard/start", "POST", { ids: [models[2].id] });
+  assert.equal(one.status, 200);
+  assert.deepEqual(one.data.models.map((m) => m.file), ["phi.gguf"]);
+  await e.until(async () => (await wizard()).state === "done", "the one model is tested");
+  assert.equal((await wizard()).models[0].state, "passed");
+  assert.equal((await e.call("/api/experts/wizard/close", "POST", {})).status, 200);
+  const gone = await e.call("/api/experts/wizard/start", "POST", { ids: ["f".repeat(64)] });
+  assert.equal(gone.status, 409);
+  assert.match(gone.data.error, /aren't in the AIModels folder/);
 });
 
 test("on app versions that close when a specialist stops, specialists don't load, test or run the wizard", async (t) => {
