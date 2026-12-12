@@ -4,7 +4,7 @@ import { feature } from "../features.ts";
 import { notifyUser } from "../notify.ts";
 import { pendingCards, requestNeed } from "../approvals.ts";
 import { listBots } from "../bots.ts";
-import { listRuns as routineRuns, getRoutine } from "../routines.ts";
+import { listRuns as routineRuns, getRoutine, failStreak } from "../routines.ts";
 import { listRuns as workflowRuns } from "../workflow/runner.ts";
 import { pendingItems } from "../workflow/approvalQueue.ts";
 import { check, policy } from "./policy.ts";
@@ -32,6 +32,7 @@ export interface Finding {
 type Gather = () => Promise<Finding[]>;
 const state = collection<{ reported: string[]; lastAt: string; lastSummary: string; lastResult: string }>("heartbeat", { reported: [], lastAt: "", lastSummary: "", lastResult: "" });
 const DAY = 86_400_000;
+const KEEPS_FAILING = 3;
 
 async function mail(): Promise<Finding[]> {
   const { listConnections, argsFor, executeTool } = await import("../composio.ts");
@@ -72,6 +73,8 @@ async function failures(): Promise<Finding[]> {
   for (const r of routineRuns(undefined, 200)) {
     if (!["failed", "timed_out", "missed"].includes(r.status)) continue;
     if (Date.parse(r.finishedAt ?? r.queuedAt) < since || r.retryAt) continue;
+    // Failing over and over: it was reported once as "keeps failing" (scheduler.ts); don't ask to re-run it each time.
+    if (failStreak(r.routineId).count >= KEEPS_FAILING) continue;
     const name = getRoutine(r.routineId)?.title ?? "A routine";
     out.push({ key: `run:${r.id}`, kind: "failed", line: `"${clip(name, 50)}" ${r.status.replace("_", " ")}${r.error ? `: ${clip(r.error, 80)}` : ""}`, routineId: r.routineId });
   }

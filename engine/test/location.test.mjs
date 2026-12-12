@@ -52,7 +52,7 @@ test("device_location: approvals, real fixes only, clear errors, visible indicat
       await e.call(`/api/cards/${card.id}`, "POST", { allow: approve });
       if (delay) {
         const act = await e.until(async () => (await e.call("/api/location")).data.active[0], "indicator while active");
-        assert.match(act.requester, /Maus/, "names who asked");
+        assert.match(act.requester, /Maus|Main/, "names who asked");
       }
       return e.until(async () => (await e.call(`/api/bots/${bot.id}/messages`)).data.slice(before).find((x) => x.tool?.name === "device_location" && x.tool.status !== "running")?.tool, "tool result");
     };

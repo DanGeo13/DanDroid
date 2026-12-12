@@ -23,6 +23,8 @@ import * as routines from "./routines.ts";
 import * as improve from "./improve.ts";
 import * as jobs from "./jobs.ts";
 import * as workList from "./work-list.ts";
+import * as helpers from "./helpers.ts";
+import * as processLog from "./process-log.ts";
 import { buildTelemetry } from "./build-telemetry.ts";
 import * as callSession from "./call-session.ts";
 import * as share from "./share.ts";
@@ -301,11 +303,20 @@ route("POST", "/api/bots/:id/archive", (_r, [id]) => {
   if (!bots.getBot(id)) throw new HttpError(404, "No such bot");
   if (isBusy(id) || callSession.anyLiveCall()) throw new HttpError(409, "Wait until the bot and calls have finished.");
   const chat = bots.archiveChat(id);
+  helpers.chatChanged(id);
   return json({ archived: Boolean(chat) });
 });
 route("GET", "/api/bots/:id/archives", (_r, [id]) => {
   if (!bots.getBot(id)) throw new HttpError(404, "No such bot");
-  return json(bots.archivedChats(id).map(({ id, archivedAt, messages }) => ({ id, archivedAt, count: messages.length })));
+  return json(bots.chatList(id));
+});
+/** Carry on an earlier chat: the current one goes into the list first (nothing is lost). */
+route("POST", "/api/bots/:id/archives/:chat/reopen", (_r, [id, chat]) => {
+  if (!bots.getBot(id) || !bots.archivedChats(id).some((c) => c.id === chat)) throw new HttpError(404, "No such saved chat");
+  if (isBusy(id) || callSession.anyLiveCall()) throw new HttpError(409, "Wait until the bot and calls have finished.");
+  bots.reopenChat(id, chat);
+  helpers.chatChanged(id);
+  return json({ ok: true });
 });
 route("GET", "/api/bots/:id/archives/:chat", (_r, [id, chat]) => {
   const saved = bots.archivedChats(id).find((item) => item.id === chat);
@@ -1388,6 +1399,28 @@ route("GET", "/api/skills-bench/:id", async (_req, [id]) => {
   return json(result);
 });
 // Share results: every answer in one file, saved to Downloads, then the share sheet with the scores.
+// "What I did" (process-log.ts): one record of everything, who started it, tools and results.
+route("GET", "/api/process-log", async (req) => json(await processLog.processLog(Math.min(90, Math.max(1, Number(req.query.get("days") ?? 7) || 7)))));
+route("POST", "/api/process-log/share", async (req) => {
+  const days = Math.min(90, Math.max(1, Number(req.body?.days ?? 7) || 7));
+  const text = await processLog.processLogReport(days, config.version);
+  const { counts, failures } = await processLog.processLog(days);
+  const name = `What DanDroid did ${new Date().toISOString().slice(0, 10)}.md`;
+  const file = files.saveFile(name, "text/markdown", Buffer.from(text, "utf8"));
+  if (!bridgeAvailable()) return json({ file: file.id, name: file.name, location: null, shared: false });
+  const saved = await (await import("./downloads.ts")).saveToDownloads(file);
+  const summary = `What DanDroid did (last ${days} days): you asked ${counts.you}, on its own ${counts.dandroid}, routines ${counts.routine}, failures ${failures}.\nFull log: ${saved.location}`;
+  const shared = await bridge("/share/send", { kind: "chooser", text: summary }).then(() => true, () => false);
+  return json({ file: file.id, name: saved.name, location: saved.location, shared });
+});
+// Settings DanDroid looks after for you (self-settings.ts): shown read-only; change them by asking in chat.
+route("GET", "/api/self-settings", async () => json((await import("./self-settings.ts")).listSelfSettings()));
+// Short-lived helpers (helpers.ts).
+route("GET", "/api/helpers", () => json(helpers.helperList()));
+route("POST", "/api/helpers/:id/close", (_r, [id]) => {
+  if (!helpers.closeHelper(id, "you closed it")) throw new HttpError(404, "No such helper.");
+  return json({ ok: true });
+});
 route("POST", "/api/skills-bench/share", async () => {
   const bench = await import("./intelligence/skills-bench.ts");
   const text = bench.skillsReport(config.version);
@@ -1586,6 +1619,14 @@ route("GET", "/api/live-activity", async (req) => {
   const a = await import("./activity.ts");
   const botId = req.query.get("botId") ?? "";
   return json(a.tasksFor(botId, Math.min(60, Math.max(1, Number(req.query.get("limit") ?? 20) || 20))));
+});
+/** About how long the task running now has left, from similar finished tasks (null when there's no honest estimate). */
+route("GET", "/api/live-activity/task/:id/estimate", async (_req, [id]) => {
+  const t = (await import("./activity.ts")).getTask(id);
+  if (!t) throw new HttpError(404, "That task is no longer kept.");
+  if (t.endedAt) return json({ estimate: null });
+  const caps = t.steps.filter((s) => !["understand", "respond", "complete"].includes(s.stage)).map((s) => s.capability ?? "");
+  return json({ estimate: processLog.estimate(caps, Date.now() - Date.parse(t.at)) });
 });
 route("GET", "/api/live-activity/task/:id", async (_req, [id]) => {
   const t = (await import("./activity.ts")).getTask(id);

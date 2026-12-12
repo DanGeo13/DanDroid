@@ -28,8 +28,8 @@ test("Today is lit for its screens, including journeys", () => {
   assert.equal(nav.primaryFor({ kind: "goals" }).id, "more");
 });
 
-test("Talk calls the pinned bot; tapping the tab you're on does nothing", () => {
-  assert.match(main, /f\.id === "talk"\) return setView\(\{ kind: "call", botId: \(bots\.find\(\(b\) => b\.pinned\) \?\? bots\[0\]\)\?\.id \}\)/);
+test("Talk calls Main; tapping the tab you're on does nothing", () => {
+  assert.match(main, /f\.id === "talk"\) return setView\(\{ kind: "call", botId: \(mainOf\(bots\) \?\? bots\[0\]\)\?\.id \}\)/);
   assert.match(main, /if \(!f\.route \|\| f\.route\.kind === view\.kind\) return;/);
 });
 

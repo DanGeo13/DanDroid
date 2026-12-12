@@ -3,7 +3,8 @@
  * pictogram and words for its source. Only events the engine sent are shown; nothing here is timed or invented.
  */
 import type { JSX } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import { api } from "./api.ts";
 import {
   IconBag, IconBell, IconBot, IconBus, IconCalendar, IconCheck, IconChip, IconClip, IconCloudRain, IconCode, IconCoin, IconDb, IconDoc,
   IconGlobe, IconGraph, IconHand, IconMail, IconMemory, IconMouse, IconPhone, IconPin, IconRules, IconScale, IconSearch, IconShield, IconWrench, IconX,
@@ -96,8 +97,22 @@ export function LiveActivity({ task }: { task: Task }) {
   const shown = all ? steps : steps.slice(-5);
   const hidden = steps.length - shown.length;
   const latest = [...steps].reverse().find((s) => !DONE.includes(s.status)) ?? steps.at(-1);
+  // About how long jobs like this take, from similar finished ones (only for longer jobs; nothing when there's no
+  // honest estimate). Asked again as new kinds of steps appear, never on a timer.
+  const [eta, setEta] = useState<{ typicalMs: number; basedOn: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void api(`live-activity/task/${task.id}/estimate`).then((r) => live && setEta(r.estimate)).catch(() => {});
+    return () => void (live = false);
+  }, [task.id, steps.length]);
+  const started = new Date(task.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return (
     <div class="act live" aria-label="What I'm doing">
+      {eta ? (
+        <p class="act-eta">
+          Jobs like this usually take about {Math.max(1, Math.round(eta.typicalMs / 60_000))} min · started {started}
+        </p>
+      ) : null}
       {hidden > 0 ? (
         <button class="act-more" onClick={() => setAll(true)}>
           {hidden} earlier {hidden === 1 ? "step" : "steps"}

@@ -102,7 +102,7 @@ test("smart models: a busy free model hands the request to the paid model once",
   await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: m.url, defaultModel: "paid-model", models: ["tiny:free", "paid-model"] });
   await e.call("/api/settings/general", "PUT", { defaultProvider: "local" });
   assert.equal((await e.call("/api/models/smart", "PUT", { provider: "local", ladder: { standard: "paid-model", preferFree: true } })).status, 200);
-  const bot = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+  const bot = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
   await e.call(`/api/bots/${bot.id}`, "PATCH", { providerId: "local", model: "auto" });
   await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "hi" });
   const reply = await e.until(async () => (await e.call(`/api/bots/${bot.id}/messages`)).data.find((x) => x.role === "assistant" && x.status === "done" && x.text), "reply", 15000);

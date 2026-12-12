@@ -169,11 +169,12 @@ test("state restoration: scroll positions are remembered on leaving and restored
   for (const fn of ["setView", "replaceView"]) assert.match(main, new RegExp(`const ${fn} = \\(v: View[^)]*\\) => \\{\\s*remember\\(\\);`), fn);
 });
 
-test("Home gives the bots the screen: one scrolling column, no extra bar, bot search only when there are many", () => {
+test("Home gives the chats the screen: one scrolling column, no extra bar, Main first and other bots folded away", () => {
   assert.doesNotMatch(main, /<TabBar/, "Approvals, Memory and Usage live in More, not in a second bar on Home");
   assert.match(main, /<div class="home-scroll">\s*<NextBand/);
   assert.match(main, /document\.querySelector\("\.sidebar \.home-scroll"\)/, "Home's scroll position is the column's");
-  assert.match(main, /\{sorted\.length > 6 \|\| query \? \(/);
+  assert.match(main, /Earlier chats/, "Main's earlier chats are listed to go back to");
+  assert.match(main, /<details class="other-bots"/, "bots other than Main stay folded until opened");
   assert.doesNotMatch(main, /Also \{unreadAlerts\} notification/, "the band doesn't repeat the Notifications count");
   for (const id of ["approvals", "memory", "usage", "automations"]) assert.ok(nav.feature(id).route, `${id} is reachable from More`);
 });

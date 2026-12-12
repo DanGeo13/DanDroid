@@ -55,7 +55,7 @@ test("improver: setup, max 5, refusals, approve / not now / dismiss, code hand-o
     assert.equal(routine.scheduleText.startsWith("Every day"), true, routine.scheduleText);
     assert.match(routine.scheduleText, /2:30 am/);
     // Existing bots untouched; only the Improver gets improve_* tools.
-    const maus = st.bots.find((b) => b.name === "Maus");
+    const maus = st.bots.find((b) => b.name === "Main");
     assert.ok(maus);
     // A routine with a problem for Improver to fix.
     routineId = (await e.call("/api/routines", "POST", { botId: maus.id, title: "School site check", prompt: "Check the site.", schedule: { kind: "daily", time: "09:00" } })).data.id;

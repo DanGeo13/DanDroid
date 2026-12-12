@@ -152,7 +152,7 @@ test("incidents: journey_drive includes them and never shows the key", { timeout
   const { e, state, m, drive } = await setup(t, { withModel: true });
   state.incidents = [incident("crash1", 1, 600)];
   await useModel(e, m.url);
-  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
   state.queue.push({ tool: "journey_drive", args: {} });
   await e.call(`/api/bots/${maus.id}/messages`, "POST", { text: "TOOL 1" });
   const result = await e.until(() => m.seen.find((b) => b.messages.at(-1).role === "tool")?.messages.at(-1), "journey_drive result");

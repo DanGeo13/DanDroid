@@ -1,4 +1,5 @@
-import { advance, getRoutine, getRun, listRoutines, listRuns, addRun, patchRun, markRoutineRan, type Routine, type Run } from "./routines.ts";
+import { advance, failStreak, getRoutine, getRun, listRoutines, listRuns, addRun, patchRun, markRoutineRan, updateRoutine, type Routine, type Run } from "./routines.ts";
+import { logAction } from "./process-log.ts";
 import { currentRunTags, onTurnEnd, onTurnStart, sendToBot, stopBot } from "./agent.ts";
 import { getBot } from "./bots.ts";
 import { notifyUser, onAlert, type Alert } from "./notify.ts";
@@ -24,6 +25,8 @@ import { createHash } from "node:crypto";
  *  - after a restart, interrupted runs are marked failed and retried.
  */
 const GRACE_MS = 3 * 60_000;
+/** Failures in a row after which a routine is reported once as "keeps failing" and then quietly. */
+export const KEEPS_FAILING = 3;
 const timers = new Map<string, NodeJS.Timeout>();
 const active = new Map<string, string>(); // routineId -> runId
 const recentAlertKeys = new Map<string, number>();
@@ -149,6 +152,13 @@ function finish(runId: string, status: Run["status"], text: string) {
   const r = getRoutine(run.routineId);
   if (!r) return;
   const fromDecision = run.trigger === "decision" || run.trigger === "context";
+  if (["succeeded", "failed", "timed_out"].includes(status)) {
+    try {
+      logAction({ who: run.trigger === "manual" ? "you" : "routine", by: r.title, what: `Ran the routine "${r.title}"`, why: run.trigger === "manual" ? "You ran it" : run.trigger === "alert" ? "An alert matched" : run.trigger === "retry" ? "Retry after a failure" : "Scheduled", tools: [run.via === "script" ? "Saved code (no AI)" : "AI"], outcome: status === "succeeded" ? "done" : "failed", ...(status !== "succeeded" ? { detail: clip(text || status, 200) } : {}), ...(run.startedAt ? { ms: Date.now() - Date.parse(run.startedAt) } : {}) });
+    } catch {
+      /* the log never breaks a run */
+    }
+  }
   if (!fromDecision && run.via !== "script" && ["succeeded", "failed", "timed_out"].includes(status)) void afterAiRun(r.id, status === "succeeded").catch(() => {});
   if (status === "failed" || status === "timed_out") {
     const retry = r.retry ?? { max: 1, delayMinutes: 5 };
@@ -157,6 +167,23 @@ function finish(runId: string, status: Run["status"], text: string) {
       patchRun(runId, { retryAt: new Date(Date.now() + retry.delayMinutes * 60_000).toISOString() });
     } else {
       const bot = getBot(r.botId);
+      // Failing over and over: say so ONCE, plainly, with the reason, then stop repeating it (the routine keeps
+      // running on its schedule, and a success ends the streak).
+      const streak = failStreak(r.id).count;
+      if (streak > KEEPS_FAILING) return;
+      if (streak === KEEPS_FAILING) {
+        void notifyUser({
+          title: `${bot?.emoji ?? "⚠️"} "${r.title}" keeps failing`,
+          body: clip(`It has failed ${streak} times in a row. Last reason: ${text || "no details"}. I'll keep it on its schedule but stop telling you about each failure; ask me to look into it.`, 380),
+          botId: r.botId,
+          priority: "normal",
+          type: "routine-result",
+          source: r.title,
+          routineId: r.id,
+        });
+        logAction({ who: "dandroid", by: bot?.name ?? "DanDroid", what: `Flagged "${r.title}" as failing repeatedly`, why: `${streak} failures in a row`, tools: [], outcome: "done", detail: clip(text, 200) });
+        return;
+      }
       void notifyUser({
         title: `${bot?.emoji ?? "⚠️"} Routine "${r.title}" ${status === "timed_out" ? "ran out of time" : "failed"}`,
         body: clip(text || "No details.", 280),
@@ -333,6 +360,13 @@ export async function checkDecisionRoutines() {
 
 /** Called every 30 s and when the phone wakes the engine. */
 export function tick(at = new Date()) {
+  // Watches with an end date stop by themselves (paused, not deleted), with one note to say so.
+  for (const r of listRoutines()) {
+    if (!r.enabled || !r.endsAt || Date.parse(r.endsAt) > at.getTime()) continue;
+    updateRoutine(r.id, { enabled: false });
+    void notifyUser({ title: `"${r.title}" has ended`, body: `It was set to stop on ${new Date(r.endsAt).toLocaleDateString()}. It's paused, not deleted: ask to start it again if you still need it.`, botId: r.botId, type: "routine-result", source: r.title, routineId: r.id });
+    logAction({ who: "routine", by: r.title, what: `Stopped "${r.title}" on its end date`, why: "Its end date was reached", tools: [], outcome: "done" });
+  }
   for (const r of listRoutines()) {
     if (!r.enabled || !r.nextRunAt || !r.nextKey) continue;
     const due = new Date(r.nextRunAt);

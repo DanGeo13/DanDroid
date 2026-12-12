@@ -1,12 +1,15 @@
 import vm from "node:vm";
 import { writeDraft } from "./agent.ts";
-import { getRoutine, changeScript, type Routine, type Run } from "./routines.ts";
+import { getRoutine, changeScript, listRoutines, listRuns, type Routine, type Run } from "./routines.ts";
+import { logAction } from "./process-log.ts";
 import { nodeFetch } from "./net-fetch.ts";
 import { notifyUser } from "./notify.ts";
 import * as calendar from "./calendar.ts";
 import { describe as describeFile, getFile, readText } from "./files.ts";
 import { fmtLong, localParts } from "./time.ts";
 import { clip, errorText, now } from "./util.ts";
+import { collection } from "./store.ts";
+import { pickExamples, exampleSource } from "./task-code/examples.ts";
 
 /**
  * Script routines: a repeating job that the AI has done well twice is turned
@@ -23,6 +26,9 @@ const MAX_SCRIPT_CHARS = 6000;
 const MAX_FETCHES = 10;
 const MAX_FETCH_CHARS = 200_000;
 const MAX_NOTIFIES = 3;
+const MAX_STATE_CHARS = 4000;
+/** Each routine's small saved state between script runs (loadState / saveState). */
+const scriptState = collection<Record<string, unknown>>("routine-script-state", {});
 
 // ---------------- Safety checks ----------------
 
@@ -33,6 +39,7 @@ const SECRET_LIKE: RegExp[] = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
   /\bAIza[0-9A-Za-z_-]{20,}/,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
+  /\b(passw(or)?d|passcode|one[- ]?time code|otp|api[_-]?key|secret)\b["']?\s*[:=]\s*["']?[^\s"',}]{4,}/i,
   /-----BEGIN [A-Z ]*PRIVATE KEY/,
   /(api[_-]?key|secret|passw(or)?d|passwd|token|auth)["']?\s*[:=]\s*["'`][^"'`\s]{6,}["'`]/i,
   /[?&](api[_-]?key|key|token|access_token|password|secret|auth)=[A-Za-z0-9._~%-]{8,}/i,
@@ -193,6 +200,14 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">): Record<
     now: () => now(),
     localParts: (iso) => localParts(iso ? new Date(String(iso)) : new Date()),
     fmtLong: (iso) => fmtLong(iso ? new Date(String(iso)) : new Date()),
+    loadState: async () => scriptState.get()[r.id] ?? null,
+    saveState: async (value) => {
+      const json = JSON.stringify(value ?? null);
+      if (json.length > MAX_STATE_CHARS) throw new Error(`saved state must be under ${MAX_STATE_CHARS} characters`);
+      if (SECRET_LIKE.some((re) => re.test(json))) throw new Error("saved state can't hold anything that looks like a key or password");
+      scriptState.update((all) => void (all[r.id] = JSON.parse(json)));
+      return true;
+    },
     notify: async (title, body) => {
       if (++notifies > MAX_NOTIFIES) throw new Error(`a script may send at most ${MAX_NOTIFIES} notifications`);
       await notifyUser({ title: clip(String(title ?? r.title), 120), body: clip(String(body ?? ""), 400), botId: r.botId, priority: "normal", type: "routine-result", source: r.title, routineId: r.id });
@@ -201,7 +216,7 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">): Record<
   };
 }
 
-export const runScript = (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS) => runSandboxed(r.script ?? "", makeHelpers(r), limitMs);
+export const runScript = (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS) => runSandboxed(asBody(r.script ?? ""), makeHelpers(r), limitMs);
 
 // ---------------- Choosing and learning ----------------
 
@@ -213,16 +228,45 @@ export function usesScript(r: Routine, trigger: Run["trigger"]): boolean {
   return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && trigger !== "retry" && trigger !== "decision" && trigger !== "context" && r.schedule.kind !== "alert";
 }
 
-const HELPER_DOCS = `Helpers (all async except where noted; use await):
-- fetchText(url) -> page text (GET only)
+const HELPER_DOCS = `Helpers (every one returns a Promise: always await it):
+- fetchText(url) -> page text (GET only, at most 10 a run; throws on a network error or a non-2xx answer)
 - fetchJson(url) -> parsed JSON (GET only)
 - calendarList() -> { calendars, problems }
-- calendarBusy(fromISO, toISO) -> { busy, event? }
-- readFile(fileId) -> text of a file DanDroid already holds
-- now() -> current time as an ISO string; localParts(iso?) -> { hm, wd, ymd }; fmtLong(iso?) -> readable date and time
-- notify(title, body) -> sends the person a DanDroid notification`;
+- calendarBusy(fromISO, toISO) -> { busy, event?, error? }
+- readFile(fileId) -> text of a file DanDroid already holds; describeFile(fileId) -> its name, type and size
+- now() -> the time as an ISO string; localParts(iso?) -> { hm, wd (0 = Sunday), ymd }; fmtLong(iso?) -> readable date and time
+- notify(title, body) -> sends the person a DanDroid notification (at most 3 a run)
+- loadState() -> this routine's saved state from its last run (null the first time); saveState(value) -> save it (JSON, under 4,000 characters)`;
 
-const RULES = `Rules: write the BODY of an async function in plain JavaScript (no function wrapper, no imports). Use only the helpers above: there is no require, process, fs, fetch, setTimeout or eval. Be deterministic, read-only plus notify: never send messages or emails, post, pay, delete or change anything. Never put keys, passwords or tokens in the code. Keep it short. End with: return "<one or two plain sentences saying what you did>". Reply with ONLY the code (a code block is fine), no explanation.`;
+/**
+ * The rules DanDroid follows when it writes task code. docs/TASK-CODE.md is the full guide for people and coding
+ * agents; these lines are the same rules, word for word (engine/test/task-code.test.mjs checks they match).
+ */
+export const TASK_CODE_RULES = [
+  "Write ONE async arrow function that takes the helpers it uses as its argument, e.g. async ({ fetchText, notify }) => { ... }, in plain JavaScript (no imports, no require, no types).",
+  "Use only the helpers listed: there is no require, process, fs, fetch, setTimeout or eval.",
+  "Read, then check the data looks right; if it doesn't, throw new Error with a plain reason (the run then falls back to the AI and the script gets fixed).",
+  "Decide with plain code (numbers, dates, text matching), never by guessing; if the job needs judgement about new text, reply NOT SCRIPTABLE instead.",
+  "Never send messages or emails, post, pay, delete or change anything: read, notify and saveState only.",
+  "Notify only when something is worth telling the person, and use saveState so the next run knows what already happened (no repeats).",
+  "Never put keys, passwords, codes or tokens in the code or the saved state.",
+  "End by returning one or two plain sentences saying what you did or found.",
+  "Follow the shape of the worked examples: same order (read, check, decide, notify, save, return) and the same kind of error messages.",
+];
+
+function examplesFor(r: Pick<Routine, "title" | "prompt">) {
+  return pickExamples(`${r.title} ${r.prompt}`)
+    .map((e) => `Worked example "${e.title}":\n\`\`\`js\n${exampleSource(e)}\n\`\`\``)
+    .join("\n\n");
+}
+
+const RULES = `Rules:\n${TASK_CODE_RULES.map((l) => `- ${l}`).join("\n")}\nReply with ONLY the code (a code block is fine), no explanation.`;
+
+/** Saved scripts are written as one arrow function; this runs it with the sandbox's helpers. Old-style bodies run as they are. */
+export function asBody(code: string): string {
+  const t = code.trim().replace(/;\s*$/, "");
+  return /^async\s*(\(|[A-Za-z_$])/.test(t) && /=>/.test(t.slice(0, 200)) ? `return await (${t})(globalThis);` : code;
+}
 
 const isNotScriptable = (text: string) => /not\s+scriptable/i.test(text.slice(0, 200));
 
@@ -237,7 +281,7 @@ function save(rid: string, code: string): string | null {
   const problem = scriptProblem(code);
   if (problem) return problem;
   try {
-    new vm.Script(`(async () => {\n${code}\n})`);
+    new vm.Script(`(async () => {\n${asBody(code)}\n})`);
   } catch (e) {
     return `The script isn't valid JavaScript (${clip(errorText(e), 80)}).`;
   }
@@ -247,6 +291,8 @@ function save(rid: string, code: string): string | null {
     if (!keepAi) r.mode = "script";
     r.scriptInfo = { ...r.scriptInfo!, needsRewrite: undefined, note: keepAi ? r.scriptInfo?.note : "Now runs by script (no AI)." };
   });
+  const r = getRoutine(rid);
+  if (r) logAction({ who: "dandroid", by: "DanDroid", what: `Saved task code for "${r.title}"`, why: "A repeating job the AI has done well, so later runs need no AI", tools: ["Task code"], outcome: "done" });
   return null;
 }
 
@@ -263,7 +309,7 @@ const inFlight = new Set<string>();
 
 async function learn(r: Routine) {
   const result = r.lastResult?.summary ? `\nWhat the last AI run reported: ${clip(r.lastResult.summary, 400)}` : "";
-  const prompt = `A repeating routine called "${r.title}" has worked twice with AI. Write a small JavaScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}`;
+  const prompt = `A repeating routine called "${r.title}" has worked twice with AI. Write a small JavaScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
   const reply = await writeDraft(r.botId, prompt);
   if (isNotScriptable(reply)) {
     changeScript(r.id, (x) => void (x.scriptInfo = { ...x.scriptInfo!, notScriptable: true, note: "Stays on AI: this job needs judgement." }));
@@ -275,7 +321,7 @@ async function learn(r: Routine) {
 
 async function rewrite(r: Routine) {
   const why = r.scriptInfo?.needsRewrite ?? "it failed";
-  const prompt = `The saved script for the routine "${r.title}" stopped working (${why}), but the AI just did the job fine.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}\n\nThe old script:\n${clip(r.script ?? "", 3000)}\n\nWhat the AI did this time: ${clip(r.lastResult?.summary ?? "", 400)}\n\nWrite a fixed script. If this job can't be done reliably as a script, reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}`;
+  const prompt = `The saved script for the routine "${r.title}" stopped working (${why}), but the AI just did the job fine.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}\n\nThe old script:\n${clip(r.script ?? "", 3000)}\n\nWhat the AI did this time: ${clip(r.lastResult?.summary ?? "", 400)}\n\nWrite a fixed script. If this job can't be done reliably as a script, reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
   const reply = await writeDraft(r.botId, prompt);
   if (isNotScriptable(reply)) {
     changeScript(r.id, (x) => {
@@ -333,4 +379,46 @@ export function scriptFailed(routineId: string, reason: string): string {
     } else r.scriptInfo = { ...r.scriptInfo!, fails, needsRewrite: clip(reason, 160), note: `The script failed (${fails} of 3); AI did the job and will rewrite it.` };
   });
   return note;
+}
+
+/** One-time catch-up record: routines already looked at after this update. */
+const catchUp = collection<{ done?: boolean; checked: string[] }>("script-catch-up", { checked: [] });
+
+/** Routines the AI has already done well at least twice that could be saved code now (no judgement needed). */
+export function catchUpCandidates(): Routine[] {
+  return listRoutines().filter((r) => {
+    const i = r.scriptInfo;
+    if (r.script || r.forceAi || i?.asked || i?.notScriptable || i?.locked || neverScripted(r)) return false;
+    const wins = listRuns(r.id, 200).filter((x) => x.status === "succeeded" && x.via !== "script").length;
+    return wins >= 2;
+  });
+}
+
+/**
+ * After this update, turn the repeating jobs DanDroid has ALREADY done well into saved code, one at a time (a pause
+ * between each), instead of waiting for two more AI runs each. Runs once; every result goes in the "What I did" log.
+ */
+export async function catchUpScripts(gapMs = 90_000) {
+  if (catchUp.get().done) return [];
+  const results: { title: string; outcome: string }[] = [];
+  for (const r0 of catchUpCandidates()) {
+    if (catchUp.get().checked.includes(r0.id) || inFlight.has(r0.id)) continue;
+    catchUp.update((c) => void c.checked.push(r0.id));
+    inFlight.add(r0.id);
+    try {
+      changeScript(r0.id, (x) => void (x.scriptInfo = { aiWins: 0, fails: 0, ...x.scriptInfo, asked: true }));
+      await learn(getRoutine(r0.id)!);
+    } catch (e) {
+      changeScript(r0.id, (x) => void (x.scriptInfo!.note = `Script not written: ${clip(errorText(e), 120)}`));
+    } finally {
+      inFlight.delete(r0.id);
+    }
+    const r = getRoutine(r0.id);
+    const outcome = r?.script ? "now runs by saved code (no AI)" : r?.scriptInfo?.notScriptable ? "stays on AI (needs judgement)" : r?.scriptInfo?.note ?? "no script saved";
+    results.push({ title: r0.title, outcome });
+    if (!r?.script) logAction({ who: "dandroid", by: "DanDroid", what: `Looked at turning "${r0.title}" into task code`, why: "A repeating job the AI had already done well", tools: ["Task code"], outcome: "skipped", detail: outcome });
+    if (gapMs) await new Promise((res) => setTimeout(res, gapMs));
+  }
+  catchUp.update((c) => void (c.done = true));
+  return results;
 }

@@ -2,7 +2,7 @@ import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import { notifyUser } from "./notify.ts";
-import { getBot, listBots } from "./bots.ts";
+import { getBot, listBots, mainBot } from "./bots.ts";
 import { busyBetween } from "./calendar.ts";
 import { settings } from "./settings.ts";
 import { id as newId, now } from "./util.ts";
@@ -58,7 +58,7 @@ export const callLog = () => store.get().log.slice().reverse().slice(0, 50);
 export function callBot() {
   const s = callSettings();
   const bots = listBots().filter((b) => !b.hidden);
-  return (s.botId && getBot(s.botId)) || bots.find((b) => b.name.trim().toLowerCase() === "maus") || bots.find((b) => b.pinned) || bots[0];
+  return (s.botId && getBot(s.botId)) || mainBot(bots);
 }
 export const isCallBot = (botId: string) => callSettings().enabled && callBot()?.id === botId;
 

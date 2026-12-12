@@ -284,6 +284,35 @@ test("chat scrolling: activity in view after sending, reading back respected, Ba
     await page.waitForSelector(".act.done-task .act-toggle", { timeout: 15000 });
     await page.click(".act.done-task .act-toggle");
     assert.match(await page.textContent(".act.done-task"), /Done with/);
+
+    // A long reply after sending: the screen holds at the START of the reply, not its end (no scrolling up to read it).
+    slow = false;
+    const before = (await e.call(`/api/bots/${bot.id}/messages`)).data.filter((m) => m.role === "assistant" && m.status === "done").length;
+    await page.fill(".composer textarea", "A long answer please");
+    await page.click(".composer .send[aria-label=Send]");
+    await e.until(async () => (await e.call(`/api/bots/${bot.id}/messages`)).data.filter((m) => m.role === "assistant" && m.status === "done").length > before, "long reply");
+    await page.waitForTimeout(800);
+    const start = await page.evaluate(() => {
+      const list = document.querySelector(".messages").getBoundingClientRect();
+      const replies = [...document.querySelectorAll(".msg-list > .msg:not(.mine)")];
+      const r = replies[replies.length - 1].getBoundingClientRect();
+      return { top: r.top, listTop: list.top, listBottom: list.bottom };
+    });
+    assert.ok(start.top >= start.listTop - 1 && start.top < start.listBottom, `the reply's first line is on screen (${JSON.stringify(start)})`);
+
+    // At the end, new content is followed; one touch stops all automatic scrolling.
+    await page.$eval(".messages", (el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForTimeout(150);
+    const grow = () => page.$eval(".msg-list", (el) => { const d = document.createElement("div"); d.style.height = "500px"; el.appendChild(d); });
+    await grow();
+    await page.waitForTimeout(300);
+    assert.ok((await gap()) <= 2, "follows new content while at the end");
+    await page.$eval(".messages", (el) => el.dispatchEvent(new Event("touchstart")));
+    const touched = await page.$eval(".messages", (el) => el.scrollTop);
+    await grow();
+    await page.waitForTimeout(300);
+    assert.equal(await page.$eval(".messages", (el) => el.scrollTop), touched, "a touch stops the scrolling");
+    await page.waitForSelector(".to-live", { timeout: 3000 });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -52,8 +52,8 @@ test("calls: only Maus, calendar + lock-out rules, answer/decline/missed, limit,
     await e.call("/api/calls/settings", "PUT", { lockouts: [] });
     const info = (await e.call("/api/calls")).data;
     const bots = (await e.call("/api/state")).data.bots;
-    const maus = bots.find((b) => b.name === "Maus");
-    const other = bots.find((b) => b.name !== "Maus");
+    const maus = bots.find((b) => b.name === "Main");
+    const other = bots.find((b) => b.name !== "Main");
     assert.equal(info.bot.id, maus.id, "calls belong to Maus");
 
     // No calendar connected yet → no ring.

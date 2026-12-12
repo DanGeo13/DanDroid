@@ -8,7 +8,7 @@ import { Markdown } from "./markdown.tsx";
 import { ResponseActions } from "./actions.tsx";
 import { ReplyCard } from "./reply.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { IconBack, IconCamera, IconClip, IconDown, IconEdit, IconMic, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
+import { IconBack, IconCamera, IconClip, IconDown, IconEdit, IconMic, IconPlus, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
 import { fileIcon, fileSize, uploadFile, type Attachment } from "./files.ts";
 
 /** Bot picture: emoji on its colour. `size` in rem so it follows the text-size setting. */
@@ -164,9 +164,11 @@ function FileChip({ a }: { a: Attachment }) {
   );
 }
 
-export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh, busy, voiceOk, remote, initial, openSettings, onCall, openBot }: {
+export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh, busy, voiceOk, remote, initial, openSettings, onCall, openBot, onNewChat }: {
   bot: Bot; messages: Msg[]; tasks?: Task[]; cards: Card[]; busy: boolean; onBack: () => void; onEdit: () => void; refresh: () => void; voiceOk: boolean;
   remote: boolean; initial?: { text?: string; attachments?: Attachment[] }; openSettings?: (tab: string) => void; onCall?: () => void; openBot?: (botId: string, text: string) => void;
+  /** Main only: start a fresh chat (the current one goes into Earlier chats). */
+  onNewChat?: () => void;
 }) {
   const [text, setText] = useState(initial?.text ?? "");
   const [pending, setPending] = useState<Attachment[]>(initial?.attachments ?? []);
@@ -230,8 +232,8 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
     if (!t && !pending.length) return;
     setSending(true);
     setText("");
-    // Sending means "show me the answer": jump to the end and follow it from here.
-    toEnd();
+    // Sending means "show me the answer": jump to the end and follow it, holding a long reply at its start.
+    toEnd(false, true);
     const files = pending;
     setPending([]);
     try {
@@ -273,6 +275,11 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
         {canCall && onCall ? (
           <button class="icon-btn" onClick={onCall} aria-label={`Call ${bot.name}`} title={`Call ${bot.name}`}>
             📞
+          </button>
+        ) : null}
+        {onNewChat ? (
+          <button class="icon-btn" onClick={onNewChat} disabled={busy} aria-label="New chat" title="New chat">
+            <IconPlus />
           </button>
         ) : null}
         <button class="icon-btn" onClick={onEdit} aria-label="Bot settings" title="Edit bot">

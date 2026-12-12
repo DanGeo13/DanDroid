@@ -67,7 +67,7 @@ function PhoneFirst() {
         </span>
         <input type="checkbox" checked={st.calls} disabled={!st.on} onChange={() => save({ calls: !st.calls })} />
       </label>
-      {st.on && st.phoneModel ? <div class="kv"><span>Today</span><strong>{st.today.onPhone} on the phone · {st.today.passedOn} passed on</strong></div> : null}
+      {st.on && st.phoneModel ? <div class="ov-list"><span>Today</span><strong>{st.today.onPhone} on the phone · {st.today.passedOn} passed on</strong></div> : null}
       {st.on && st.recent?.[0] ? <p class="help">Last: {st.recent[0].local && !st.recent[0].escalated ? "answered on the phone" : `passed on — ${st.recent[0].escalated ?? st.recent[0].reason}`}.</p> : null}
     </>
   );
@@ -93,7 +93,7 @@ function LocalOnly() {
         <input type="checkbox" checked={st.localOnly} onChange={() => save(!st.localOnly)} />
       </label>
       {st.localOnly && !st.localAvailable ? <p class="help warn-text">The on-phone AI isn't set up, so bots can't answer yet. Set it up under On-phone AI below, or switch this off.</p> : null}
-      <div class="kv"><span>Last 7 days</span><strong>{local} on the phone · {online} online AI · {coding} coding{u.blocked ? ` · ${u.blocked} stopped` : ""}</strong></div>
+      <div class="ov-list"><span>Last 7 days</span><strong>{local} on the phone · {online} online AI · {coding} coding{u.blocked ? ` · ${u.blocked} stopped` : ""}</strong></div>
     </>
   );
 }
@@ -146,11 +146,11 @@ function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
         <p class="muted">{st.error ?? "Update the DanDroid app to get the on-phone model."}</p>
       ) : (
         <>
-          <div class="kv"><span>Status</span><strong>{label}{st.model ? ` · ${st.model.replace(/\.gguf$/, "")}` : ""}</strong></div>
-          <div class="kv"><span>Phone memory / free storage</span><strong>{gb(st.ramTotal)} / {gb(st.storageFree)}</strong></div>
+          <div class="ov-list"><span>Status</span><strong>{label}{st.model ? ` · ${st.model.replace(/\.gguf$/, "")}` : ""}</strong></div>
+          <div class="ov-list"><span>Phone memory / free storage</span><strong>{gb(st.ramTotal)} / {gb(st.storageFree)}</strong></div>
           {st.error ? <p class="help" style={{ color: "var(--danger, #c33)" }}>{st.error}</p> : null}
           {st.download ? (
-            <div class="kv">
+            <div class="ov-list">
               <span>Getting {st.download.name}</span>
               <strong>{st.download.total > 0 ? `${Math.floor((100 * st.download.done) / st.download.total)}%` : gb(st.download.done)} <button class="btn" onClick={() => post("cancel")}>Cancel</button></strong>
             </div>
@@ -175,7 +175,7 @@ function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
             );
           })}
           {(st.models ?? []).filter((m: any) => !(st.catalog ?? []).some((c: any) => c.file === m.name)).map((m: any) => (
-            <div class="kv">
+            <div class="ov-list">
               <span>{m.name} ({gb(m.size)})</span>
               <strong>
                 {st.model === m.name && st.state !== "off" ? "In use" : /^decision-/i.test(m.name) ? <span class="muted">For Decision Intelligence</span> : <button class="btn" onClick={() => post("start", { name: m.name }, "Starting")}>Use</button>}{" "}
@@ -320,7 +320,7 @@ function DecisionIntelligence() {
                 {folder.error ? <p class="help">{folder.error}</p> : null}
                 {(folder.files ?? []).length === 0 ? <p class="help">No .gguf files in that folder.</p> : null}
                 {(folder.files ?? []).map((f: any) => (
-                  <div class="kv">
+                  <div class="ov-list">
                     <span>{f.name} ({gb(f.size)})</span>
                     <strong>
                       {have.has(f.name) ? <span class="muted">In DanDroid</span> : (
@@ -334,14 +334,14 @@ function DecisionIntelligence() {
             {(window as any).MausDroidShell?.pickModelFolder ? (
               <button class="btn" onClick={() => (window as any).MausDroidShell.pickModelFolder()}>{folder?.granted ? "Choose another folder" : "Choose the AIModels folder"}</button>
             ) : null}
-            {lm?.download ? <div class="kv"><span>Copying {lm.download.name}</span><strong>{lm.download.total > 0 ? `${Math.floor((100 * lm.download.done) / lm.download.total)}%` : gb(lm.download.done)}</strong></div> : null}
+            {lm?.download ? <div class="ov-list"><span>Copying {lm.download.name}</span><strong>{lm.download.total > 0 ? `${Math.floor((100 * lm.download.done) / lm.download.total)}%` : gb(lm.download.done)}</strong></div> : null}
           </div>
-          <div class="kv"><span>Status</span><strong>{runnerLabel}</strong></div>
+          <div class="ov-list"><span>Status</span><strong>{runnerLabel}</strong></div>
           {st.runner?.error ? <p class="help" style={{ color: "var(--danger, #c33)" }}>{st.runner.error}</p> : null}
-          <div class="kv"><span>Model file</span><strong>{st.model ? `${st.model.name} · ${gb(st.model.size)}` : p.model ? "Not in DanDroid yet" : "None chosen"}</strong></div>
-          <div class="kv"><span>Free memory</span><strong>{gb(st.ram?.free)} of {gb(st.ram?.total)}</strong></div>
-          {st.device ? <div class="kv"><span>Battery / temperature</span><strong>{st.device.batteryPct ?? "?"}%{st.device.charging ? " charging" : ""} · {["normal", "light", "moderate", "hot", "very hot", "critical", "shutting down"][st.device.thermalStatus ?? 0] ?? "?"}</strong></div> : null}
-          <div class="kv"><span>Decisions</span><strong>{st.stats.decisions} ({st.stats.fallbacks} used plain code){st.stats.medianMs ? ` · typical ${(st.stats.medianMs / 1000).toFixed(1)} s` : ""}</strong></div>
+          <div class="ov-list"><span>Model file</span><strong>{st.model ? `${st.model.name} · ${gb(st.model.size)}` : p.model ? "Not in DanDroid yet" : "None chosen"}</strong></div>
+          <div class="ov-list"><span>Free memory</span><strong>{gb(st.ram?.free)} of {gb(st.ram?.total)}</strong></div>
+          {st.device ? <div class="ov-list"><span>Battery / temperature</span><strong>{st.device.batteryPct ?? "?"}%{st.device.charging ? " charging" : ""} · {["normal", "light", "moderate", "hot", "very hot", "critical", "shutting down"][st.device.thermalStatus ?? 0] ?? "?"}</strong></div> : null}
+          <div class="ov-list"><span>Decisions</span><strong>{st.stats.decisions} ({st.stats.fallbacks} used plain code){st.stats.medianMs ? ` · typical ${(st.stats.medianMs / 1000).toFixed(1)} s` : ""}</strong></div>
           {runner === "ready" || runner === "loading" ? <button class="btn" onClick={() => run(async () => (await api("decision/unload", { method: "POST" }), reload()), "Unloaded")()}>Unload now</button> : null}
 
           <details class="row-detail">
@@ -355,11 +355,11 @@ function DecisionIntelligence() {
             <button class="btn primary" disabled={busy || !text.trim()} onClick={test}>{busy ? "Deciding…" : "Decide"}</button>
             {result ? (
               <div style={{ marginTop: ".5rem" }}>
-                <div class="kv"><span>{result.question}</span><strong>{result.options.find((o: any) => o.key === result.key)?.description ?? result.key}</strong></div>
+                <div class="ov-list"><span>{result.question}</span><strong>{result.options.find((o: any) => o.key === result.key)?.description ?? result.key}</strong></div>
                 {result.fallback ? <p class="help">Plain-code answer: {WHY[result.fallback] ?? result.fallback}{result.detail ? ` (${result.detail})` : ""}.</p> : (
                   <>
                     {result.options.map((o: any) => (
-                      <div class="kv"><span>{o.key.replace(/_/g, " ")}</span><strong>{Math.round((result.scores[o.key] ?? 0) * 100)}</strong></div>
+                      <div class="ov-list"><span>{o.key.replace(/_/g, " ")}</span><strong>{Math.round((result.scores[o.key] ?? 0) * 100)}</strong></div>
                     ))}
                     <p class="help">Model scores out of 100: how strongly it preferred each option. They aren't a measured chance of being right.{result.lowMargin ? " Close call: treat it as a weak preference." : ""} {(result.ms / 1000).toFixed(1)} s.</p>
                   </>
@@ -383,7 +383,7 @@ function DecisionIntelligence() {
             <details class="row-detail">
               <summary>Recent decisions</summary>
               {st.recent.map((r: any) => (
-                <div class="kv"><span>{new Date(r.at).toLocaleString()} · {r.kind}</span><strong>{r.key.replace(/_/g, " ")}{r.fallback ? ` (plain code: ${WHY[r.fallback] ?? r.fallback})` : r.lowMargin ? " (close call)" : ""}</strong></div>
+                <div class="ov-list"><span>{new Date(r.at).toLocaleString()} · {r.kind}</span><strong>{r.key.replace(/_/g, " ")}{r.fallback ? ` (plain code: ${WHY[r.fallback] ?? r.fallback})` : r.lowMargin ? " (close call)" : ""}</strong></div>
               ))}
               <p class="help">Only the kind of decision and its answer are kept, never the text it was given.</p>
             </details>
@@ -739,12 +739,12 @@ function FallbackOrder({ s, bots, reload }: { s: any; bots: Bot[]; reload: () =>
       <h2>If an AI fails</h2>
       <p class="help">If a bot's own AI can't answer (out of credit, busy or down), your bot tries the next one below, then the next. Only AIs that are switched on and signed in or keyed are listed. This never turns an AI on or changes a key.</p>
       <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
-        <li class="kv">
+        <li class="ov-list">
           <span>First</span>
           <strong>The bot's own AI</strong>
         </li>
         {order.map((id, i) => (
-          <li class="kv" key={id}>
+          <li class="ov-list" key={id}>
             <span>Then {i + 1}</span>
             <strong>{label(id)}</strong>
             <span class="inline">
@@ -766,7 +766,7 @@ function FallbackOrder({ s, bots, reload }: { s: any; bots: Bot[]; reload: () =>
         <>
           <p class="help">Not used as a backup:</p>
           {removed.map((p) => (
-            <div class="kv" key={p.id}>
+            <div class="ov-list" key={p.id}>
               <strong>{p.label}</strong>
               <button class="btn secondary small" aria-label={`Add ${p.label} back to the backups`} onClick={() => save([...order, p.id], "Added to the backups")}>
                 Add back
@@ -780,7 +780,7 @@ function FallbackOrder({ s, bots, reload }: { s: any; bots: Bot[]; reload: () =>
         seen.map((b) => {
           const r = last[b.id];
           return (
-            <div class="kv" key={b.id}>
+            <div class="ov-list" key={b.id}>
               <span>{b.name}</span>
               <strong>
                 {label(r.provider)}
@@ -806,9 +806,9 @@ function SmartModels({ providers }: { providers: Provider[] }) {
     <div class="section">
       <h2>Smart model choice</h2>
       <p class="help">Choose <b>Smart</b> as a bot's model and it picks a model for each request: quick requests and routines that have worked before use the cheapest; coding, research and long reports use the best. No extra AI call is made to decide.</p>
-      <div class="kv"><span>Claude: quick</span><strong>{d.claude.light.label}</strong></div>
-      <div class="kv"><span>Claude: everyday</span><strong>{d.claude.standard.label}</strong></div>
-      <div class="kv"><span>Claude: hardest (maximum)</span><strong>{d.claude.heavy.label}</strong></div>
+      <div class="ov-list"><span>Claude: quick</span><strong>{d.claude.light.label}</strong></div>
+      <div class="ov-list"><span>Claude: everyday</span><strong>{d.claude.standard.label}</strong></div>
+      <div class="ov-list"><span>Claude: hardest (maximum)</span><strong>{d.claude.heavy.label}</strong></div>
       {others.map((p: any) => (
         <LadderForm key={p.id} p={p} ladder={d.ladders?.[p.id] ?? {}} free={d.free?.[p.id] ?? []} onSaved={reload} />
       ))}
@@ -839,12 +839,12 @@ function TokenSavings() {
   const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
   const usage = u ? (
     <>
-      <div class="kv"><span>AI calls with a key (30 days)</span><strong>{u.calls}</strong></div>
-      <div class="kv"><span>Sent / received (tokens)</span><strong>{k(u.tokensIn)} / {k(u.tokensOut)}</strong></div>
-      <div class="kv"><span>Reused from the AI's cache</span><strong>{k(u.cacheRead)}</strong></div>
-      <div class="kv"><span>Reused answers</span><strong>{u.responseCacheHits}</strong></div>
+      <div class="ov-list"><span>AI calls with a key (30 days)</span><strong>{u.calls}</strong></div>
+      <div class="ov-list"><span>Sent / received (tokens)</span><strong>{k(u.tokensIn)} / {k(u.tokensOut)}</strong></div>
+      <div class="ov-list"><span>Reused from the AI's cache</span><strong>{k(u.cacheRead)}</strong></div>
+      <div class="ov-list"><span>Reused answers</span><strong>{u.responseCacheHits}</strong></div>
       {Object.entries(u.savings ?? {}).map(([name, n]: any) => (
-        <div class="kv"><span>Saved by {name === "layerCache" ? "prompt caching" : name === "contextGuru" ? "shrinking old tool output" : "reused answers"} (estimate)</span><strong>{k(n)} tokens</strong></div>
+        <div class="ov-list"><span>Saved by {name === "layerCache" ? "prompt caching" : name === "contextGuru" ? "shrinking old tool output" : "reused answers"} (estimate)</span><strong>{k(n)} tokens</strong></div>
       ))}
       <p class="help">Subscription programs (Claude, ChatGPT sign-in) report only how much of their limit is used, so they aren't counted here.</p>
     </>
@@ -2099,7 +2099,7 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
               <span class="help" style={{ display: "block" }}>For files you downloaded elsewhere and copied over. Pick one or more, exactly as downloaded (don't unzip them). Speech recognition needs both the Moonshine file and silero_vad.onnx.</span>
             </p>
           ) : null}
-          <div class="kv"><span>Listening with</span><strong>{listening ? "On-phone recognizer" : "The phone's speech service"}</strong></div>
+          <div class="ov-list"><span>Listening with</span><strong>{listening ? "On-phone recognizer" : "The phone's speech service"}</strong></div>
           {st.lastListenError ? <p class="help">Last on-phone listening problem: {st.lastListenError}</p> : null}
           {row(
             "moonshine-tiny-en",
@@ -2110,7 +2110,7 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
             ),
           )}
           <p class="help">English only. It hears the whole sentence once you stop talking (no words appear while you talk).</p>
-          <div class="kv" style={{ marginTop: ".6rem" }}><span>Speaking with</span><strong>{(st.engines ?? []).find((e: any) => e.name === s.voice?.ttsEngine)?.label ?? "Another voice (see Voice below)"}</strong></div>
+          <div class="ov-list" style={{ marginTop: ".6rem" }}><span>Speaking with</span><strong>{(st.engines ?? []).find((e: any) => e.name === s.voice?.ttsEngine)?.label ?? "Another voice (see Voice below)"}</strong></div>
           {st.lastSpeakError ? <p class="help">Last on-phone voice problem: {st.lastSpeakError}</p> : null}
           {["kokoro-en", "kitten-nano-en", "piper-amy"].map((id) =>
             row(
@@ -2392,26 +2392,122 @@ function MemoryTab() {
   );
 }
 
-export const SETTINGS_TABS = ["AI", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
+export const SETTINGS_TABS = ["Overview", "AI", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
 
-export function Settings({ tab, setTab, bots, onBack }: { tab: string; setTab: (t: string) => void; bots: Bot[]; onBack: () => void }) {
+/** Settings that need Dan's own hands: sign-ins and phone permissions. Everything else DanDroid sets when asked in chat. */
+const NEEDS_YOU = [
+  { tab: "AI", note: "Sign in to Claude or ChatGPT, or use the free on-phone AI" },
+  { tab: "Connected apps", note: "Connect Google Calendar, Gmail and other apps" },
+  { tab: "Phone", note: "Notifications, battery and autostart" },
+];
+
+/** Short names for the overview (the full wording in self-settings.ts is written for the AI). */
+const SHORT: Record<string, string> = {
+  quiet_hours: "Quiet hours", notify_updates: "Updates on the phone", read_replies: "Read replies aloud", speech_rate: "Speaking speed",
+  natural_conversation: "Natural calls", reply_length: "Spoken reply length", checkin_minutes: "Check-ins", daily_action_limit: "Actions a day, at most",
+  daily_ai_budget: "Daily AI budget", local_only: "Phone AI only", phone_model_first: "Phone AI first", share_chats_across_bots: "Bots share chats",
+};
+const WORDS: Record<string, string> = { voice: "When you speak", always: "Always", never: "Never", auto: "Does it", ask: "Asks first", off: "Off", brief: "Brief", adaptive: "Fits what you said", detailed: "Detailed" };
+
+function shortLabel(s: { name: string; label: string }) {
+  if (SHORT[s.name]) return SHORT[s.name];
+  const m = s.label.match(/would "([^"]+)"/);
+  return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : s.label;
+}
+
+function shownValue(name: string, v: unknown) {
+  if (v === true) return "On";
+  if (v === false) return "Off";
+  if (v === null || v === undefined || v === "") return "Not set";
+  if (name === "checkin_minutes") return `Every ${v} min`;
+  if (name === "speech_rate") return Number(v) === 1 ? "Normal" : `${v}×`;
+  if (name === "daily_ai_budget") return `${Number(v).toLocaleString()} tokens`;
+  if (name === "quiet_hours" && typeof v === "string" && v.includes("-")) return v.replace("-", " to ");
+  return WORDS[String(v)] ?? String(v);
+}
+
+/** Settings → Overview: one plain page. DanDroid changes settings itself when asked; this shows what it looks after. */
+function Overview({ setTab, openMain }: { setTab: (t: string) => void; openMain?: () => void }) {
+  const [list] = useLoad<{ name: string; label: string; value: unknown }[]>("self-settings");
+  const consents = (list ?? []).filter((s) => s.name.startsWith("consent_"));
+  const rest = (list ?? []).filter((s) => !s.name.startsWith("consent_"));
+  const others = SETTINGS_TABS.filter((t) => t !== "Overview" && !NEEDS_YOU.some((n) => n.tab === t));
+  return (
+    <>
+      <div class="section overview-intro">
+        <p>DanDroid sets these for you. To change one, just tell Main, for example "quiet hours from 10pm to 6:30am" or "keep replies short".</p>
+        {openMain ? (
+          <button class="btn" onClick={openMain}>
+            Tell Main
+          </button>
+        ) : null}
+      </div>
+      <div class="section">
+        <h2>Needs you</h2>
+        <p class="help">Sign-ins and phone permissions are the only things DanDroid can't do for you.</p>
+        <div class="set-rows">
+          {NEEDS_YOU.map((n) => (
+            <button class="row set-row" onClick={() => setTab(n.tab)}>
+              <span class="name">{n.tab}</span>
+              <span class="muted">{n.note}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div class="section">
+        <h2>Looked after for you</h2>
+        {!list ? (
+          <p class="muted">Loading…</p>
+        ) : (
+          <dl class="ov-list">
+            {rest.map((s) => (
+              <div class="ov-row">
+                <dt>{shortLabel(s)}</dt>
+                <dd>{shownValue(s.name, s.value)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {consents.length ? (
+          <details class="fold">
+            <summary>Done without asking ({consents.length})</summary>
+            <dl class="ov-list">
+              {consents.map((s) => (
+                <div class="ov-row">
+                  <dt>{shortLabel(s)}</dt>
+                  <dd>{shownValue(s.name, s.value)}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        ) : null}
+      </div>
+      <details class="section fold">
+        <summary>All settings</summary>
+        <div class="set-rows">
+          {others.map((t) => (
+            <button class="row set-row" onClick={() => setTab(t)}>
+              <span class="name">{t}</span>
+            </button>
+          ))}
+        </div>
+      </details>
+    </>
+  );
+}
+
+export function Settings({ tab, setTab, bots, onBack, openMain }: { tab: string; setTab: (t: string) => void; bots: Bot[]; onBack: () => void; openMain?: () => void }) {
+  const overview = tab === "Overview" || !SETTINGS_TABS.includes(tab as any);
   return (
     <>
       <div class="topbar">
-        <button class="icon-btn" onClick={onBack} aria-label="Back">
+        <button class="icon-btn" onClick={overview ? onBack : () => setTab("Overview")} aria-label={overview ? "Back" : "Back to settings"}>
           <IconBack />
         </button>
-        <h1>Settings</h1>
-      </div>
-      <div class="tabs">
-        {SETTINGS_TABS.map((t) => (
-          <button class={`tab ${t === tab ? "on" : ""}`} onClick={() => setTab(t)}>
-            {t}
-          </button>
-        ))}
+        <h1>{overview ? "Settings" : tab}</h1>
       </div>
       <div class="page">
-        {tab === "AI" ? <AiTab bots={bots} /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
+        {overview ? <Overview setTab={setTab} openMain={openMain} /> : tab === "AI" ? <AiTab bots={bots} /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
       </div>
     </>
   );

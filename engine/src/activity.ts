@@ -13,6 +13,8 @@
 import { randomBytes } from "node:crypto";
 import { emit } from "./events.ts";
 import { collection } from "./store.ts";
+import { getBot } from "./bots.ts";
+import { logTask } from "./process-log.ts";
 
 export type ActivityStatus =
   | "queued" | "running" | "completed" | "waiting" | "verifying" | "retrying" | "repairing"
@@ -74,6 +76,8 @@ export interface Task {
   providers: ExecProvider[];
   /** The reply this task produced, so a finished task can be opened from it. */
   replyId?: string;
+  /** Where the request came from ("you", "voice", "routine: …", "task"), for the "What I did" log. */
+  source?: string;
   steps: Step[];
 }
 
@@ -117,8 +121,8 @@ export function usage(days = 7) {
   return total;
 }
 
-export function startTask(botId: string, title: string): Task {
-  const task: Task = { id: id(), botId, title: title.replace(/\s+/g, " ").trim().slice(0, 120) || "Request", at: now(), status: "running", providers: [], steps: [] };
+export function startTask(botId: string, title: string, source?: string): Task {
+  const task: Task = { id: id(), botId, title: title.replace(/\s+/g, " ").trim().slice(0, 120) || "Request", at: now(), status: "running", providers: [], ...(source ? { source } : {}), steps: [] };
   store.update((s) => {
     s.tasks.push(task);
     if (s.tasks.length > MAX_TASKS) s.tasks.splice(0, s.tasks.length - MAX_TASKS);
@@ -180,6 +184,12 @@ export function endTask(botId: string, status: "completed" | "failed" | "cancell
     }
   });
   publish(task);
+  try {
+    const bot = getBot(botId);
+    logTask({ title: task.title, source: task.source, botName: bot?.name ?? "A bot", helper: Boolean(bot?.helper), status, at: task.at, endedAt: at, steps: task.steps });
+  } catch {
+    /* the log never breaks a task */
+  }
 }
 
 export function tasksFor(botId: string, limit = 20): Task[] {

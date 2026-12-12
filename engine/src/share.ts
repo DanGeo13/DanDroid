@@ -1,7 +1,7 @@
 import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { clip, id as newId, now } from "./util.ts";
-import { getBot, listBots } from "./bots.ts";
+import { getBot, listBots, mainBot } from "./bots.ts";
 import { sendToBot } from "./agent.ts";
 import { notifyUser, type Alert } from "./notify.ts";
 import { getRoutine, listRoutines } from "./routines.ts";
@@ -64,10 +64,10 @@ export function shareKind(text: string, attachments: { name?: string; mime?: str
   return "text";
 }
 
-/** The bot that receives shares: Maus (or the pinned bot). */
+/** The bot that receives shares: Main (or the pinned bot). */
 export function shareBot() {
   const bots = listBots().filter((b) => !b.hidden);
-  return bots.find((b) => b.name.trim().toLowerCase() === "maus") ?? bots.find((b) => b.pinned) ?? bots[0];
+  return mainBot(bots);
 }
 
 function alertFor(s: ShareRecord): Alert {

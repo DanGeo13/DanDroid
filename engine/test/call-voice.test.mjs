@@ -236,7 +236,7 @@ test("call: hold on, side talk stays private, another bot's name doesn't wake it
     assert.ok(bots.length >= 2, "two bots configured");
     ph.st.heard.push("Read me my timetable", "hold on a sec");
     // While on hold: side talk, the other bot's name, then Maus + continue.
-    ph.st.holdHeard.push("Yeah I'll be there in five, tell Mum", "Researcher, continue", "", "Maus, continue");
+    ph.st.holdHeard.push("Yeah I'll be there in five, tell Mum", "Researcher, continue", "", "Main, continue");
     const c = (await e.call("/api/calls/start", "POST", {})).data;
     await e.call(`/api/calls/${c.id}/run`, "POST", {});
     // On hold (it can pass quickly): seen as the phase or as the hold reply.
@@ -251,7 +251,7 @@ test("call: hold on, side talk stays private, another bot's name doesn't wake it
     const text = JSON.stringify(l.lines);
     assert.ok(!/tell Mum/.test(text), "side talk never in the transcript");
     assert.ok(!/Researcher, continue/.test(text), "another bot's name stays on hold, not shown");
-    assert.ok(/Maus, continue/.test(text));
+    assert.ok(/Main, continue/.test(text));
     assert.equal(asked.length, askedOnHold, "nothing sent to the AI while on hold or to resume");
     assert.ok(!asked.some((a) => /tell Mum/.test(a)));
   } finally {
@@ -267,7 +267,7 @@ test("call: on hold, the bot's name + a new question starts a new turn and drops
   });
   try {
     ph.st.heard.push("Read me my timetable", "hang on");
-    ph.st.holdHeard.push("Maus, when is lunch?");
+    ph.st.holdHeard.push("Main, when is lunch?");
     const c = (await e.call("/api/calls/start", "POST", {})).data;
     await e.call(`/api/calls/${c.id}/run`, "POST", {});
     await e.until(async () => (await live(e, c.id)).lines.some((x) => /12:40/.test(x.text)), "new answer", 15000);
@@ -285,7 +285,7 @@ test("call: the name alone wakes it; then 'continue' resumes", async () => {
   });
   try {
     ph.st.heard.push("Read me my timetable", "one moment please", "continue");
-    ph.st.holdHeard.push("Maus");
+    ph.st.holdHeard.push("Main");
     const c = (await e.call("/api/calls/start", "POST", {})).data;
     await e.call(`/api/calls/${c.id}/run`, "POST", {});
     await e.until(async () => ph.st.enq.some((q) => q.flush && q.turn?.startsWith("callturn") && q.items.some((i) => /Tuesday is science/.test(i.text ?? ""))), "resumed after wake", 15000);
@@ -328,7 +328,7 @@ test("settings: natural speech switches; read-aloud and voice chats use the phra
     await e.call("/api/settings/voice", "PUT", { speech: { natural: true, reactions: true, beat: "quick" } });
     assert.equal((await e.call("/api/settings")).data.voice.speech.beat, "quick");
     // A voice chat: the spoken-style guidance goes to the AI, not into your chat bubble.
-    const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+    const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
     await e.call(`/api/bots/${maus.id}/voice`, "POST", { text: "what's on today" });
     const msgs = (await e.call(`/api/bots/${maus.id}/messages`)).data;
     const mine = msgs.filter((m) => m.role === "user").at(-1);
@@ -457,7 +457,7 @@ test("speech reaches the phone in order even when a request is slow; emotional t
     await e.call(`/api/calls/${c.id}/end`, "POST", {});
     // Every bot gets the human style in its instructions.
     const bots = (await e.call("/api/state")).data.bots;
-    const researcher = bots.find((b) => b.name !== "Maus" && !b.hidden);
+    const researcher = bots.find((b) => b.name !== "Main" && !b.hidden);
     await e.call(`/api/bots/${researcher.id}/messages`, "POST", { text: "hello there" });
     const req = await e.until(async () => m.seen.find((b) => JSON.stringify(b.messages).includes("hello there")), "researcher asked");
     assert.match(JSON.stringify(req), /silently check your first instinct/);

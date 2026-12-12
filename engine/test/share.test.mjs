@@ -20,7 +20,7 @@ test("share: to Maus, forwarded by context, automatic share routines, no repeats
   try {
     await useModel(e, m.url);
     const bots = (await e.call("/api/state")).data.bots;
-    const maus = bots.find((b) => b.name === "Maus");
+    const maus = bots.find((b) => b.name === "Main");
     const researcher = bots.find((b) => b.name === "Researcher");
     ids.recipes = (await e.call("/api/routines", "POST", { botId: researcher.id, title: "Recipes", prompt: "Save recipes to my recipe list.", schedule: { kind: "weekly", days: [0], time: "18:00" } })).data.id;
     ids.videos = (await e.call("/api/routines", "POST", { botId: researcher.id, title: "Video notes", prompt: "Summarise shared YouTube videos.", schedule: { kind: "alert", alert: { type: "share", source: "YouTube" } } })).data.id;

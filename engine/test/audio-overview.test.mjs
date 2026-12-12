@@ -94,7 +94,7 @@ test("new Staff Update → Maus writes it → recorded under the limit → Downl
     const st = (await e.call("/api/audio-overviews")).data;
     assert.equal(st.routine.title, "Weekly Audio Overview");
     assert.equal(st.routine.schedule.alert.type, "staff-update");
-    assert.equal(st.routine.botId, (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus").id, "the main assistant makes it");
+    assert.equal(st.routine.botId, (await e.call("/api/state")).data.bots.find((b) => b.name === "Main").id, "the main assistant makes it");
     // A 1-minute limit so the cut-off is tested (the real limit is 10).
     await e.call("/api/audio-overviews/settings", "PUT", { maxMinutes: 1 });
     // The watcher raises this when a new Staff Update is in Drive.
@@ -145,7 +145,7 @@ test("save_to_downloads: a DanDroid file to Downloads, checked; older app gets a
     await useModel(e, m.url);
     const f = (await e.call("/api/files/json", "POST", { name: "tas.pdf", mime: "application/pdf", b64: Buffer.from("%PDF-1.4 test").toString("base64") })).data;
     globalThis.__fid = f.id;
-    const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+    const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
     await e.call(`/api/bots/${maus.id}/messages`, "POST", { text: "save it" });
     const t = await e.until(async () => (await e.call(`/api/bots/${maus.id}/messages`)).data.find((x) => x.tool?.name === "save_to_downloads" && x.tool.status !== "running")?.tool, "saved");
     assert.ok(!t.isError, t.result);

@@ -33,6 +33,23 @@ export interface Bot {
   disabledTools?: string[];
   /** The last access-rules update this bot was told about (see access-updates.ts). */
   accessSeen?: string;
+  /** A short-lived helper started by the main assistant (helpers.ts). It closes itself; see `HelperInfo`. */
+  helper?: HelperInfo;
+}
+
+/** A temporary helper: what it's for, who started it, and when it closes. */
+export interface HelperInfo {
+  /** The job, in a line ("Compare three mini PCs under $400"). */
+  job: string;
+  /** The bot that started it (the main assistant). */
+  startedBy: string;
+  startedAt: string;
+  /** When it closes: when its job is done, when the main chat starts a new conversation, or on a date. */
+  closeWhen: "done" | "chat" | "date";
+  /** For "date" (and as a safety net for the others): close at this time. */
+  closeAt: string;
+  /** The work-list task it's doing, if any. */
+  taskId?: string;
 }
 
 export interface ChatMessage {
@@ -51,14 +68,24 @@ export interface ChatMessage {
 }
 
 const botsFile = collection<Bot[]>("bots", []);
+/** One-time changes to saved bots (so a later rename by the person is never undone). */
+const botMigrations = collection<{ mainRenamed?: boolean }>("bot-migrations", {});
+export const MAIN_PERSONA = "You are Main, the user's main personal assistant in DanDroid. You are warm, brief and practical. You plan, use tools, start short-lived helpers for separate jobs, and check in before anything risky.";
+const OLD_MAIN_PERSONA = "You are Maus, the user's main personal assistant. You are warm, brief and practical. You plan, delegate to tools, and check in before anything risky.";
 const DEFAULT_TOOLS: Bot["tools"] = { web: true, browser: true, apps: true, phone: false };
 const toolGroups = Object.keys(DEFAULT_TOOLS) as (keyof Bot["tools"])[];
 
 export const DEFAULT_BOTS: Partial<Bot>[] = [
-  { name: "Maus", emoji: "🐭", color: "#1084fe", persona: "You are Maus, the user's main personal assistant. You are warm, brief and practical. You plan, delegate to tools, and check in before anything risky." },
+  { name: "Main", emoji: "🐭", color: "#1084fe", persona: MAIN_PERSONA },
   { name: "Researcher", emoji: "🔎", color: "#2a9d8f", persona: "You research topics thoroughly using web search and the browser, cite your sources with links, and summarise clearly for a non-technical reader." },
   { name: "Inbox", emoji: "📬", color: "#e76f51", persona: "You look after the user's email, calendar and messages through connected apps. You summarise what matters, draft replies for approval, and never send without approval." },
 ];
+
+/** The main assistant: the bot named Main (or Maus, its old name), else the pinned bot, else the first. */
+export function mainBot(bots = listBots()): Bot | undefined {
+  const named = (n: string) => bots.find((b) => b.name.trim().toLowerCase() === n && !b.helper);
+  return named("main") ?? named("maus") ?? bots.find((b) => b.pinned && !b.helper) ?? bots.find((b) => !b.helper) ?? bots[0];
+}
 
 export function listBots(): Bot[] {
   return botsFile.get();
@@ -119,6 +146,12 @@ export function ensureDefaultBots() {
   if (!botsFile.get().length) {
     DEFAULT_BOTS.forEach((b, i) => createBot({ ...b, pinned: i === 0 }));
     return;
+  }
+  // "Maus" is now "Main" (once; the person can rename it back in the bot's settings).
+  if (!botMigrations.get().mainRenamed) {
+    const maus = botsFile.get().find((b) => b.name.trim() === "Maus");
+    if (maus) updateBot(maus.id, { name: "Main", persona: maus.persona === OLD_MAIN_PERSONA ? MAIN_PERSONA : maus.persona });
+    botMigrations.set({ ...botMigrations.get(), mainRenamed: true });
   }
   const legacyBots = botsFile.get().filter((bot) =>
     bot.approvalMode == null || bot.alwaysAllow == null || toolGroups.some((group) => bot.tools?.[group] == null));
@@ -215,4 +248,55 @@ export function lastMessage(botId: string): ChatMessage | undefined {
   const a = msgs(botId).get();
   for (let i = a.length - 1; i >= 0; i--) if (a[i].role === "user" || a[i].role === "assistant") return a[i];
   return undefined;
+}
+
+/** A chat's name in lists: the first thing the person asked (short), else the first reply. */
+export function chatTitle(list: ChatMessage[]): string {
+  const first = list.find((m) => m.role === "user" && m.text.trim()) ?? list.find((m) => m.role === "assistant" && m.text.trim());
+  const t = (first?.text ?? "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`#>~]+/g, "").replace(/\s+/g, " ").trim();
+  if (!t) return "Chat";
+  return t.length > 60 ? `${t.slice(0, 59).trimEnd()}…` : t;
+}
+
+/** Earlier chats with a bot, newest first: what each was about and when it was last used. */
+export function chatList(botId: string) {
+  return archives(botId)
+    .get()
+    .map((c) => ({ id: c.id, title: chatTitle(c.messages), archivedAt: c.archivedAt, lastAt: c.messages[c.messages.length - 1]?.at ?? c.archivedAt, count: c.messages.length }))
+    .sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+}
+
+/** The AI's memory of a chat, rebuilt from what was said (text only; turns alternate and start with you). */
+export function historyFrom(list: ChatMessage[]): Msg[] {
+  const out: Msg[] = [];
+  for (const m of list) {
+    if ((m.role !== "user" && m.role !== "assistant") || !m.text.trim() || m.status === "error") continue;
+    const last = out[out.length - 1];
+    if (!last && m.role === "assistant") continue;
+    if (last?.role === m.role) {
+      const b = last.content[last.content.length - 1] as { type: string; text?: string };
+      if (b?.type === "text") b.text = `${b.text}\n\n${m.text}`;
+      else last.content.push({ type: "text", text: m.text } as Msg["content"][number]);
+    } else out.push({ role: m.role, content: [{ type: "text", text: m.text } as Msg["content"][number]] });
+  }
+  return out;
+}
+
+/** Go back to an earlier chat: the current one is saved to the list first, then the earlier one carries on. */
+export function reopenChat(botId: string, archiveId: string): ArchivedChat {
+  if (!getBot(botId)) throw new Error("No such bot");
+  const target = archives(botId).get().find((c) => c.id === archiveId);
+  if (!target) throw new Error("No such saved chat");
+  if (msgs(botId).get().length) archiveChat(botId);
+  else clearChat(botId);
+  archives(botId).update((all) => {
+    const i = all.findIndex((c) => c.id === archiveId);
+    if (i >= 0) all.splice(i, 1);
+  });
+  msgs(botId).set(target.messages);
+  hist(botId).set(historyFrom(target.messages));
+  archives(botId).flush();
+  msgs(botId).flush();
+  hist(botId).flush();
+  return target;
 }

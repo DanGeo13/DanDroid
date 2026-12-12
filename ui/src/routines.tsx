@@ -387,7 +387,9 @@ export function Routines({ bots }: { bots: Bot[] }) {
                       · Last: <span class={`pill ${STATUS[r.lastResult.status] ?? ""}`}>{r.lastResult.status.replace("_", " ")}</span>
                     </>
                   ) : null}
+                  {r.endsAt ? ` · Ends ${new Date(r.endsAt).toLocaleDateString([], { day: "numeric", month: "short" })}` : ""}
                 </div>
+                {r.failStreak >= 3 ? <div class="muted" style={{ fontSize: ".78rem" }}>Failed {r.failStreak} times in a row. Alerts are paused until it works again; ask Main to look at it.</div> : null}
               </div>
             </div>
             <div class="muted" style={{ fontSize: ".78rem", marginTop: ".2rem" }}>
