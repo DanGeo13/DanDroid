@@ -107,11 +107,23 @@ export interface ProviderReport {
   failed: FailedAttempt[];
 }
 
-/** One plain message when nobody could answer. It names who was tried and where to look; no reset time is invented. */
-export function allFailedMessage(labels: string[]): string {
+/** One plain message when nobody could answer. It names who was tried and why each one failed; no reset time is invented. */
+export function allFailedMessage(tried: (string | { label: string; error?: string })[]): string {
+  const items = tried.map((t) => (typeof t === "string" ? { label: t } : t));
+  const labels = items.map((t) => t.label);
   const names = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}` : (labels[0] ?? "your AI");
-  return `I couldn't get a reply. I tried ${names}, and none of them worked. Open Settings → AI and check that each one is signed in or has a working key and enough credit.`;
+  const why = items.filter((t) => t.error).map((t) => `- ${t.label}: ${whyLine(t.error!)}`);
+  return `I couldn't get a reply. I tried ${names}, and none of them worked.${why.length ? `\n${why.join("\n")}\n` : " "}Open Settings → AI and check that each one is signed in or has a working key and enough credit. To use only the AI on this phone, say "use local models only".`;
 }
+
+/** One short reason for one AI: our own plain sentences as they are, otherwise the kind of failure. */
+function whyLine(error: string): string {
+  const f = classifyFailure(new Error(error));
+  if (f.kind !== "error") return reasonText(f);
+  if (/ECONNREFUSED|connect|fetch failed|socket/i.test(error)) return "couldn't be reached";
+  return clip1(f.line, 140);
+}
+const clip1 = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 export interface ChainResult<P> {
   ok: boolean;

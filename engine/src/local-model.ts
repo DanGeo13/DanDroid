@@ -183,3 +183,38 @@ export async function resume() {
   const st = await status();
   if (st.available && st.models.some((m) => m.name === pref.model) && (st.state === "off" || st.state === "stopped")) await start(pref.model, pref.contextSize);
 }
+
+/**
+ * Makes sure the phone's AI is running before DanDroid asks it something: starts the downloaded model if it's off
+ * (after a restart, an update, or when the phone stopped it to save memory) and waits until it's ready.
+ * Throws one plain sentence saying what's wrong when it can't be used, so the chat can tell the person exactly.
+ */
+export async function ensureRunning(note?: (summary: string) => void, waitMs = 120_000): Promise<void> {
+  if (!bridgeAvailable()) return; // a runner on a computer, or tests: nothing to start from here
+  let st = await status();
+  if (!st.available) throw new Error(st.error ?? "the on-phone AI isn't available on this phone");
+  const pref = settings().localModel ?? {};
+  if (st.state === "ready") {
+    // Running, but DanDroid isn't pointed at it yet (started from an older version, or by the setup wizard).
+    if (st.model && (!pref.model || pref.model !== st.model)) {
+      updateSettings((s) => void (s.localModel = { ...(s.localModel ?? {}), model: st.model!, autoStart: true }));
+      useAsProvider(st.model, st.port);
+    }
+    return;
+  }
+  if (st.state === "off" || st.state === "stopped") {
+    const name = pref.model && st.models.some((m) => m.name === pref.model) ? pref.model : st.models[0]?.name;
+    if (!name) throw new Error("no AI model is downloaded on this phone yet (Settings → AI → On-phone AI → Download)");
+    const was = st.state === "stopped" && st.error ? ` It stopped last time: ${st.error}.` : "";
+    note?.(`Starting the phone's AI (${name.replace(/\.gguf$/, "")}).${was}`);
+    await start(name);
+  } else if (st.state === "loading") note?.("Waiting for the phone's AI to finish loading");
+  const end = Date.now() + waitMs;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 1500));
+    st = await status();
+    if (st.state === "ready") return;
+    if (st.state !== "loading") throw new Error(`the phone's AI couldn't start${st.error ? `: ${st.error}` : ""}`);
+  }
+  throw new Error(`the phone's AI took more than ${Math.round(waitMs / 1000)} seconds to start`);
+}

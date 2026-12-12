@@ -8,7 +8,7 @@ import { Markdown } from "./markdown.tsx";
 import { ResponseActions } from "./actions.tsx";
 import { ReplyCard } from "./reply.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { IconBack, IconCamera, IconClip, IconDown, IconEdit, IconMic, IconPlus, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
+import { IconBack, IconCamera, IconClip, IconDown, IconEdit, IconMic, IconPhone, IconPlus, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
 import { fileIcon, fileSize, uploadFile, type Attachment } from "./files.ts";
 
 /** Bot picture: emoji on its colour. `size` in rem so it follows the text-size setting. */
@@ -258,7 +258,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
   let lastDay = "";
   return (
     <>
-      <div class="topbar">
+      <div class="topbar chat-top">
         <button class="icon-btn" onClick={onBack} aria-label="Back">
           <IconBack />
         </button>
@@ -274,7 +274,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
         ) : null}
         {canCall && onCall ? (
           <button class="icon-btn" onClick={onCall} aria-label={`Call ${bot.name}`} title={`Call ${bot.name}`}>
-            📞
+            <IconPhone />
           </button>
         ) : null}
         {onNewChat ? (

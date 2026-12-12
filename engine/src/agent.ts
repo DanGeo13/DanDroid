@@ -5,6 +5,7 @@ import { addMessage, getBot, history, messages, patchMessage, setHistory, update
 import { emit } from "./events.ts";
 import { checkMessage } from "./conversation-notes.ts";
 import { provider, renamedProvider, settings, updateSettings, type ProviderConfig } from "./settings.ts";
+import { ensureRunning, isRunnerUrl } from "./local-model.ts";
 import { getSecret, hasSecret } from "./secrets.ts";
 import { allFailedMessage, classifyFailure, fallbackOrder, runChain, switchNote, type Failure, type ProviderReport } from "./fallback.ts";
 import { pendingCards } from "./approvals.ts";
@@ -369,7 +370,14 @@ async function drain(botId: string) {
       }
       try {
         let usual = true;
-        if (specialistsReady() && batch.every((b) => b.source === "you")) {
+        // "Use local models only" / "use online AI again": done in plain code, so it works even when no AI can answer.
+        const said = batch.length === 1 && batch[0].source === "you" ? (batch[0].raw ?? batch[0].text).trim() : "";
+        const switchTo = LOCAL_ON.test(said) ? "on" : LOCAL_OFF.test(said) ? "off" : null;
+        if (switchTo) {
+          await switchLocalOnly(bot, switchTo);
+          usual = false;
+        }
+        if (usual && specialistsReady() && batch.every((b) => b.source === "you")) {
           try {
             await runSpecialistTurn(bot, batch, ctl.signal);
             usual = false;
@@ -388,8 +396,16 @@ async function drain(botId: string) {
           // Local AI only: the phone's own AI answers, or nobody does. No online backup is tried.
           const own = resolveProvider(bot);
           // The bot's own AI and backups that run on your devices, then any other AI you've set up on them.
-          const local = [phoneProvider(), ...chainFor(own), ...settings().providers.filter((x) => x.enabled)].filter((x): x is ProviderConfig => Boolean(x) && isLocalProvider(x!));
-          const chain = local.filter((x, i) => local.findIndex((y) => y.id === x.id) === i);
+          const localChain = () => {
+            const local = [phoneProvider(), ...chainFor(own), ...settings().providers.filter((x) => x.enabled)].filter((x): x is ProviderConfig => Boolean(x) && isLocalProvider(x!));
+            return local.filter((x, i) => local.findIndex((y) => y.id === x.id) === i);
+          };
+          let chain = localChain();
+          // Nothing set up yet, but a model may be downloaded: start it (that also points DanDroid at it) and look again.
+          if (!chain.length) {
+            await ensureRunning((summary) => activityStep(botId, { stage: "capabilities", capability: "local-model", status: "running", summary })).catch(() => {});
+            chain = localChain();
+          }
           if (!chain.length) {
             checkInference(own, "operational"); // counts the refusal and throws for an online AI
             throw new PolicyBlocked(BLOCKED_TEXT);
@@ -469,6 +485,32 @@ function handoff(botId: string): string {
   return done.length ? `[Already done for this request, don't do these again, use their results instead: ${done.join("; ")}]` : "";
 }
 
+/** Whole-message requests to use only the phone's AI, or to go back to online AI. Anything longer goes to the AI as usual. */
+export const LOCAL_ON = /^(please\s+)?(set it up to\s+|i want to\s+|can you\s+|just\s+)?(use|switch to|only use|go)\s+(the\s+)?(local|on-?phone|phone'?s?|offline)\s+(ai|models?|llms?)(\s+only)?(\s+(right\s+)?now)?(\s+please)?[.!]*$|^(local|offline|phone)\s+(ai\s+|models?\s+)?only[.!]*$/i;
+export const LOCAL_OFF = /^(please\s+)?(use|switch (back )?to|go back to)\s+(the\s+)?(online|cloud|normal|usual)\s+(ai|models?)(\s+again)?(\s+please)?[.!]*$/i;
+
+/** Turns Local AI only on (and starts the phone's AI) or off, and says plainly what happened. No AI is used. */
+async function switchLocalOnly(bot: Bot, to: "on" | "off") {
+  const { changeSelfSetting } = await import("./self-settings.ts");
+  let text: string;
+  if (to === "off") {
+    changeSelfSetting("local_only", "off", "You");
+    text = "Done: online AI is allowed again. Your usual AI answers from now on, with the phone's AI as a backup.";
+  } else {
+    changeSelfSetting("local_only", "on", "You");
+    activityStep(bot.id, { stage: "capabilities", capability: "local-model", status: "running", summary: "Switching to the phone's AI only" });
+    try {
+      await ensureRunning((summary) => activityStep(bot.id, { stage: "capabilities", capability: "local-model", status: "running", summary }));
+      const model = settings().localModel?.model?.replace(/\.gguf$/, "");
+      text = `Done. Only the AI on this phone answers now${model ? ` (${model})` : ""}: nothing is sent online. It's running and ready. To go back, say "use online AI again".`;
+    } catch (e) {
+      text = `Local AI only is on, so nothing is sent online. But the phone's AI isn't ready: ${(e as Error).message}. Open Settings → AI → On-phone AI to fix it, then send your message again.`;
+    }
+  }
+  const m = addMessage(bot.id, { role: "assistant", text, status: "done" });
+  emit("message", { botId: bot.id, message: m });
+}
+
 /** Says why the bot changed AI: the failed try's empty bubble becomes the note. */
 function announceSwitch(bot: Bot, st: Attempt, from: ProviderConfig, to: ProviderConfig, f: Failure) {
   const text = switchNote(from.label, to.label, f);
@@ -512,7 +554,11 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
           if (note || (completed.get(bot.id) ?? []).length) st.needsNote = true;
           throw e;
         }
-      } else await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
+      } else {
+        // The phone's own AI: start it first if it's off (after a restart, an update, or the phone freeing memory).
+        if (isRunnerUrl(p.baseUrl)) await ensureRunning((summary) => activityStep(bot.id, { stage: "capabilities", capability: "local-model", status: "running", summary }));
+        await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
+      }
     },
   });
   const report: ProviderReport = { provider: res.used.id, model: st.model, fallback: res.used.id !== chain[0].id, failed: res.failed };
@@ -524,7 +570,7 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
   for (const f of res.failed) void noteFailure(provider(f.provider), f.error).catch(() => {});
   if (!st.quiet) throw res.error;
   // Every AI failed: one plain message, naming who was tried.
-  const msg = allFailedMessage(res.failed.map((f) => provider(f.provider)?.label ?? f.provider));
+  const msg = allFailedMessage(res.failed.map((f) => ({ label: provider(f.provider)?.label ?? f.provider, error: f.error })));
   if (st.bubble) {
     patchMessage(bot.id, st.bubble, { role: "assistant", text: `⚠️ ${msg}`, status: "error" });
     emit("message.updated", { botId: bot.id, messageId: st.bubble });

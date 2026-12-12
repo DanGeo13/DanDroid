@@ -7,7 +7,7 @@ import path from "node:path";
 
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function fakeModel(handler) {
+export async function fakeModel(handler, opts = {}) {
   const seen = [];
   const server = http.createServer((req, res) => {
     let b = "";
@@ -35,7 +35,7 @@ export async function fakeModel(handler) {
       res.end("data: [DONE]\n\n");
     });
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise((r) => server.listen(opts.port ?? 0, "127.0.0.1", r));
   return { url: `http://127.0.0.1:${server.address().port}/v1`, seen, close: () => server.close() };
 }
 
