@@ -21,6 +21,7 @@ import { readChat, searchChats } from "../shared-context.ts";
 import { compareOptions, explain as explainComparison, money as moneyText } from "../compare.ts";
 import * as payday from "../payday.ts";
 import * as workList from "../work-list.ts";
+import * as todos from "../todos.ts";
 import * as helpersMod from "../helpers.ts";
 import * as selfSettings from "../self-settings.ts";
 import * as processLog from "../process-log.ts";
@@ -416,6 +417,47 @@ function selfTools(): Tool[] {
         if (!h) return { text: `No open helper called "${i.name}".`, isError: true };
         helpersMod.closeHelper(h.id, "closed when no longer needed");
         return `Closed ${h.name}.`;
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "task_add", description: "Add a task to the person's Tasks list, when they ask you to (\"add … to my tasks\", \"remind me to…\" with no time). For a job you noticed yourself, use task_suggest instead.", inputSchema: obj({ title: str("Short task, e.g. 'Book the car service'"), note: str("Details, optional"), due: str("Due date/time, optional, e.g. 2026-12-20 or 2026-12-20T17:00"), important: { type: "boolean", description: "Only if the person says it's important or urgent" } }, ["title"]) },
+      run: async (c, i) => {
+        try {
+          const t = todos.addTodo({ title: String(i.title ?? ""), note: i.note ? String(i.note) : undefined, due: i.due ? String(i.due) : undefined, important: Boolean(i.important), by: c.bot.name });
+          return `Added "${t.title}" to Tasks${t.due ? `, due ${new Date(t.due).toLocaleString()}` : ""}${t.important ? " (important)" : ""}.`;
+        } catch (e) {
+          return { text: (e as Error).message, isError: true };
+        }
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "task_suggest", description: "Suggest a task you noticed the person probably needs to do (a bill due, a form to return, something they said they'd do). It appears under Suggested on the Tasks screen with your reason and a Start button; nothing happens unless they tap Start. Don't suggest things they've already got, and keep it to real, specific jobs.", inputSchema: obj({ title: str("Short task, e.g. 'Pay the water bill'"), why: str("One line: why you think it's needed, e.g. 'The bill email says it's due Friday'"), due: str("Due date, optional") }, ["title", "why"]) },
+      run: async (c, i) => {
+        try {
+          const t = todos.suggestTodo({ title: String(i.title ?? ""), why: String(i.why ?? ""), by: c.bot.name, due: i.due ? String(i.due) : undefined });
+          return t ? `Suggested "${t.title}". It's on the Tasks screen under Suggested; the person decides.` : "That's already on the Tasks list.";
+        } catch (e) {
+          return { text: (e as Error).message, isError: true };
+        }
+      },
+    },
+    {
+      group: "core",
+      spec: { name: "task_list", description: "The person's Tasks list: Important, Suggested and Can wait, with ids.", inputSchema: obj({}) },
+      run: async () => todos.todoLines(),
+    },
+    {
+      group: "core",
+      spec: { name: "task_done", description: "Tick off a task on the person's Tasks list once it's really finished (or they say it's done).", inputSchema: obj({ id: str("The task id from task_list") }, ["id"]) },
+      run: async (_c, i) => {
+        try {
+          const t = todos.updateTodo(String(i.id ?? ""), { done: true });
+          return `Ticked off "${t.title}".`;
+        } catch (e) {
+          return { text: (e as Error).message, isError: true };
+        }
       },
     },
     {

@@ -207,7 +207,8 @@ export async function ensureRunning(note?: (summary: string) => void, waitMs = 1
     if (!name) throw new Error("no AI model is downloaded on this phone yet (Settings → AI → On-phone AI → Download)");
     const was = st.state === "stopped" && st.error ? ` It stopped last time: ${st.error}.` : "";
     note?.(`Starting the phone's AI (${name.replace(/\.gguf$/, "")}).${was}`);
-    await start(name);
+    // Memory size: what was chosen before, otherwise 8,192 on phones with 8 GB or more (4,096 holds very little).
+    await start(name, pref.contextSize ?? ((st.ramTotal ?? 0) >= 7.5e9 ? 8192 : 4096));
   } else if (st.state === "loading") note?.("Waiting for the phone's AI to finish loading");
   const end = Date.now() + waitMs;
   while (Date.now() < end) {

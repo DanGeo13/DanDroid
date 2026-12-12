@@ -329,13 +329,47 @@ class LocalVoice(private val ctx: Context) {
         if (!installed("silero-vad") || !installed("moonshine-tiny-en")) return Triple(null, "Download the on-phone speech recognition first.", -101)
         if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             return Triple(null, "DanDroid needs microphone permission.", SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
-        stopRequested = false
         val rate = 16000
         val chunk = 512
         val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, chunk * 8))
         if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return fail("The microphone is busy.", SpeechRecognizer.ERROR_AUDIO) }
-        val vad = try { newVad() } catch (t: Throwable) { rec.release(); return fail("Voice detection didn't start: ${t.message}", -102) }
+        return try {
+            rec.startRecording()
+            transcribe(timeoutSec, silenceMs) { buf -> rec.read(buf, 0, buf.size) }
+        } finally {
+            runCatching { rec.stop() }
+            rec.release()
+        }
+    }
+
+    /**
+     * The same, fed from a pipe of 16 kHz mono 16-bit PCM (the call microphone, which already holds the start of
+     * what you said). Calls use this so the first words aren't lost while a second microphone starts up.
+     */
+    fun listenFeed(audio: android.os.ParcelFileDescriptor, timeoutSec: Long, silenceMs: Long): Triple<String?, String?, Int> {
+        if (!libraryOk) return Triple(null, "This app version has no on-phone speech library.", -100)
+        if (!installed("silero-vad") || !installed("moonshine-tiny-en")) return Triple(null, "Download the on-phone speech recognition first.", -101)
+        val input = java.io.DataInputStream(java.io.BufferedInputStream(android.os.ParcelFileDescriptor.AutoCloseInputStream(audio)))
+        val bytes = ByteArray(1024)
+        return try {
+            transcribe(timeoutSec, silenceMs) { buf ->
+                val want = minOf(bytes.size, buf.size * 2)
+                var got = 0
+                while (got < want) { val n = input.read(bytes, got, want - got); if (n < 0) break; got += n }
+                val samples = got / 2
+                for (i in 0 until samples) buf[i] = ((bytes[2 * i].toInt() and 0xff) or (bytes[2 * i + 1].toInt() shl 8)).toShort()
+                if (samples == 0) -1 else samples
+            }
+        } finally { runCatching { input.close() } }
+    }
+
+    /** Voice detection, then Moonshine on what was said. `read` fills a buffer with samples and returns how many (<= 0: the audio ended). */
+    private fun transcribe(timeoutSec: Long, silenceMs: Long, read: (ShortArray) -> Int): Triple<String?, String?, Int> {
+        stopRequested = false
+        val rate = 16000
+        val chunk = 512
+        val vad = try { newVad() } catch (t: Throwable) { return fail("Voice detection didn't start: ${t.message}", -102) }
         val quietNeeded = maxOf(700L, silenceMs) * rate / 1000
         val preRoll = rate / 2 // keep half a second before speech starts, so the first word isn't cut
         val history = ArrayDeque<FloatArray>()
@@ -346,11 +380,10 @@ class LocalVoice(private val ctx: Context) {
         val deadline = System.currentTimeMillis() + timeoutSec * 1000
         val maxSamples = 30L * rate
         try {
-            rec.startRecording()
             val shorts = ShortArray(chunk)
             while (!stopRequested) {
-                val n = rec.read(shorts, 0, chunk)
-                if (n <= 0) return fail("The microphone stopped.", SpeechRecognizer.ERROR_AUDIO)
+                val n = read(shorts)
+                if (n <= 0) { if (started) break; return fail("The microphone stopped.", SpeechRecognizer.ERROR_AUDIO) }
                 val f = FloatArray(n) { shorts[it] / 32768f }
                 vad.acceptWaveform(f)
                 val speaking = vad.isSpeechDetected()
@@ -369,8 +402,6 @@ class LocalVoice(private val ctx: Context) {
         } catch (t: Throwable) {
             return fail("Listening failed: ${t.message}", -103)
         } finally {
-            runCatching { rec.stop() }
-            rec.release()
             vad.release()
         }
         if (!started) return Triple(null, "No speech", SpeechRecognizer.ERROR_SPEECH_TIMEOUT)

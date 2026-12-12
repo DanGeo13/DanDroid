@@ -23,6 +23,7 @@ export type Route =
   | { kind: "briefing"; id?: string; audioId?: string }
   | { kind: "improve"; focus?: string }
   | { kind: "jobs"; focus?: string }
+  | { kind: "tasks" }
   | { kind: "call"; callId?: string; botId?: string }
   | { kind: "replydesk"; id?: string }
   | { kind: "resources" }
@@ -126,6 +127,7 @@ export const FEATURES: Feature[] = [
 
   // ---- Needs you ----
   { id: "notifications", name: "Notifications", description: "Alerts from your bots and routines", category: "needs-you", icon: "bell", route: { kind: "alerts" }, owns: ["alerts"], parent: "home", keywords: ["alerts", "notifications", "unread", "bell"], pinnable: true },
+  { id: "tasks", name: "Tasks", description: "Your to-do list, with suggestions you can start", category: "needs-you", icon: "check", route: { kind: "tasks" }, owns: ["tasks"], parent: "home", links: ["tasks"], keywords: ["tasks", "to do", "todo", "to-do", "list", "remind", "chores", "jobs to do", "suggested"], pinnable: true },
   { id: "reply-desk", name: "Reply Desk", description: "Messages that may need a reply, with drafts", category: "needs-you", icon: "chat", route: { kind: "replydesk" }, owns: ["replydesk"], parent: "home", links: ["replydesk:"], keywords: ["reply", "messages", "email", "whatsapp", "drafts", "respond", "inbox"], pinnable: true, bots: ["Inbox"] },
   { id: "approvals", name: "Approvals", description: "Everything waiting for your OK", category: "needs-you", icon: "check", route: { kind: "approvals" }, owns: ["approvals"], parent: "home", links: ["approvals"], keywords: ["approve", "ok", "waiting", "consent", "permission"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
 
@@ -147,7 +149,7 @@ export const FEATURES: Feature[] = [
   { id: "automations", name: "Automations", description: "What DanDroid does by itself, and suggestions", category: "automations", icon: "spark", route: { kind: "automations" }, owns: ["automations"], parent: "more", links: ["automations"], keywords: ["automatic", "check-ins", "guard rails", "suggested"], pinnable: true },
   { id: "goals", name: "Goals", description: "Describe a goal once; it becomes a workflow that runs by itself", category: "automations", icon: "spark", route: { kind: "goals" }, owns: ["goals"], parent: "more", links: ["goals:"], keywords: ["goals", "workflows", "when this happens", "trigger"], pinnable: true },
   { id: "activity", name: "What I did", description: "Everything DanDroid did, who started it, and how it went", category: "automations", icon: "clock", route: { kind: "activity" }, owns: ["activity"], parent: "goals", keywords: ["activity", "log", "history", "runs", "what did you do", "process log", "failures"] },
-  { id: "jobs", name: "Work list", description: "Jobs your bots are working on, and repeating tasks", category: "automations", icon: "check", route: { kind: "jobs" }, owns: ["jobs"], parent: "more", links: ["jobs:"], keywords: ["jobs", "tasks", "work list", "to do", "assign", "repeating"], pinnable: true },
+  { id: "jobs", name: "Work list", description: "Jobs your bots are working on, and repeating tasks", category: "automations", icon: "check", route: { kind: "jobs" }, owns: ["jobs"], parent: "more", links: ["jobs:"], keywords: ["jobs", "work list", "assign", "bot jobs", "repeating"], pinnable: true },
   { id: "improvements", name: "Improvements", description: "Ask for changes to DanDroid and follow them", category: "automations", icon: "wrench", route: { kind: "improve" }, owns: ["improve"], parent: "more", links: ["improve:"], keywords: ["improve", "feature request", "fix", "update", "change dandroid"], pinnable: true, bots: ["Improver"] },
 
   // ---- Saved and memory ----
@@ -211,6 +213,7 @@ export function parseLink(link: string): Route | null {
   if (link.startsWith("goals:")) return { kind: "goals" };
   if (link.startsWith("automations")) return { kind: "automations" };
   if (link.startsWith("approvals")) return { kind: "approvals" };
+  if (link === "tasks" || link.startsWith("tasks:")) return { kind: "tasks" };
   return null;
 }
 

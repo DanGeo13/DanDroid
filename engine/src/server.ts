@@ -25,6 +25,7 @@ import * as jobs from "./jobs.ts";
 import * as workList from "./work-list.ts";
 import * as helpers from "./helpers.ts";
 import * as processLog from "./process-log.ts";
+import * as todos from "./todos.ts";
 import { buildTelemetry } from "./build-telemetry.ts";
 import * as callSession from "./call-session.ts";
 import * as share from "./share.ts";
@@ -201,6 +202,7 @@ function state() {
     seq: currentSeq(),
     unreadAlerts: unreadImportant(),
     pendingReplies: rd.pendingCount(),
+    tasksNeedYou: todos.needsYouCount(),
     onboardingDone: settings().onboardingDone,
     nativeBridge: bridgeAvailable(),
   };
@@ -1399,6 +1401,21 @@ route("GET", "/api/skills-bench/:id", async (_req, [id]) => {
   return json(result);
 });
 // Share results: every answer in one file, saved to Downloads, then the share sheet with the scores.
+// Tasks (todos.ts): the person's list, with suggestions. Start hands a task to Main as the person's own message.
+const replySuggestions = () => rd.listItems({ attention: "needs" }).map((r) => ({ id: r.id, sender: r.sender, text: r.text, subject: r.subject, reason: r.reason }));
+route("GET", "/api/todos", () => json(todos.groups(replySuggestions())));
+route("POST", "/api/todos", (req) => json(todos.addTodo({ title: String(req.body?.title ?? ""), note: req.body?.note, due: req.body?.due, important: Boolean(req.body?.important) })));
+route("POST", "/api/todos/:id", (req, [id]) => {
+  const b = req.body ?? {};
+  return json(todos.updateTodo(id, { title: b.title, note: b.note, due: b.due, important: b.important, done: b.done, dismiss: b.dismiss, accept: b.accept }));
+});
+route("POST", "/api/todos/:id/start", (_req, [id]) => {
+  const main = bots.mainBot();
+  if (!main) throw new HttpError(400, "There's no Main bot to hand this to.");
+  const t = todos.startTodo(id);
+  sendToBot(main.id, todos.startMessage(t), "you");
+  return json({ ok: true, botId: main.id });
+});
 // "What I did" (process-log.ts): one record of everything, who started it, tools and results.
 route("GET", "/api/process-log", async (req) => json(await processLog.processLog(Math.min(90, Math.max(1, Number(req.query.get("days") ?? 7) || 7)))));
 route("POST", "/api/process-log/share", async (req) => {

@@ -550,9 +550,16 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
   const timeoutSec = opts.timeoutSec ?? 30;
   const wait = (timeoutSec + 10) * 1000;
   const options: { name: string; run: () => Promise<Heard> }[] = [];
-  // DanDroid's own on-phone recognizer (Settings → Voice → On-phone voice) goes first when chosen; the app falls
-  // back to the phone's speech service by itself if it has a problem.
-  if (settings().voice.listenEngine === "local") {
+  // DanDroid's own on-phone recognizer (Settings → Voice → On-phone voice) goes first when chosen. In a call it is
+  // fed from the call's open microphone, pre-roll included: switching to a second microphone after your voice was
+  // detected used to cut off the start of every sentence, which garbled what was heard. (An app too old for this
+  // ignores `engine` and uses the phone's on-device recognizer from the same microphone, which also keeps the start.)
+  if (settings().voice.listenEngine === "local" && l.local) {
+    options.push({
+      name: "DanDroid on-phone recognizer",
+      run: () => bridge<Heard>("/voice/listen-local", { engine: "moonshine", prerollMs: Math.max(opts.preroll || 0, 500), silenceMs, timeoutSec }, wait).catch((e) => ({ error: (e as Error).message }) as Heard),
+    });
+  } else if (settings().voice.listenEngine === "local") {
     options.push({
       name: "DanDroid on-phone recognizer",
       run: () => bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "", listenEngine: "local" }, wait).catch((e) => ({ text: "", missed: false, error: (e as Error).message })),

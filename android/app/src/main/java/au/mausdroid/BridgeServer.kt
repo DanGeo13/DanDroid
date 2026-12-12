@@ -202,6 +202,13 @@ class BridgeServer(
                         var lastNod = 0L
                         var nods = 0
                         val nodVoice = speechVoice(body)
+                        // engine "moonshine": DanDroid's own recognizer, fed the same way (asked for when it's the chosen listener).
+                        if (body.optString("engine") == "moonshine") {
+                            val (t, e, c) = localVoice.listenFeed(pfd, body.optLong("timeoutSec", 30), body.optLong("silenceMs", 700))
+                            return if (t != null) ok(JSONObject().put("text", t).put("by", "local").put("code", c))
+                            else if (c == android.speech.SpeechRecognizer.ERROR_NO_MATCH || c == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ok(JSONObject().put("text", "").put("missed", c == android.speech.SpeechRecognizer.ERROR_NO_MATCH).put("code", c))
+                            else ok(JSONObject().put("text", "").put("error", e ?: "No speech").put("code", c))
+                        }
                         val (text, error, code) = voice.listenOnDevice(pfd, body.optLong("silenceMs", 700), body.optLong("timeoutSec", 30)) { _ ->
                             if (!nod) return@listenOnDevice
                             val now = System.currentTimeMillis()

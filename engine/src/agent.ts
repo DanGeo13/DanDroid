@@ -17,7 +17,8 @@ import { describeSkills, SELF_SERVICE, gate, memoryContext, toolsFor, type Tool 
 import { VOLATILE_HEADING } from "./savings/prompt-cache.ts";
 import { playbookContext } from "./playbook.ts";
 import { accessNote, LATEST_ACCESS_UPDATE } from "./access-updates.ts";
-import { clip, errorText } from "./util.ts";
+import { clip, errorText, id as newId } from "./util.ts";
+import * as gw from "./gateway.ts";
 import { outputCap, sanitiseError, ShownError, taskKind, type TaskKind } from "./output-cap.ts";
 import { config } from "./config.ts";
 import { fmtLong } from "./time.ts";
@@ -557,7 +558,9 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
       } else {
         // The phone's own AI: start it first if it's off (after a restart, an update, or the phone freeing memory).
         if (isRunnerUrl(p.baseUrl)) await ensureRunning((summary) => activityStep(bot.id, { stage: "capabilities", capability: "local-model", status: "running", summary }));
-        await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
+        // Local AI only on the phone's model: a request sized to its memory (the full one is far bigger than it holds).
+        if (isRunnerUrl(p.baseUrl) && localOnly()) await leanLocalTurn(bot, p, batch, signal, st);
+        else await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
       }
     },
   });
@@ -615,7 +618,9 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     h[h.length - 1]?.content.push({ type: "text", text: note });
     st.needsNote = false;
   }
-  const tools = await toolsFor(bot);
+  const allTools = await toolsFor(bot);
+  // Gateway "all": the AI sees one tool and reaches the rest through it (gateway.ts).
+  const tools = gatewayMode() === "all" ? [gatewayToolFor(bot, allTools, signal)] : allTools;
   const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
   const choice = bot.model === AUTO ? pickModel(p, batch.map((b) => b.text).join("\n"), { routineId, attachments: batch.reduce((n, b) => n + (b.attachments?.length ?? 0), 0), botId: bot.id }) : null;
   // A backup AI doesn't know the bot's saved model: it uses its own default (or its own Smart pick).
@@ -717,6 +722,11 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
 
 async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "tool_use" }>, signal: AbortSignal): Promise<Block> {
   const tool = tools.find((t) => t.spec.name === call.name);
+  if (tool && call.name === gw.GATEWAY_NAME) {
+    const out = await tool.run({ bot, signal }, call.input);
+    const res = typeof out === "string" ? { text: out } : out;
+    return { type: "tool_result", toolUseId: call.id, content: clip(res.text), isError: res.isError };
+  }
   const card = addMessage(bot.id, { role: "tool", text: "", tool: { name: call.name, input: call.input, status: "running" } });
   emit("message", { botId: bot.id, message: card });
   const sid = toolStep(bot.id, call.name, call.input);
@@ -749,6 +759,17 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
     finish(errorText(e), true, "done");
     return { type: "tool_result", toolUseId: call.id, content: errorText(e), isError: true };
   }
+}
+
+export const gatewayMode = (): gw.GatewayMode => settings().gateway ?? "local";
+
+/** The one gateway tool for this bot: every tool it may use, each call through runTool (approval gate, tool card, activity). */
+export function gatewayToolFor(bot: Bot, real: Tool[], signal: AbortSignal): Tool {
+  const run: gw.Runner = async (t, input) => {
+    const b = await runTool(bot, [t as Tool], { type: "tool_use", id: newId("gw"), name: t.spec.name, input }, signal);
+    return b.type === "tool_result" ? { text: b.content, isError: b.isError } : { text: "" };
+  };
+  return { group: "core", spec: gw.GATEWAY_SPEC, run: async (_c, input) => gw.handle({ botId: bot.id, tools: real as gw.GatewayTool[], run, signal }, input ?? {}) };
 }
 
 /** Live activity for a tool call: what it is, in plain words, with its real source (activity.ts describeTool). */
@@ -1120,6 +1141,112 @@ export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096, e
  * Tries the on-phone model first. True = it answered (or you stopped it); false = the bot's own AI should answer.
  * Nothing is shown until the reply is clearly not the escalation word, so a passed-on request leaves no trace.
  */
+/** What the phone model is told when it's the only AI allowed: no tools, no handing over, honest about limits. */
+/** With the gateway: the phone's AI can act, through one tool. */
+export const LOCAL_TOOL_RULES = "You're the only AI the person allows right now: a small model running on their phone. You can act through one tool, dandroid_gateway: use action=discover to find the tool you need (email, calendar, tasks, reminders, weather, web, memory, files, settings), then action=execute with its args, or action=workflow for several steps. Use it for actions and for anything live instead of guessing. Keep replies short. Changes may ask the person first; if a tool fails, say so plainly. Never make up facts, names, numbers or dates.";
+export const LOCAL_ONLY_RULES = "You're the only AI the person allows right now: a small model running on their phone, with no tools and no internet. Answer directly and briefly from what you know and what's in this chat. If they need an action (calendar, email, messages, reminders, files) or live information (news, weather, prices, today's events), say plainly that you can't do that while phone-only mode is on, and that saying \"use online AI again\" turns it back on. Never make up facts, names, numbers or dates.";
+
+/** About how many tokens a piece of text takes (a little on the high side, so the request always fits). */
+const tokensOf = (chars: number) => Math.ceil(chars / 3);
+
+/**
+ * Everything the phone model is sent, fitted to its memory (context size): short instructions, the playbook and
+ * memory clipped to what's left, then as much recent chat as fits, then the message. Room is kept for the reply.
+ */
+export function fitLocalRequest(o: { persona: string; name: string; playbook: string; core: string; clock: string; history: Msg[]; prompt: string; ctx: number; tools?: boolean }) {
+  const reply = Math.min(1024, Math.floor(o.ctx * 0.25));
+  // With the gateway, its one definition and room for a couple of tool results come off the top.
+  const room = o.ctx - reply - 150 - (o.tools ? gw.tokensOf(gw.GATEWAY_SPEC) + Math.floor(o.ctx * 0.15) : 0); // tokens for instructions + chat + message
+  const head = [clip(o.persona || `You are ${o.name}, a helpful assistant.`, 500), `You are ${o.name}, on the person's Android phone in DanDroid.`, o.tools ? LOCAL_TOOL_RULES : LOCAL_ONLY_RULES].join("\n\n");
+  const prompt = tokensOf(o.prompt.length) > room * 0.4 ? `${o.prompt.slice(0, Math.floor(room * 0.4 * 3))}\n(The rest of this message was too long for the phone's AI.)` : o.prompt;
+  let left = room - tokensOf(head.length + o.clock.length + prompt.length);
+  // Their own rules and memory next, but never more than a third of what's left: recent chat matters too.
+  const extra = (text: string, share: number) => {
+    const max = Math.max(0, Math.floor(left * share) * 3);
+    const t = text.length > max ? (max > 200 ? `${text.slice(0, max - 40)}\n(…shortened for the phone's AI)` : "") : text;
+    left -= tokensOf(t.length);
+    return t;
+  };
+  const playbook = extra(o.playbook.trim(), 0.3);
+  const core = extra(o.core.trim(), 0.2);
+  const history = [...o.history];
+  const size = (m: Msg) => tokensOf(JSON.stringify(m.content).length);
+  let used = history.reduce((n, m) => n + size(m), 0);
+  while (history.length && used > left) used -= size(history.shift()!);
+  while (history.length && history[0].role !== "user") used -= size(history.shift()!);
+  const system = [head, playbook, core, o.clock].filter(Boolean).join("\n\n");
+  return { system, history, prompt, maxTokens: reply };
+}
+
+/** One reply from the phone's model when it's the only AI allowed: fitted to its memory, streamed into the chat. */
+async function leanLocalTurn(bot: Bot, p: ProviderConfig, batch: Queued[], signal: AbortSignal, st: Attempt) {
+  phoneState.at = 0; // it may have just been started: read its real memory size
+  const { ctx } = await phoneReady();
+  const raw = batch.map((b) => b.raw ?? b.text).join("\n\n");
+  const useGateway = gatewayMode() !== "off";
+  const real = useGateway ? await toolsFor(bot) : [];
+  const gateway = useGateway ? gatewayToolFor(bot, real, signal) : null;
+  const fit = fitLocalRequest({
+    tools: useGateway,
+    persona: bot.persona,
+    name: bot.name,
+    playbook: playbookContext(bot),
+    core: coreBlock(bot.id).text,
+    clock: `It is ${fmtLong(new Date())} (${settings().timeZone}).`,
+    history: phoneHistory(bot.id, batch.length, ctx, [...batch.map((b) => b.msgId).filter((x): x is string => Boolean(x)), ...waitingIds(bot.id)]),
+    prompt: batch.map((b) => b.text).join("\n\n"),
+    ctx,
+  });
+  activityStep(bot.id, { stage: "respond", capability: "local-model", status: "running", summary: "The phone's AI is answering (nothing is sent online)" });
+  let bubble = st.bubble ? messages(bot.id, undefined, 20).find((m) => m.id === st.bubble) : undefined;
+  if (!bubble) {
+    bubble = addMessage(bot.id, { role: "assistant", text: "", status: "streaming" });
+    emit("message", { botId: bot.id, message: bubble });
+    st.bubble = bubble.id;
+  }
+  const id = bubble.id;
+  let full = "";
+  const turnId = newTurnId();
+  const msgs: Msg[] = [...fit.history, { role: "user", content: [{ type: "text", text: fit.prompt }] }];
+  // Budget for the whole exchange (instructions, chat, tool results and the reply) inside the phone model's memory.
+  const budgetChars = Math.floor((ctx * 0.95 - fit.maxTokens) * 3);
+  const usedChars = () => fit.system.length + JSON.stringify(msgs).length + (gateway ? JSON.stringify(gw.GATEWAY_SPEC).length : 0);
+  let turn!: Awaited<ReturnType<typeof modelTurn>>;
+  for (let round = 0; round < 6; round++) {
+    const canUseTools = Boolean(gateway) && round < 5 && budgetChars - usedChars() > 600;
+    full = "";
+    turn = await modelTurn(p, p.defaultModel, fit.system, msgs, canUseTools && gateway ? [gateway] : [], signal, (d: string) => {
+      full += d;
+      st.visible = true;
+      emit("message.delta", { botId: bot.id, messageId: id, delta: d });
+    }, taskKind({ hasTools: false }), { bot: bot.name, turnId, source: batch[0]?.source === "routine" ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+    const calls = canUseTools ? (turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[]) : [];
+    if (!calls.length || signal.aborted) break;
+    msgs.push({ role: "assistant", content: turn.blocks });
+    const results: Block[] = [];
+    for (const call of calls) {
+      const r = call.name === gw.GATEWAY_NAME ? await gateway!.run({ bot, signal }, call.input) : { text: `Only ${gw.GATEWAY_NAME} is available.`, isError: true };
+      const res = typeof r === "string" ? { text: r } : r;
+      // Each result fits what's left of the phone model's memory (the full copy stays on the phone: status id=r_…).
+      const room = Math.max(300, Math.floor((budgetChars - usedChars()) / calls.length) - 200);
+      results.push({ type: "tool_result", toolUseId: call.id, content: clip(res.text, room), isError: res.isError });
+    }
+    msgs.push({ role: "user", content: results });
+  }
+  const text = (turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("") || full).trim();
+  if (!text) throw new Error("the phone's AI gave an empty answer");
+  patchMessage(bot.id, id, { text, status: "done" });
+  emit("message.updated", { botId: bot.id, messageId: id, text, status: "done" });
+  st.bubble = undefined;
+  lastReply.set(bot.id, text);
+  const h = history(bot.id);
+  h.push({ role: "user", content: [{ type: "text", text: raw }] }, { role: "assistant", content: [{ type: "text", text }] });
+  setHistory(bot.id, h);
+  markSeen(bot.id, "api", waitingIds(bot.id));
+  const cur = getBot(bot.id);
+  if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
+}
+
 async function tryPhoneFirst(bot: Bot, own: ProviderConfig, batch: Queued[], signal: AbortSignal): Promise<boolean> {
   const p = phoneProvider();
   if (!p || !localFirstPrefs().on || own.id === p.id) return false;

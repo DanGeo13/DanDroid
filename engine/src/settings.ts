@@ -61,6 +61,8 @@ export interface Settings {
   localFirst?: { on?: boolean; calls?: boolean };
   /** Who may think for DanDroid (policy.ts). localOnly: everyday help uses only the phone's own AI. Off by default. */
   policy?: { localOnly?: boolean };
+  /** The one-tool gateway (gateway.ts): "local" = the phone's AI gets it (default), "all" = every API bot gets only it, "off". */
+  gateway?: "local" | "all" | "off";
   /** One conversation across AIs and bots (shared-context.ts): "acrossBots" off hides other bots' chats. */
   sharedContext?: { acrossBots?: boolean };
   onboardingDone: boolean;
