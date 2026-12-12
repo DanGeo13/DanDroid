@@ -2,6 +2,7 @@
  * The helpers a saved task script can use, and nothing else (routine-scripts.ts makeHelpers is the implementation).
  * Every helper returns a Promise inside the sandbox, so always `await` it.
  * None of them sends, posts, pays, deletes or changes anything outside DanDroid: a script can't get around approvals.
+ * (suggestTask only adds a suggestion to Tasks, which the person accepts or dismisses.)
  */
 export interface Helpers {
   /** GET a page as text (at most 10 fetches a run). Throws on a network error or a non-2xx answer. */
@@ -28,4 +29,21 @@ export interface Helpers {
   loadState<T = unknown>(): Promise<T | null>;
   /** Save this routine's small state for its next run (JSON, up to 4,000 characters). */
   saveState(value: unknown): Promise<boolean>;
+  /** Recent messages and emails on the Reply Desk (newest and most urgent first, at most 50). */
+  messages(opts?: { needsReply?: boolean; sinceHours?: number }): Promise<Message[]>;
+  /** The phone's notifications from the last 1 to 72 hours (optionally one app), newest first. */
+  phoneNotifications(sinceHours: number, app?: string): Promise<PhoneNote[]>;
+  /** A read-only Gmail search (Gmail's own search words, e.g. "newer_than:7d from:shop.example"). At most 5 a run. */
+  emailSearch(query: string, max?: number): Promise<{ messages: Email[]; problems: string[] }>;
+  /** Events between two times (at most 31 days), optionally only calendars whose name contains `calendarName`. */
+  calendarEvents(fromISO: string, toISO: string, calendarName?: string): Promise<{ events: CalendarEvent[]; problems: string[] }>;
+  /** Suggest a task in Tasks → Suggested; the person accepts or dismisses it. At most 3 a run. */
+  suggestTask(title: string, why: string): Promise<"suggested" | "already on the list">;
 }
+
+/** Text that looks like a one-time code, key or password arrives as this instead. */
+export type Hidden = "[hidden: looks like a code, key or password]";
+export interface Message { id: string; service: string; sender: string; conversation: string; subject: string; text: string; at: string; needsReply: boolean; status: string }
+export interface PhoneNote { id: string; app: string; title: string; text: string; conversation: string; at: string }
+export interface Email { id: string; threadId: string; from: string; subject: string; text: string; at: string; unread: boolean }
+export interface CalendarEvent { calendar: string; title: string; start: string; end: string; allDay: boolean; location: string }

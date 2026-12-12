@@ -11,8 +11,8 @@ const m = await load("test/_taskcode-entry.ts");
 const readme = fs.readFileSync(new URL("../../docs/TASK-CODE.md", import.meta.url), "utf8");
 
 /** Stand-in helpers: canned answers, and a record of what the code did. */
-function fakeHelpers({ html = '<span class="price">$12.50</span>', json = { daily: { precipitation_probability_max: [80] } }, busy = { busy: true, event: "Dentist" }, file = "name,amount\na,10\nb,2.5\nc,x", parts = { hm: "07:00", wd: 2, ymd: "2026-01-20" } } = {}) {
-  const did = { notes: [], state: null };
+function fakeHelpers({ html = '<span class="price">$12.50</span>', json = { daily: { precipitation_probability_max: [80] } }, busy = { busy: true, event: "Dentist" }, file = "name,amount\na,10\nb,2.5\nc,x", parts = { hm: "07:00", wd: 2, ymd: "2026-01-20" }, emails = [], msgs = [], phone = [], events = [] } = {}) {
+  const did = { notes: [], state: null, tasks: [], searches: [] };
   const h = {
     fetchText: async () => html,
     fetchJson: async () => json,
@@ -26,12 +26,17 @@ function fakeHelpers({ html = '<span class="price">$12.50</span>', json = { dail
     notify: async (t, b) => (did.notes.push(`${t}: ${b}`), true),
     loadState: async () => did.state,
     saveState: async (v) => ((did.state = JSON.parse(JSON.stringify(v))), true),
+    emailSearch: async (q) => (did.searches.push(q), { messages: typeof emails === "function" ? emails(q) : emails, problems: [] }),
+    messages: async (o = {}) => msgs.filter((x) => !o.needsReply || x.needsReply),
+    phoneNotifications: async () => phone,
+    calendarEvents: async (from, to, name) => ({ events: events.filter((e) => !name || e.calendar.toLowerCase().includes(name.toLowerCase())), problems: [] }),
+    suggestTask: async (t, why) => (did.tasks.push(`${t} | ${why}`), "suggested"),
   };
   return { h, did };
 }
 
 test("every worked example runs in the real sandbox and returns a plain sentence", async () => {
-  assert.equal(m.EXAMPLES.length, 5);
+  assert.equal(m.EXAMPLES.length, 12);
   for (const e of m.EXAMPLES) {
     const { h } = fakeHelpers();
     const out = await m.runSandboxed(m.exampleBody(e), h);
@@ -62,10 +67,138 @@ test("examples follow the rules: notify once, remember, and throw a plain reason
   assert.match(await m.runSandboxed(m.exampleBody(sum), fakeHelpers().h), /3 rows, total \$12\.50 \(1 row without a number/);
 });
 
+const ex = (id) => m.EXAMPLES.find((e) => e.id === id);
+const run = (id, h) => m.runSandboxed(m.exampleBody(ex(id)), h);
+const hoursAgo = (h) => new Date(Date.now() - h * 3600_000).toISOString();
+
+test("deadline watch: warns 3 days before and on the day, once each, and reads the common date formats", async () => {
+  const emails = [
+    { id: "e1", from: "billing@power.example", subject: "Your invoice", text: "Amount $120.00, payment due by 23 January 2026.", at: hoursAgo(48) },
+    { id: "e2", from: "council@town.example", subject: "Notice", text: "Objections must be received by January 22, 2026.", at: hoursAgo(30) },
+    { id: "e3", from: "shop@example.com", subject: "Order", text: "Due on 20/01/2026 at the counter.", at: hoursAgo(5) },
+    { id: "e4", from: "far@example.com", subject: "Later", text: "Payment due 30 March 2026.", at: hoursAgo(5) },
+  ];
+  const { h, did } = fakeHelpers({ emails, parts: { hm: "08:00", wd: 2, ymd: "2026-01-20" } });
+  assert.match(await run("deadline-watch", h), /Warned about 3 due dates/);
+  assert.match(did.notes[0], /TODAY/);
+  assert.match(did.notes[0], /in 3 days \(2026-01-23\)/);
+  assert.match(did.notes[0], /in 2 days \(2026-01-22\)/);
+  assert.doesNotMatch(did.notes[0], /Later/, "a date months away isn't mentioned yet");
+  assert.match(await run("deadline-watch", h), /nothing due/, "the same warning isn't repeated");
+  assert.equal(did.notes.length, 1);
+  const dayOf = { ...h, localParts: async () => ({ hm: "08:00", wd: 5, ymd: "2026-01-23" }) };
+  await run("deadline-watch", dayOf);
+  assert.match(did.notes[1], /Your invoice: due TODAY/, "one more warning on the day itself");
+  await assert.rejects(run("deadline-watch", { ...h, emailSearch: async () => ({ messages: [], problems: ["not connected"] }) }), /couldn't search email/);
+});
+
+test("reply watch: says once when the answer or a bounce arrives, and stops after its end date", async () => {
+  const none = fakeHelpers({ parts: { hm: "09:00", wd: 1, ymd: "2026-12-14" } });
+  assert.match(await run("reply-watch", none.h), /No answer .* yet/);
+  assert.equal(none.did.notes.length, 0);
+  const answered = fakeHelpers({ parts: { hm: "09:00", wd: 1, ymd: "2026-12-14" }, emails: (q) => (q.startsWith("from:support") ? [{ id: "a1", from: "support@shop.example", subject: "Re: refund", text: "We've processed it.", at: hoursAgo(1) }] : []) });
+  assert.match(await run("reply-watch", answered.h), /answered; told the person/);
+  assert.match(await run("reply-watch", answered.h), /Already told/);
+  assert.equal(answered.did.notes.length, 1);
+  const bounced = fakeHelpers({ parts: { hm: "09:00", wd: 1, ymd: "2026-12-14" }, emails: (q) => (q.includes("mailer-daemon") ? [{ id: "b1", from: "mailer-daemon@mail.example", subject: "Undeliverable", text: "", at: hoursAgo(1) }] : []) });
+  assert.match(await run("reply-watch", bounced.h), /bounce/);
+  const after = fakeHelpers({ parts: { hm: "09:00", wd: 5, ymd: "2027-01-01" } });
+  assert.match(await run("reply-watch", after.h), /watch ended/);
+  assert.equal(after.did.searches.length, 0, "no searching after the end date");
+});
+
+test("waiting on you: only chosen people, only after the wait, one nudge per message, plus a task", async () => {
+  const msgs = [
+    { id: "m1", service: "whatsapp", sender: "Alex Example", text: "Can you do Thursday?", at: hoursAgo(8), needsReply: true },
+    { id: "m2", service: "sms", sender: "Sam Sample", text: "Call me", at: hoursAgo(1), needsReply: true },
+    { id: "m3", service: "gmail", sender: "Newsletter", text: "Sale", at: hoursAgo(20), needsReply: true },
+  ];
+  const { h, did } = fakeHelpers({ msgs });
+  assert.match(await run("waiting-on-you", h), /Nudged about 1 waiting message/);
+  assert.match(did.notes[0], /Alex Example is waiting/);
+  assert.deepEqual(did.tasks, ["Answer Alex Example | Their whatsapp message has waited more than 6 hours."]);
+  assert.match(await run("waiting-on-you", h), /No message/);
+  assert.equal(did.notes.length, 1);
+});
+
+test("security notice, failed automation and missed call: each told once, with the right task", async () => {
+  const sec = fakeHelpers({ emails: [{ id: "s1", from: "alerts@service.example", subject: "Security incident: rotate your keys", text: "", at: hoursAgo(2) }] });
+  assert.match(await run("security-notice", sec.h), /Flagged 1/);
+  assert.match(sec.did.tasks[0], /^Check security notice: Security incident/);
+  assert.match(await run("security-notice", sec.h), /No new security notices/);
+  assert.equal(sec.did.notes.length, 1);
+
+  const fail = fakeHelpers({ emails: [{ id: "f1", from: "ci@code.example", subject: "Release workflow failed", text: "", at: hoursAgo(1) }] });
+  assert.match(await run("automation-failure", fail.h), /one is a release/);
+  assert.match(fail.did.notes[0], /don't approve it yet/);
+  assert.match(await run("automation-failure", fail.h), /No new/);
+  const script = fakeHelpers({ emails: [{ id: "f2", from: "scripts@cloud.example", subject: "Summary of failures for your script", text: "", at: hoursAgo(1) }] });
+  await run("automation-failure", script.h);
+  assert.match(script.did.notes[0], /^An automation failed/);
+
+  const phone = [{ id: "p1", app: "Phone", title: "Missed call", text: "Missed call from Alex Example", conversation: "", at: hoursAgo(1) }, { id: "p2", app: "Phone", title: "Ongoing call", text: "", conversation: "", at: hoursAgo(1) }];
+  const msgs = [{ id: "m1", service: "sms", sender: "Alex Example", text: "Tried to call you about Friday", at: hoursAgo(1), needsReply: true }];
+  const call = fakeHelpers({ phone, msgs });
+  assert.match(await run("missed-call", call.h), /Followed up 1 missed call/);
+  assert.match(call.did.notes[0], /Alex Example called and messaged \(sms\): Tried to call you/);
+  assert.equal(call.did.tasks[0], "Call back Alex Example | Missed call; they also sent a sms message.");
+  assert.match(await run("missed-call", call.h), /No new missed calls/);
+});
+
+test("timetable check: lists timetable entries missing from the calendar and changes nothing", async () => {
+  const day = "2026-01-20";
+  const t = (hm) => new Date(`${day}T${hm}:00`).toISOString();
+  const events = [
+    { calendar: "School Timetable", title: "Year 9 Science", start: t("09:00"), end: t("10:00"), allDay: false, location: "" },
+    { calendar: "School Timetable", title: "Year 11 Maths", start: t("11:00"), end: t("12:00"), allDay: false, location: "" },
+    { calendar: "Main", title: "Year 9 Science", start: t("09:00"), end: t("10:00"), allDay: false, location: "" },
+  ];
+  const { h, did } = fakeHelpers({ events });
+  assert.match(await run("timetable-check", h), /1 of 2 timetable entries aren't on the calendar/);
+  assert.match(did.notes[0], /11:00 Year 11 Maths/);
+  assert.match(did.notes[0], /Nothing was changed/);
+  const weekend = fakeHelpers({ events, parts: { hm: "07:00", wd: 6, ymd: "2026-01-24" } });
+  assert.match(await run("timetable-check", weekend.h), /Weekend/);
+});
+
+test("one-time codes are never kept or shown to scripts; scripts can suggest tasks but only a few", async () => {
+  for (const t of ["Your code is 482913", "482913 is your verification code", "Use 7731 to sign in", "Your PIN is 4421"]) assert.ok(m.looksLikeCode(t), t);
+  for (const t of ["Missed call from 0412 345 678", "Your order 12345 has shipped", "Payment due 23 January 2026", "New sign-in to your account from Chrome"]) assert.ok(!m.looksLikeCode(t), t);
+  m.addIncoming([
+    { key: "otp", pkg: "com.bank.example", app: "Bank", title: "Bank", text: "Your code is 482913", postedAt: Date.now() },
+    { key: "call", pkg: "com.phone.example", app: "Phone", title: "Missed call", text: "Missed call from Alex Example", postedAt: Date.now() },
+  ]);
+  const bot = m.createBot({ name: "Watcher" });
+  const h = m.makeHelpers({ id: "rW", botId: bot.id, title: "Call follow-up" });
+  const notes = await h.phoneNotifications(2);
+  assert.deepEqual(notes.map((n) => n.title), ["Missed call"], "the code notification was never stored");
+  await assert.rejects(h.phoneNotifications(0), /1 to 72/);
+  await assert.rejects(h.calendarEvents("2026-01-01", "2026-03-01"), /at most 31 days/);
+  assert.equal(await h.suggestTask("Call back Alex Example", "Missed call."), "suggested");
+  assert.equal(await h.suggestTask("Call back Alex Example", "Missed call."), "already on the list");
+  const todo = m.todoGroups().suggested.find((x) => x.title === "Call back Alex Example");
+  assert.equal(todo.kind, "task", "it waits in Tasks → Suggested for the person to accept or dismiss");
+  assert.equal(todo.by, "Call follow-up");
+  await h.suggestTask("Two", "x");
+  await assert.rejects(h.suggestTask("Four", "x"), /at most 3 tasks/);
+});
+
+test("watching for a reply is plain code, not judgement; drafting a reply still needs the AI", () => {
+  const r = (title, prompt) => ({ title, prompt, schedule: { kind: "daily" } });
+  assert.equal(m.neverScripted(r("Vendor answer", "Watch for a reply from support until 31 December and tell me once.")), null);
+  assert.equal(m.neverScripted(r("Waiting", "Tell me if Alex hasn't replied in 6 hours.")), null);
+  assert.match(m.neverScripted(r("Replies", "Draft a reply to each new email.")), /judgement/);
+});
+
 test("the right examples are picked for a routine", () => {
   assert.equal(m.pickExamples("Tell me if rain is over 60% tomorrow")[0].id, "threshold-alert");
   assert.equal(m.pickExamples("Watch the price of the bike on this page")[0].id, "page-watch");
   assert.ok(m.pickExamples("anything at all").length >= 1, "always an example to copy");
+  assert.equal(m.pickExamples("Warn me before the invoice due date")[0].id, "deadline-watch");
+  assert.equal(m.pickExamples("Tell me once when I hear back from the shop, until Friday")[0].id, "reply-watch");
+  assert.equal(m.pickExamples("Follow up missed calls")[0].id, "missed-call");
+  assert.equal(m.pickExamples("Compare the school timetable with my calendar and list what's missing")[0].id, "timetable-check");
+  assert.equal(m.pickExamples("Security breach emails: rotate keys")[0].id, "security-notice");
 });
 
 test("the README's rules are the rules DanDroid uses, word for word", () => {

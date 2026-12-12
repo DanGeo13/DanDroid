@@ -30,7 +30,7 @@ These are the same lines as `TASK_CODE_RULES` in `engine/src/routine-scripts.ts`
 - Use only the helpers listed: there is no require, process, fs, fetch, setTimeout or eval.
 - Read, then check the data looks right; if it doesn't, throw new Error with a plain reason (the run then falls back to the AI and the script gets fixed).
 - Decide with plain code (numbers, dates, text matching), never by guessing; if the job needs judgement about new text, reply NOT SCRIPTABLE instead.
-- Never send messages or emails, post, pay, delete or change anything: read, notify and saveState only.
+- Never send messages or emails, post, pay, delete or change anything: read, notify, suggestTask and saveState only.
 - Notify only when something is worth telling the person, and use saveState so the next run knows what already happened (no repeats).
 - Never put keys, passwords, codes or tokens in the code or the saved state.
 - End by returning one or two plain sentences saying what you did or found.
@@ -49,6 +49,15 @@ helper returns a Promise, so always `await` it.
 | `now()`, `localParts(iso?)`, `fmtLong(iso?)` | Dates and times in the phone's time zone. |
 | `notify(title, body)` | Tell Dan (at most 3 a run). |
 | `loadState()` / `saveState(value)` | The routine's own small memory between runs (JSON, under 4,000 characters). |
+| `messages({ needsReply?, sinceHours? })` | Recent messages and emails already on the Reply Desk (sender, service, text, time, whether a reply is needed). |
+| `phoneNotifications(sinceHours, app?)` | The phone's notifications from the last 1 to 72 hours (missed calls, app alerts). |
+| `emailSearch(query, max?)` | A read-only Gmail search using Gmail's own search words (at most 5 a run, 20 results each). Nothing is marked read or moved. |
+| `calendarEvents(fromISO, toISO, calendarName?)` | Events in a window of up to 31 days, from every calendar or the ones whose name contains `calendarName`. |
+| `suggestTask(title, why)` | Put a suggestion in Tasks → Suggested; Dan accepts or dismisses it (at most 3 a run). |
+
+**Codes and keys never reach code.** Any text that looks like a one-time code, PIN, key or password arrives as
+`[hidden: looks like a code, key or password]` (`looksLikeCode` and `looksSecret` in `engine/src/audit.ts`). Phone
+notifications that carry a one-time code are never stored at all.
 
 Code runs in a locked-down sandbox (`runSandboxed`): no `require`, `process`, file system or network of its own, no
 `eval`, and a 20-second limit. Code that looks like it contains a key or password is refused before it's saved.
@@ -65,6 +74,35 @@ When DanDroid writes code, it's given the one or two examples closest to the rou
 | Check the calendar for a busy time | Skip weekends, build a time window, read the calendar, say what clashes. |
 | Remind only on certain days | Work out the day and week with plain date maths. |
 | Summarise numbers from a saved file | Parse a CSV, find the column, total it, say how many rows were left out. |
+| Warn before a due date in an email | Search email, read the common date formats, warn 3 days before and on the day, once each. |
+| Watch for an answer from someone | Search for an answer or a bounce after a date; tell once; stop after an end date. |
+| Nudge about messages waiting too long | Chosen people only, after N hours, one nudge per message, and a suggested task. |
+| Flag security notices once | Search for breach and sign-in notices, one alert each, and a "check it" task. |
+| Report a failed automation once | Search for failure emails; a failed release says "don't approve it yet". |
+| Follow up a missed call | Find missed calls in notifications, check whether the caller also messaged, suggest calling back. |
+| Check the timetable against the calendar | Compare a view-only calendar with the rest; list what's missing; change nothing. |
+
+## Jobs from the Muse and Claude process logs
+
+The repeating jobs in Dan's process logs, and where each one now lives. Code covers the jobs that plain checks can do;
+jobs that need judgement or approval stay with the AI on purpose.
+
+| Job in the logs | Done by |
+|---|---|
+| Weekday school timetable → calendar (add only what's missing, never edit the timetable) | `compass-sync.ts` (built in), and the "Check the timetable against the calendar" example to flag differences |
+| Due dates in emails (invoices, "last day to object") | "Warn before a due date in an email" |
+| Waiting for a reply or a bounce until a date | "Watch for an answer from someone" |
+| Messages from chosen people left unanswered | "Nudge about messages waiting too long", plus the Reply Desk |
+| Security notices and key rotation | "Flag security notices once" |
+| Failed scheduled scripts or app releases | "Report a failed automation once" |
+| Missed calls | "Follow up a missed call" |
+| Morning brief and check-ins | Built in (Morning Brief, routines) |
+| Email triage into next / later / done | Reply Desk and Tasks (sorting needs judgement, so the AI does it) |
+| Drafting replies, letters and documents; shopping searches; payments | Stay with the AI, and anything sent, paid or deleted needs Dan's approval |
+
+To use one, ask DanDroid for a routine in plain words (for example "every morning, warn me about due dates in my
+email"). After two good AI runs it writes code shaped like the closest example. The names and addresses in the
+examples are made up; DanDroid fills in the real ones from the routine's instructions.
 
 Every example is run in the real sandbox by `engine/test/task-code.test.mjs` with fake helpers.
 

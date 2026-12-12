@@ -10,6 +10,10 @@ import { fmtLong, localParts } from "./time.ts";
 import { clip, errorText, now } from "./util.ts";
 import { collection } from "./store.ts";
 import { pickExamples, exampleSource } from "./task-code/examples.ts";
+import { listItems, searchEmail } from "./reply-desk.ts";
+import { recent as recentNotifications } from "./phone-notifications.ts";
+import { suggestTodo } from "./todos.ts";
+import { looksLikeCode, looksSecret } from "./audit.ts";
 
 /**
  * Script routines: a repeating job that the AI has done well twice is turned
@@ -27,6 +31,15 @@ const MAX_FETCHES = 10;
 const MAX_FETCH_CHARS = 200_000;
 const MAX_NOTIFIES = 3;
 const MAX_STATE_CHARS = 4000;
+const MAX_EMAIL_SEARCHES = 5;
+const MAX_SUGGESTIONS = 3;
+const MAX_CALENDAR_DAYS = 31;
+/** What a script sees in place of text that looks like a one-time code, key or password. */
+const HIDDEN = "[hidden: looks like a code, key or password]";
+const shown = (t: unknown, max: number) => {
+  const s = clip(String(t ?? ""), max);
+  return looksSecret(s) || looksLikeCode(s) ? HIDDEN : s;
+};
 /** Each routine's small saved state between script runs (loadState / saveState). */
 const scriptState = collection<Record<string, unknown>>("routine-script-state", {});
 
@@ -168,6 +181,8 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
 export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">): Record<string, Helper> {
   let fetches = 0;
   let notifies = 0;
+  let searches = 0;
+  let suggestions = 0;
   const get = async (url: unknown) => {
     if (typeof url !== "string" || !/^https?:\/\//i.test(url)) throw new Error("fetch needs an http(s) address");
     if (++fetches > MAX_FETCHES) throw new Error(`a script may fetch at most ${MAX_FETCHES} pages`);
@@ -213,6 +228,55 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">): Record<
       await notifyUser({ title: clip(String(title ?? r.title), 120), body: clip(String(body ?? ""), 400), botId: r.botId, priority: "normal", type: "routine-result", source: r.title, routineId: r.id });
       return true;
     },
+    // ---- Read-only views of what DanDroid already holds (from the process-log jobs: watches and follow-ups) ----
+    messages: async (opts) => {
+      const o = (opts ?? {}) as { needsReply?: boolean; sinceHours?: number };
+      const needs = new Set(listItems({ attention: "needs" }).map((x) => x.id));
+      const since = Number(o.sinceHours) > 0 ? Date.now() - Number(o.sinceHours) * 3600_000 : 0;
+      return listItems({ status: "all" })
+        .filter((x) => Date.parse(x.at) >= since && (!o.needsReply || needs.has(x.id)))
+        .slice(0, 50)
+        .map((x) => ({ id: x.id, service: x.service, sender: x.sender, conversation: x.conversation ?? "", subject: shown(x.subject, 200), text: shown(x.text, 600), at: x.at, needsReply: needs.has(x.id), status: x.status }));
+    },
+    phoneNotifications: async (sinceHours, app) => {
+      const h = Number(sinceHours);
+      if (!(h > 0 && h <= 72)) throw new Error("phoneNotifications needs a number of hours from 1 to 72");
+      return recentNotifications({ sinceHours: h, app: app ? String(app) : undefined, limit: 100 })
+        .filter((n) => !n.summary)
+        .map((n) => ({ id: n.id, app: n.app, title: shown(n.title, 200), text: shown(n.text, 600), conversation: n.conversation ?? "", at: n.postedAt }));
+    },
+    emailSearch: async (query, max) => {
+      if (++searches > MAX_EMAIL_SEARCHES) throw new Error(`a script may search email at most ${MAX_EMAIL_SEARCHES} times a run`);
+      return searchEmail(String(query ?? ""), Number(max) || 10);
+    },
+    calendarEvents: async (from, to, calendarName) => {
+      const a = new Date(String(from));
+      const b = new Date(String(to));
+      if (isNaN(a.getTime()) || isNaN(b.getTime()) || b <= a) throw new Error("calendarEvents needs two dates, the second later");
+      if (b.getTime() - a.getTime() > MAX_CALENDAR_DAYS * 86_400_000) throw new Error(`calendarEvents covers at most ${MAX_CALENDAR_DAYS} days`);
+      const want = calendarName ? String(calendarName).toLowerCase() : "";
+      const d = await calendar.discoverCalendars();
+      const cals = d.calendars.filter((c: any) => !want || String(c.name).toLowerCase().includes(want)).slice(0, 8);
+      const events: { calendar: string; title: string; start: string; end: string; allDay: boolean; location: string }[] = [];
+      const problems: string[] = d.problems.map((p: any) => String(p.error ?? p));
+      for (const c of cals) {
+        try {
+          for (const e of await calendar.listEvents(c.accountId, c.calendarId, a, b)) {
+            const allDay = !e?.start?.dateTime && !!e?.start?.date;
+            events.push({ calendar: String(c.name), title: shown(e?.summary ?? "", 200), start: String(e?.start?.dateTime ?? e?.start?.date ?? ""), end: String(e?.end?.dateTime ?? e?.end?.date ?? ""), allDay, location: clip(String(e?.location ?? ""), 200) });
+          }
+        } catch (e) {
+          problems.push(`${c.name}: ${errorText(e)}`);
+        }
+      }
+      if (want && !cals.length) problems.push(`No calendar called "${calendarName}".`);
+      return { events: events.slice(0, 200), problems };
+    },
+    suggestTask: async (title, why) => {
+      if (++suggestions > MAX_SUGGESTIONS) throw new Error(`a script may suggest at most ${MAX_SUGGESTIONS} tasks a run`);
+      const t = suggestTodo({ title: shown(title, 120), why: shown(why, 200), by: clip(r.title, 40) });
+      return t ? "suggested" : "already on the list";
+    },
   };
 }
 
@@ -222,6 +286,10 @@ export const runScript = (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS) => runSand
 
 /** Jobs about new text: summarising, drafting, deciding replies. These always stay on AI. */
 const JUDGEMENT = /\b(summari[sz]e|summary|summaries|draft|compose|write|rewrite|reply|replies|respond|decide|review|analy[sz]e|suggest|recommend|translate|explain|brainstorm|prioriti[sz]e|triage|proofread)\b/i;
+
+/** "Watch for a reply", "hasn't replied", "no response yet": checking whether one arrived is plain code, not judgement. */
+const withoutWatchPhrases = (text: string) =>
+  text.replace(/\b(?:watch|wait|look|check|listen)(?:ing)?\s+(?:out\s+)?for\s+(?:a\s+|any\s+|their\s+|the\s+)?(?:reply|replies|response|answer)\b|\b(?:no|any|a)\s+(?:reply|replies|response)\s+(?:yet|from|by|arrives?|comes?)\b|\b(?:hasn't|has not|haven't|have not|not)\s+(?:replied|responded|answered)\b|\bsuggest(?:s|ed)?\s+a\s+task\b/gi, " ");
 
 /** Whether a routine runs by script right now. */
 export function usesScript(r: Routine, trigger: Run["trigger"]): boolean {
@@ -236,7 +304,13 @@ const HELPER_DOCS = `Helpers (every one returns a Promise: always await it):
 - readFile(fileId) -> text of a file DanDroid already holds; describeFile(fileId) -> its name, type and size
 - now() -> the time as an ISO string; localParts(iso?) -> { hm, wd (0 = Sunday), ymd }; fmtLong(iso?) -> readable date and time
 - notify(title, body) -> sends the person a DanDroid notification (at most 3 a run)
-- loadState() -> this routine's saved state from its last run (null the first time); saveState(value) -> save it (JSON, under 4,000 characters)`;
+- loadState() -> this routine's saved state from its last run (null the first time); saveState(value) -> save it (JSON, under 4,000 characters)
+- messages({ needsReply?, sinceHours? }) -> recent messages and emails on the Reply Desk: [{ id, service, sender, conversation, subject, text, at, needsReply, status }]
+- phoneNotifications(sinceHours, app?) -> the phone's recent notifications (1 to 72 hours): [{ id, app, title, text, conversation, at }]
+- emailSearch(gmailQuery, max?) -> { messages: [{ id, threadId, from, subject, text, at, unread }], problems } (read only, at most 5 searches a run)
+- calendarEvents(fromISO, toISO, calendarName?) -> { events: [{ calendar, title, start, end, allDay, location }], problems } (up to 31 days)
+- suggestTask(title, why) -> puts a suggestion in Tasks (the person accepts or dismisses it; at most 3 a run)
+Text that looks like a one-time code, key or password arrives as "${HIDDEN}".`;
 
 /**
  * The rules DanDroid follows when it writes task code. docs/TASK-CODE.md is the full guide for people and coding
@@ -247,7 +321,7 @@ export const TASK_CODE_RULES = [
   "Use only the helpers listed: there is no require, process, fs, fetch, setTimeout or eval.",
   "Read, then check the data looks right; if it doesn't, throw new Error with a plain reason (the run then falls back to the AI and the script gets fixed).",
   "Decide with plain code (numbers, dates, text matching), never by guessing; if the job needs judgement about new text, reply NOT SCRIPTABLE instead.",
-  "Never send messages or emails, post, pay, delete or change anything: read, notify and saveState only.",
+  "Never send messages or emails, post, pay, delete or change anything: read, notify, suggestTask and saveState only.",
   "Notify only when something is worth telling the person, and use saveState so the next run knows what already happened (no repeats).",
   "Never put keys, passwords, codes or tokens in the code or the saved state.",
   "End by returning one or two plain sentences saying what you did or found.",
@@ -301,7 +375,7 @@ export function neverScripted(r: Routine): string | null {
   if (r.system) return "built-in routine";
   if (r.schedule.kind === "alert") return "it reacts to new alerts";
   if (r.schedule.conditions) return "it has a condition that needs judgement";
-  if (JUDGEMENT.test(`${r.title} ${r.prompt}`)) return "it needs judgement on new text";
+  if (JUDGEMENT.test(withoutWatchPhrases(`${r.title} ${r.prompt}`))) return "it needs judgement on new text";
   return null;
 }
 

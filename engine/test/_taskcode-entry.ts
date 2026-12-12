@@ -1,5 +1,8 @@
 // Test helper: task code (examples, rules, sandbox), helpers, settings by chat and the "What I did" log, in one bundle.
-export { runSandboxed, makeHelpers, asBody, TASK_CODE_RULES, scriptProblem } from "../src/routine-scripts.ts";
+export { runSandboxed, makeHelpers, asBody, TASK_CODE_RULES, scriptProblem, neverScripted } from "../src/routine-scripts.ts";
+export { looksLikeCode } from "../src/audit.ts";
+export { addIncoming } from "../src/phone-notifications.ts";
+export { groups as todoGroups } from "../src/todos.ts";
 export { EXAMPLES, exampleBody, exampleSource, pickExamples } from "../src/task-code/examples.ts";
 export { createBot, getBot, listBots, chatList, historyFrom, reopenChat, mainBot, addMessage, archiveChat, messages, history } from "../src/bots.ts";
 export { startHelper, closeHelper, sweepHelpers, chatChanged, helperList, MAX_HELPERS } from "../src/helpers.ts";
