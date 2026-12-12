@@ -2,7 +2,7 @@ import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { clip, id as newId, now } from "./util.ts";
 import { notifyUser } from "./notify.ts";
-import { looksSecret } from "./audit.ts";
+import { looksLikeCode, looksSecret } from "./audit.ts";
 
 /**
  * Notifications read from the apps you choose (by default Meta's Muse) —
@@ -52,8 +52,8 @@ export function addIncoming(items: any[]): { added: number } {
       const text = clip(String(it.text ?? ""), 4000);
       // The same notification again (re-read or updated with the same words): keep one.
       if (l.some((x) => x.key === key && x.postedAt === postedAt) || l.some((x) => x.key === key && x.title === title && x.text === text)) continue;
-      if (looksSecret(`${title}\n${text}`)) continue; // codes, card numbers: never kept
-      const n: PhoneNotification = { id: newId("pn"), key, pkg: String(it.pkg ?? ""), app: clip(String(it.app ?? it.pkg ?? "app"), 80), title, text, subText: it.subText ? clip(String(it.subText), 200) : undefined, category: it.category || undefined, postedAt, receivedAt: now(), pending: Boolean(it.pending), conversation: it.conversation ? clip(String(it.conversation), 200) : undefined, group: Boolean(it.group) || undefined, summary: Boolean(it.summary) || undefined, messages: Array.isArray(it.messages) ? it.messages.slice(-8).map((m: any) => ({ who: clip(String(m?.who ?? ""), 100), text: clip(String(m?.text ?? ""), 1000), at: Number(m?.at) || undefined })).filter((m: any) => m.text && !looksSecret(m.text)) : undefined };
+      if (looksSecret(`${title}\n${text}`) || looksLikeCode(`${title}\n${text}`)) continue; // keys, card numbers, one-time codes: never kept
+      const n: PhoneNotification = { id: newId("pn"), key, pkg: String(it.pkg ?? ""), app: clip(String(it.app ?? it.pkg ?? "app"), 80), title, text, subText: it.subText ? clip(String(it.subText), 200) : undefined, category: it.category || undefined, postedAt, receivedAt: now(), pending: Boolean(it.pending), conversation: it.conversation ? clip(String(it.conversation), 200) : undefined, group: Boolean(it.group) || undefined, summary: Boolean(it.summary) || undefined, messages: Array.isArray(it.messages) ? it.messages.slice(-8).map((m: any) => ({ who: clip(String(m?.who ?? ""), 100), text: clip(String(m?.text ?? ""), 1000), at: Number(m?.at) || undefined })).filter((m: any) => m.text && !looksSecret(m.text) && !looksLikeCode(m.text)) : undefined };
       l.push(n);
       fresh.push(n);
       added++;

@@ -127,7 +127,190 @@ const fileDigest: Example = {
   },
 };
 
-export const EXAMPLES: Example[] = [pageWatch, thresholdAlert, calendarCheck, conditionalReminder, fileDigest];
+// ---------------- Jobs from the process logs ----------------
+// The repeating jobs people ask an assistant to keep doing (watch for a deadline, a reply, a security notice, a failed
+// automation, a missed call, an unanswered message, a timetable that drifted from the calendar), written as plain code.
+// All names and addresses below are made-up examples.
+
+/** Warn about due dates in emails (an invoice, a "last day to reply" notice): once a few days before, once on the day. */
+const deadlineWatch: Example = {
+  id: "deadline-watch",
+  title: "Warn before a due date in an email",
+  fits: /\b(due|deadline|invoice|bill|overdue|last day|object|objection|expires?|expiry|renewal|payment)\b/i,
+  run: async ({ emailSearch, localParts, loadState, saveState, notify }) => {
+    const found = await emailSearch('newer_than:45d ("due date" OR "payment due" OR "due by" OR "last day" OR "must be received by")', 15);
+    if (!found.messages.length && found.problems.length) throw new Error(`couldn't search email: ${found.problems[0]}`);
+    const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    // "15 December 2026", "December 15, 2026" or "15/12/2026", soon after words like "due" or "by".
+    const dateIn = (text: string): string | null => {
+      const lead = String.raw`\b(?:due|by|before|until|on)\b[^.\n]{0,25}?\b`;
+      let day = 0, month = 0, year = 0;
+      const a = text.match(new RegExp(lead + String.raw`(\d{1,2})\s+([a-z]{3,9})\.?,?\s+(20\d\d)\b`, "i"));
+      const b = text.match(new RegExp(lead + String.raw`([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(20\d\d)\b`, "i"));
+      const c = text.match(new RegExp(lead + String.raw`(\d{1,2})\/(\d{1,2})\/(20\d\d)\b`, "i"));
+      if (a) [day, month, year] = [Number(a[1]), months.indexOf(a[2].slice(0, 3).toLowerCase()) + 1, Number(a[3])];
+      else if (b) [day, month, year] = [Number(b[2]), months.indexOf(b[1].slice(0, 3).toLowerCase()) + 1, Number(b[3])];
+      else if (c) [day, month, year] = [Number(c[1]), Number(c[2]), Number(c[3])];
+      if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    };
+    const today = (await localParts()).ymd;
+    const daysTo = (ymd: string) => Math.round((Date.parse(`${ymd}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+    const told = (await loadState<Record<string, string>>()) ?? {};
+    const notes: string[] = [];
+    for (const e of found.messages) {
+      const due = dateIn(`${e.subject}\n${e.text}`);
+      if (!due) continue;
+      const left = daysTo(due);
+      const stage = left === 0 ? "today" : left > 0 && left <= 3 ? "soon" : null;
+      if (!stage || told[e.id] === stage || (stage === "soon" && told[e.id] === "today")) continue;
+      told[e.id] = stage;
+      notes.push(`${e.subject || "An email"}: due ${stage === "today" ? "TODAY" : `in ${left} day${left === 1 ? "" : "s"} (${due})`}`);
+    }
+    // Forget emails whose dates have passed, so the saved state stays small.
+    for (const id of Object.keys(told)) if (!found.messages.some((e) => e.id === id)) delete told[id];
+    await saveState(told);
+    if (!notes.length) return `Checked ${found.messages.length} emails: nothing due in the next 3 days that I haven't mentioned.`;
+    await notify(notes.length === 1 ? "Due date coming up" : `${notes.length} due dates coming up`, notes.slice(0, 4).join("\n"));
+    return `Warned about ${notes.length} due date${notes.length === 1 ? "" : "s"}.`;
+  },
+};
+
+/** Watch the inbox for an answer from one sender (or a bounce) until an end date; say once when it arrives. */
+const replyWatch: Example = {
+  id: "reply-watch",
+  title: "Watch for an answer from someone",
+  fits: /\b(hear back|heard back|answer|answered|replied|response|bounce|bounced|undeliverable|waiting for|until)\b/i,
+  run: async ({ emailSearch, localParts, loadState, saveState, notify }) => {
+    const from = "support@shop.example";
+    const endsOn = "2026-12-31";
+    const sentOn = "2026/12/10";
+    if ((await localParts()).ymd > endsOn) return `The watch ended on ${endsOn}; nothing more to check.`;
+    const state = await loadState<{ done?: boolean }>();
+    if (state?.done) return "Already told the person about the answer; nothing more to do.";
+    const answer = await emailSearch(`from:${from} after:${sentOn}`, 5);
+    const bounce = await emailSearch(`from:mailer-daemon after:${sentOn} "${from}"`, 3);
+    if (answer.problems.length && !answer.messages.length) throw new Error(`couldn't search email: ${answer.problems[0]}`);
+    if (bounce.messages.length) {
+      await notify("Your email bounced", `The email to ${from} didn't arrive: "${bounce.messages[0].subject}". Check the address.`);
+      await saveState({ done: true });
+      return `Found a bounce for ${from}; told the person.`;
+    }
+    if (!answer.messages.length) return `No answer from ${from} yet; still watching until ${endsOn}.`;
+    const first = answer.messages[answer.messages.length - 1];
+    await notify(`${from} answered`, `"${first.subject}": ${first.text.slice(0, 200)}`);
+    await saveState({ done: true });
+    return `${from} answered; told the person.`;
+  },
+};
+
+/** Messages from chosen people that have waited too long for an answer: one nudge per conversation, and a task. */
+const waitingOnYou: Example = {
+  id: "waiting-on-you",
+  title: "Nudge about messages waiting too long",
+  fits: /\b(waiting|unanswered|unread|hours?|nudge|follow[- ]?up|priority|important people|people)\b/i,
+  run: async ({ messages, loadState, saveState, notify, suggestTask }) => {
+    const people = ["Alex Example", "Sam Sample"];
+    const waitHours = 6;
+    const list = await messages({ needsReply: true, sinceHours: 72 });
+    const old = Date.now() - waitHours * 3600_000;
+    const nudged = (await loadState<string[]>()) ?? [];
+    const waiting = list.filter((m) => people.some((p) => m.sender.toLowerCase().includes(p.toLowerCase())) && Date.parse(m.at) < old && !nudged.includes(m.id));
+    if (!waiting.length) return `No message from ${people.join(" or ")} has waited more than ${waitHours} hours.`;
+    for (const m of waiting.slice(0, 3)) await suggestTask(`Answer ${m.sender}`, `Their ${m.service} message has waited more than ${waitHours} hours.`);
+    await notify(waiting.length === 1 ? `${waiting[0].sender} is waiting` : `${waiting.length} people are waiting`, waiting.slice(0, 3).map((m) => `${m.sender} (${m.service}): ${m.text.slice(0, 80)}`).join("\n"));
+    await saveState([...nudged, ...waiting.map((m) => m.id)].slice(-100));
+    return `Nudged about ${waiting.length} waiting message${waiting.length === 1 ? "" : "s"} and suggested answering.`;
+  },
+};
+
+/** A security notice (a breach, a key to rotate, a new sign-in) gets one alert and a "check it" task, never twice. */
+const securityNotice: Example = {
+  id: "security-notice",
+  title: "Flag security notices once",
+  fits: /\b(security|breach|leak|compromised|rotate|rotation|sign[- ]in|login|suspicious|keys?|password)\b/i,
+  run: async ({ emailSearch, loadState, saveState, notify, suggestTask }) => {
+    const found = await emailSearch('newer_than:3d ("data breach" OR "security incident" OR "rotate your" OR "new sign-in" OR "suspicious activity" OR "compromised")', 10);
+    if (!found.messages.length && found.problems.length) throw new Error(`couldn't search email: ${found.problems[0]}`);
+    const seen = (await loadState<string[]>()) ?? [];
+    const fresh = found.messages.filter((e) => !seen.includes(e.id));
+    if (!fresh.length) return `No new security notices (${found.messages.length} already seen).`;
+    for (const e of fresh.slice(0, 3)) await suggestTask(`Check security notice: ${e.subject.slice(0, 60)}`, `From ${e.from}. Rotate any key or password it names, using the service's own site.`);
+    await notify("Security notice", fresh.slice(0, 3).map((e) => `${e.from}: ${e.subject}`).join("\n"));
+    await saveState([...seen, ...fresh.map((e) => e.id)].slice(-100));
+    return `Flagged ${fresh.length} new security notice${fresh.length === 1 ? "" : "s"}.`;
+  },
+};
+
+/** An automation that failed (a scheduled script, a build, a release) is reported once; a failed release says "don't approve". */
+const automationFailure: Example = {
+  id: "automation-failure",
+  title: "Report a failed automation once",
+  fits: /\b(failed|failure|failures|broken|error|build|release|workflow|trigger|script|automation|run)\b/i,
+  run: async ({ emailSearch, loadState, saveState, notify }) => {
+    const found = await emailSearch('newer_than:2d ("run failed" OR "summary of failures" OR "workflow failed" OR "build failed" OR "job failed")', 10);
+    if (!found.messages.length && found.problems.length) throw new Error(`couldn't search email: ${found.problems[0]}`);
+    const seen = (await loadState<string[]>()) ?? [];
+    const fresh = found.messages.filter((e) => !seen.includes(e.id));
+    if (!fresh.length) return "No new automation failures.";
+    const release = fresh.some((e) => /\b(release|sign|signing|deploy)\b/i.test(e.subject));
+    await notify(release ? "Release failed: don't approve it yet" : "An automation failed", fresh.slice(0, 3).map((e) => e.subject).join("\n") + (release ? "\nWait until it's fixed before approving." : ""));
+    await saveState([...seen, ...fresh.map((e) => e.id)].slice(-100));
+    return `Reported ${fresh.length} failure${fresh.length === 1 ? "" : "s"}${release ? " (one is a release: told not to approve yet)" : ""}.`;
+  },
+};
+
+/** A missed call: say who, whether they also messaged, and suggest calling back. Once per call. */
+const missedCall: Example = {
+  id: "missed-call",
+  title: "Follow up a missed call",
+  fits: /\b(missed|call|calls|calling|rang|phone|ring|voicemail|call back|callback)\b/i,
+  run: async ({ phoneNotifications, messages, loadState, saveState, notify, suggestTask }) => {
+    const notes = await phoneNotifications(6);
+    const calls = notes.filter((n) => /missed call/i.test(`${n.title} ${n.text}`));
+    const seen = (await loadState<string[]>()) ?? [];
+    const fresh = calls.filter((c) => !seen.includes(c.id));
+    if (!fresh.length) return `No new missed calls in the last 6 hours (${calls.length} already handled).`;
+    const recent = await messages({ sinceHours: 24 });
+    const lines: string[] = [];
+    for (const c of fresh.slice(0, 3)) {
+      // The caller's name is usually the title ("Alex Example") or after "from" in the text.
+      const who = (c.text.match(/missed call from\s+(.+)/i)?.[1] ?? c.title.replace(/missed call/i, "")).trim() || "Someone";
+      const said = recent.find((m) => m.sender.toLowerCase().includes(who.toLowerCase()));
+      lines.push(said ? `${who} called and messaged (${said.service}): ${said.text.slice(0, 80)}` : `${who} called`);
+      await suggestTask(`Call back ${who}`, said ? `Missed call; they also sent a ${said.service} message.` : "Missed call.");
+    }
+    await notify(fresh.length === 1 ? "Missed call" : `${fresh.length} missed calls`, lines.join("\n"));
+    await saveState([...seen, ...fresh.map((c) => c.id)].slice(-100));
+    return `Followed up ${fresh.length} missed call${fresh.length === 1 ? "" : "s"}.`;
+  },
+};
+
+/** Compare a view-only timetable with the main calendar: list what's missing, never change either one. */
+const timetableCheck: Example = {
+  id: "timetable-check",
+  title: "Check the timetable against the calendar",
+  fits: /\b(timetable|school|classes|periods?|compare|missing|differences?|out of date|matches?|sync)\b/i,
+  run: async ({ calendarEvents, localParts, notify }) => {
+    const { ymd, wd } = await localParts();
+    if (wd === 0 || wd === 6) return "Weekend: no timetable to check.";
+    const from = new Date(`${ymd}T00:00:00`).toISOString();
+    const to = new Date(`${ymd}T23:59:00`).toISOString();
+    const source = await calendarEvents(from, to, "Timetable");
+    if (source.problems.length && !source.events.length) throw new Error(`couldn't read the timetable: ${source.problems[0]}`);
+    const all = await calendarEvents(from, to);
+    const mine = all.events.filter((e) => !/timetable/i.test(e.calendar));
+    const at = (iso: string) => new Date(iso).getTime();
+    const missing = source.events.filter((t) => !t.allDay && !mine.some((m) => Math.abs(at(m.start) - at(t.start)) < 60_000 && m.title.trim().toLowerCase() === t.title.trim().toLowerCase()));
+    if (!source.events.length) return "No classes on the timetable today.";
+    if (!missing.length) return `All ${source.events.length} timetable entries are on the calendar today.`;
+    const hm = (iso: string) => new Date(iso).toTimeString().slice(0, 5);
+    await notify("Timetable and calendar differ", missing.slice(0, 5).map((t) => `${hm(t.start)} ${t.title}`).join("\n") + "\nThese are on the timetable but not your calendar. Nothing was changed.");
+    return `${missing.length} of ${source.events.length} timetable entries aren't on the calendar today; told the person (changed nothing).`;
+  },
+};
+
+export const EXAMPLES: Example[] = [pageWatch, thresholdAlert, calendarCheck, conditionalReminder, fileDigest, deadlineWatch, replyWatch, waitingOnYou, securityNotice, automationFailure, missedCall, timetableCheck];
 
 /** The example's code as text (TypeScript types are removed when DanDroid is built, so this is plain JavaScript). */
 export const exampleSource = (e: Example) => e.run.toString();

@@ -6,6 +6,7 @@ import { bridge, bridgeAvailable } from "./bridge.ts";
 import { argsFor, executeTool, listConnections } from "./composio.ts";
 import { onPhoneNotification, type PhoneNotification } from "./phone-notifications.ts";
 import { clip, errorText, htmlToText, id as newId, now } from "./util.ts";
+import { looksLikeCode, looksSecret } from "./audit.ts";
 import { feature } from "./features.ts";
 import { TASKS } from "./decision/tasks.ts";
 import type { Result } from "./decision/decide.ts";
@@ -385,6 +386,44 @@ const findArray = (data: any, keys: string[]): any[] => {
 const pick = (o: any, ...ks: string[]) => ks.map((k) => o?.[k]).find((v) => v !== undefined && v !== null && v !== "");
 const emailAddr = (s: string) => /<([^>]+)>/.exec(s)?.[1] ?? (/\S+@\S+/.exec(s)?.[0] ?? s);
 const displayName = (s: string) => s.replace(/<[^>]+>/, "").replace(/"/g, "").trim() || emailAddr(s);
+
+/**
+ * Read-only Gmail search for task code (deadline, reply and alert watches). Gives sender, subject, a short text and
+ * the time; nothing is marked read, moved or changed. Text that looks like a code, key or password is hidden.
+ */
+export async function searchEmail(query: string, max = 10): Promise<{ messages: { id: string; threadId: string; from: string; subject: string; text: string; at: string; unread: boolean }[]; problems: string[] }> {
+  const q = String(query ?? "").trim();
+  if (!q || q.length > 300) throw new Error("emailSearch needs a Gmail search of up to 300 characters");
+  const n = Math.max(1, Math.min(20, Math.floor(Number(max)) || 10));
+  const accounts = (await listConnections().catch(() => [])).filter((a: any) => a.toolkit === "gmail" && a.status === "ACTIVE");
+  const problems: string[] = accounts.length ? [] : ["No Gmail account is connected (Settings → Connected apps)."];
+  const out: Awaited<ReturnType<typeof searchEmail>>["messages"] = [];
+  const hide = (t: string) => (looksSecret(t) || looksLikeCode(t) ? "[hidden: looks like a code, key or password]" : t);
+  for (const a of accounts) {
+    try {
+      const args = await argsFor("GMAIL_FETCH_EMAILS", { q: { names: ["query", "q"], value: q }, n: { names: ["max_results", "maxResults"], value: n } });
+      for (const m of findArray(await executeTool("GMAIL_FETCH_EMAILS", args, a.id), ["messages", "emails"])) {
+        const id = String(pick(m, "messageId", "message_id", "id") ?? "");
+        if (!id) continue;
+        const stamp = Number(pick(m, "internalDate")) || Date.parse(String(pick(m, "messageTimestamp", "date") ?? ""));
+        const labels = pick(m, "labelIds", "label_ids");
+        out.push({
+          id,
+          threadId: String(pick(m, "threadId", "thread_id") ?? id),
+          from: clip(String(pick(m, "sender", "from", "From") ?? ""), 200),
+          subject: hide(clip(String(pick(m, "subject", "Subject") ?? ""), 300)),
+          text: hide(clip(htmlToText(String(pick(m, "messageText", "message_text", "snippet", "preview", "body") ?? "")), 1500)),
+          at: new Date(Number.isFinite(stamp) ? stamp : Date.now()).toISOString(),
+          unread: Array.isArray(labels) ? labels.includes("UNREAD") : false,
+        });
+      }
+    } catch (e) {
+      problems.push(`${a.alias ?? "Gmail"}: ${errorText(e)}`);
+    }
+  }
+  out.sort((x, y) => y.at.localeCompare(x.at));
+  return { messages: out.slice(0, n), problems };
+}
 
 /** Unread personal email (Gmail through connected apps), newest first. */
 export async function refreshEmail(): Promise<{ added: number; problems: string[] }> {

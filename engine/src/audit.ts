@@ -210,6 +210,15 @@ ${c.summary}
 `;
 }
 
+/**
+ * A one-time code, PIN or sign-in code ("Your code is 482913", "123456 is your verification code").
+ * DanDroid never keeps or passes these on: notifications like this aren't stored, and scripts see "[hidden]".
+ */
+export function looksLikeCode(text: string): boolean {
+  const words = String.raw`(?:code|otp|passcode|pin|verification|verify|one[- ]?time|security code|2fa|two[- ]factor|sign[- ]?in|log[- ]?in|authenticat\w*)`;
+  return new RegExp(String.raw`\b${words}\b[^\n]{0,60}?\b[A-Z0-9]{0,2}\d{4,8}\b|\b\d{4,8}\b[^\n]{0,40}?\b${words}\b`, "i").test(text);
+}
+
 /** No credentials, tokens or card data may reach the wiki. */
 export function looksSecret(text: string): boolean {
   return /\b(sk-[a-z0-9-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_\w{20,}|ak_[A-Za-z0-9]{16,}|xox[bp]-\w+|AKIA[0-9A-Z]{16}|tskey-\w+)\b|\b(?:\d[ -]?){13,19}\b|password\s*[:=]\s*\S+/i.test(text);
