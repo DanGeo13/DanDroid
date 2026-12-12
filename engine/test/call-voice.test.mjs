@@ -103,7 +103,7 @@ async function newPhone() {
         case "/voice/listen":
         case "/voice/listen-local": {
           const next = st.heard.shift();
-          st.listens.push({ route: req.url, preroll: body.prerollMs ?? 0, text: next, service: body.service, backchannel: body.backchannel });
+          st.listens.push({ route: req.url, preroll: body.prerollMs ?? 0, text: next, service: body.service, backchannel: body.backchannel, engine: body.engine, listenEngine: body.listenEngine });
           await wait(next === undefined ? 300 : 20);
           return send(next === undefined ? { text: "", missed: true } : { text: next });
         }
@@ -625,6 +625,25 @@ test("call: Natural Conversation on — fuller phrases, pauses between them, rep
     // Transcript is the words only.
     const said = (await live(e, c.id)).lines.filter((x) => x.who === "maus").at(-1).text;
     assert.ok(!/[{}]/.test(said) && /Thursday at 10/.test(said), said);
+  } finally {
+    await done();
+  }
+});
+
+test("call: DanDroid's own recognizer is fed from the call microphone, so the start of what you say is kept", async () => {
+  const { ph, e, done } = await callWith(() => ({ text: "Sure, done." }));
+  try {
+    await e.call("/api/settings/voice", "PUT", { listenEngine: "local" });
+    ph.st.heard.push("Remind me to call the plumber");
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => (await live(e, c.id)).lines.some((x) => x.who === "maus" && /Sure, done/.test(x.text)), "answered", 15000);
+    const first = ph.st.listens.find((x) => x.text === "Remind me to call the plumber");
+    // Not the old path (a second microphone opened after your voice was detected, losing your first words).
+    assert.equal(first.route, "/voice/listen-local");
+    assert.equal(first.engine, "moonshine");
+    assert.ok(first.preroll >= 500, `pre-roll ${first.preroll} ms`);
+    assert.ok(!ph.st.listens.some((x) => x.route === "/voice/listen" && x.listenEngine === "local"));
   } finally {
     await done();
   }
