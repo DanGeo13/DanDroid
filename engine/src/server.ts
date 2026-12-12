@@ -601,6 +601,8 @@ const goalErr = async (fn: () => unknown): Promise<Res> => {
     throw new HttpError(400, errorText(e));
   }
 };
+// DanDroid's own goals (standing-goals.ts), each with its current check.
+route("GET", "/api/standing-goals", async () => json((await import("./standing-goals.ts")).goalReport()));
 route("GET", "/api/goals", () =>
   json({
     workflows: wfRegistry.listWorkflows().map((r) => {
@@ -1384,6 +1386,22 @@ route("GET", "/api/skills-bench/:id", async (_req, [id]) => {
   const result = (await import("./intelligence/skills-bench.ts")).skillsResult(id);
   if (!result) throw new HttpError(404, "This model hasn't taken the skills benchmark.");
   return json(result);
+});
+// Share results: every answer in one file, saved to Downloads, then the share sheet with the scores.
+route("POST", "/api/skills-bench/share", async () => {
+  const bench = await import("./intelligence/skills-bench.ts");
+  const text = bench.skillsReport(config.version);
+  const summary = bench.skillsSummary();
+  if (!summary.models.length) throw new HttpError(409, "No model has taken the skills benchmark yet.");
+  const name = `DanDroid skills benchmark ${new Date().toISOString().slice(0, 10)}.md`;
+  const file = files.saveFile(name, "text/markdown", Buffer.from(text, "utf8"));
+  if (!bridgeAvailable()) return json({ file: file.id, name: file.name, location: null, shared: false });
+  const saved = await (await import("./downloads.ts")).saveToDownloads(file);
+  const lines = [`DanDroid skills benchmark (${summary.models.length} model${summary.models.length === 1 ? "" : "s"})`,
+    ...Object.entries(summary.roleLabels).map(([role, label]) => `${label}: ${summary.roles[role] ? `${summary.roles[role]!.name} (${summary.roles[role]!.score})` : "no model scored " + summary.minimum}`),
+    `Every answer: ${saved.location}`];
+  const shared = await bridge("/share/send", { kind: "chooser", text: lines.join("\n") }).then(() => true, () => false);
+  return json({ file: file.id, name: saved.name, location: saved.location, shared });
 });
 route("DELETE", "/api/skills-bench/:id", async (_req, [id]) => {
   const bench = await import("./intelligence/skills-bench.ts");

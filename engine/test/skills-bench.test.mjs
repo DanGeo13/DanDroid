@@ -118,6 +118,8 @@ test("the skills benchmark runs from the setup wizard, keeps every answer to rea
   let resident = null;
   let hang = null; // a case id Granite never answers
   const team = []; // team work after the benchmark: [role, model]
+  const saved = []; // files saved to Downloads
+  const shared = []; // share sheets opened
   const runner = http.createServer(async (req, res) => {
     let data = "";
     for await (const chunk of req) data += chunk;
@@ -167,6 +169,11 @@ test("the skills benchmark runs from the setup wizard, keeps every answer to rea
     if (req.url === "/local-model/experts") out = { models };
     if (req.url === "/local-model/expert/start") resident = body.id;
     if (req.url === "/local-model/expert/stop") resident = null;
+    if (req.url === "/files/save-download") {
+      saved.push({ ...body, text: fs.readFileSync(body.path, "utf8") });
+      out = { name: body.name, location: `Download/${body.folder}/${body.name}`, uri: "content://x", size: fs.statSync(body.path).size };
+    }
+    if (req.url === "/share/send") shared.push(body);
     res.end(JSON.stringify(out));
   });
   await new Promise((resolve) => bridge.listen(0, "127.0.0.1", resolve));
@@ -251,6 +258,21 @@ test("the skills benchmark runs from the setup wizard, keeps every answer to rea
   const steps = (await e.call(`/api/live-activity?botId=${bot.id}`)).data.at(-1)?.steps.map((x) => x.summary).join(" | ") ?? "";
   assert.match(steps, /best in the skills benchmark for this role/);
   await e.until(async () => !(await e.call("/api/state")).data.bots.find((b) => b.id === bot.id)?.busy, "turn finished");
+
+  // Share results: every answer in one file in Downloads, then the share sheet with the jobs.
+  const share = await e.call("/api/skills-bench/share", "POST", {});
+  assert.equal(share.status, 200, JSON.stringify(share.data));
+  assert.match(share.data.location, /^Download\/DanDroid\/DanDroid skills benchmark \d{4}-\d{2}-\d{2}\.md$/);
+  assert.equal(share.data.shared, true);
+  const file = saved.at(-1).text;
+  assert.match(file, /## Who does each team job\n\n- Planner: Qwen/);
+  assert.match(file, /\| Model \| File \| Coding \|/);
+  assert.match(file, /### Multi-step workflows: Finish a task in steps \(5\/5/);
+  assert.match(file, /→ Used create_reminder/);
+  assert.match(file, /Didn't finish: Stopped after/);
+  assert.ok(!file.includes("Thanks, Alex\n\"\"\""), "the writing sample itself isn't in the file");
+  assert.match(shared.at(-1).text, /^DanDroid skills benchmark \(2 models\)\nPlanner: Qwen/);
+  assert.match(shared.at(-1).text, /Every answer: Download\/DanDroid\//);
 
   // Clearing a model's results takes it out of the roles.
   const cleared = (await e.call(`/api/skills-bench/${qwen.id}`, "DELETE")).data;

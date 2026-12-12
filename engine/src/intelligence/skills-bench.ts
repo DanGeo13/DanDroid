@@ -408,6 +408,38 @@ export function skillsSummary() {
   };
 }
 export const skillsResult = (id: string) => saved.get()[id];
+
+/**
+ * Every model's results as one readable Markdown file: who does each job, the scores, and every task with what was
+ * asked, what the model answered and each check. For sharing (Settings → Share results). Answers only: no settings,
+ * keys or writing sample.
+ */
+export function skillsReport(engineVersion = "") {
+  const sum = skillsSummary();
+  const all = saved.get();
+  const out = [`# DanDroid skills benchmark`, "", `Exported ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC${engineVersion ? ` · engine ${engineVersion}` : ""}`, ""];
+  if (!sum.models.length) return [...out, "No model has taken the skills benchmark yet."].join("\n");
+  out.push("## Who does each team job", "");
+  for (const [role, label] of Object.entries(sum.roleLabels)) {
+    const top = sum.roles[role];
+    out.push(`- ${label}: ${top ? `${top.name} (${top.file}), scored ${top.score}` : `no model scored ${sum.minimum} or more`}`);
+  }
+  out.push("", "## Scores", "", `| Model | File | ${Object.values(sum.skills).join(" | ")} | ${Object.values(sum.roleLabels).join(" | ")} | Typical task |`,
+    `|${" --- |".repeat(3 + Object.keys(sum.skills).length + Object.keys(sum.roleLabels).length)}`);
+  for (const m of sum.models) {
+    out.push(`| ${m.name} | ${m.file} | ${Object.keys(sum.skills).map((k) => m.skills[k as Skill]).join(" | ")} | ${Object.keys(sum.roleLabels).map((r) => m.roles[r as ModelRole]).join(" | ")} | ${Math.round(m.medianMs / 1000)} s${m.penalty ? ` (−${m.penalty})` : ""} |`);
+  }
+  for (const m of sum.models) {
+    out.push("", `## ${m.name} · ${m.file}`, "", `Benchmarked ${m.at.slice(0, 16).replace("T", " ")} UTC · ${m.passedChecks} of ${m.totalChecks} checks passed`);
+    for (const c of all[m.id]?.cases ?? []) {
+      out.push("", `### ${SKILLS[c.skill]}: ${c.title} (${c.checks.filter((k) => k.ok).length}/${c.checks.length}${c.ms ? `, ${Math.round(c.ms / 1000)} s` : ""})`, "");
+      if (c.error) out.push(`Didn't finish: ${c.error}`, "");
+      out.push("Asked:", "", "````", c.prompt, "````", "", "Answered:", "", "````", c.output, "````", "", "Checks:", "");
+      for (const k of c.checks) out.push(`- ${k.ok ? "✓" : "✗"} ${k.label}`);
+    }
+  }
+  return out.join("\n");
+}
 export const forgetSkills = (id: string) => saved.update((all) => void delete all[id]);
 
 // ---------------- Running it ----------------
