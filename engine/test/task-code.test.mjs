@@ -186,3 +186,20 @@ test("a routine with an end date pauses itself (not deleted) once the date passe
   const log = await m.processLog(1);
   assert.ok(log.entries.some((e) => e.what === 'Stopped "Price watch" on its end date'));
 });
+
+test("phone-only requests always fit the phone model's memory, even with a huge playbook and a long chat", () => {
+  const long = (n, w) => Array.from({ length: n }, (_, i) => `${w} ${i} `.repeat(20)).join("\n");
+  const history = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "text", text: `turn ${i} ` + "words ".repeat(200) }] }));
+  for (const ctx of [4096, 8192]) {
+    const fit = m.fitLocalRequest({ persona: "You are Main.", name: "Main", playbook: long(400, "rule"), core: long(50, "fact"), clock: "It is Saturday.", history, prompt: "What should I cook tonight?", ctx });
+    const chars = fit.system.length + JSON.stringify(fit.history.map((x) => x.content)).length + fit.prompt.length;
+    assert.ok(chars / 3 + fit.maxTokens <= ctx, `ctx ${ctx}: about ${Math.round(chars / 3)} tokens plus ${fit.maxTokens} for the reply`);
+    assert.ok(fit.system.includes(m.LOCAL_ONLY_RULES), "it's told it's the only AI and has no tools");
+    assert.match(fit.system, /shortened for the phone's AI/, "the playbook was clipped, not dropped silently");
+    assert.ok(fit.history.length > 0 && fit.history[0].role === "user", "recent chat still fits, starting with the person");
+    assert.equal(fit.history.at(-1).content[0].text.slice(0, 7), "turn 39", "the newest turns are kept");
+    assert.equal(fit.prompt, "What should I cook tonight?");
+  }
+  const huge = m.fitLocalRequest({ persona: "", name: "Main", playbook: "", core: "", clock: "", history: [], prompt: "x".repeat(60_000), ctx: 4096 });
+  assert.match(huge.prompt, /too long for the phone's AI/);
+});

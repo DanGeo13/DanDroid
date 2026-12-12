@@ -144,6 +144,10 @@ test("'use local models only' works with no AI reachable: it switches, starts th
 
     await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "hi" });
     await e.until(async () => (await said()).some((m) => /Hello from the phone/.test(m.text)), "answered on the phone");
+    const sent = onPhone.seen.at(-1);
+    assert.ok(!sent.tools?.length, "no tool list: it doesn't fit and the phone model can't use it");
+    assert.ok(JSON.stringify(sent.messages).length / 3 < 4096, "the whole request fits the phone model's memory");
+    assert.match(JSON.stringify(sent.messages), /the only AI the person allows/);
 
     // The phone stopped the model (memory, restart): the next message starts it again instead of failing.
     ph.st.running = null;

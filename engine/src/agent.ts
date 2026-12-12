@@ -557,7 +557,9 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
       } else {
         // The phone's own AI: start it first if it's off (after a restart, an update, or the phone freeing memory).
         if (isRunnerUrl(p.baseUrl)) await ensureRunning((summary) => activityStep(bot.id, { stage: "capabilities", capability: "local-model", status: "running", summary }));
-        await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
+        // Local AI only on the phone's model: a request sized to its memory (the full one is far bigger than it holds).
+        if (isRunnerUrl(p.baseUrl) && localOnly()) await leanLocalTurn(bot, p, batch, signal, st);
+        else await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
       }
     },
   });
@@ -1120,6 +1122,83 @@ export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096, e
  * Tries the on-phone model first. True = it answered (or you stopped it); false = the bot's own AI should answer.
  * Nothing is shown until the reply is clearly not the escalation word, so a passed-on request leaves no trace.
  */
+/** What the phone model is told when it's the only AI allowed: no tools, no handing over, honest about limits. */
+export const LOCAL_ONLY_RULES = "You're the only AI the person allows right now: a small model running on their phone, with no tools and no internet. Answer directly and briefly from what you know and what's in this chat. If they need an action (calendar, email, messages, reminders, files) or live information (news, weather, prices, today's events), say plainly that you can't do that while phone-only mode is on, and that saying \"use online AI again\" turns it back on. Never make up facts, names, numbers or dates.";
+
+/** About how many tokens a piece of text takes (a little on the high side, so the request always fits). */
+const tokensOf = (chars: number) => Math.ceil(chars / 3);
+
+/**
+ * Everything the phone model is sent, fitted to its memory (context size): short instructions, the playbook and
+ * memory clipped to what's left, then as much recent chat as fits, then the message. Room is kept for the reply.
+ */
+export function fitLocalRequest(o: { persona: string; name: string; playbook: string; core: string; clock: string; history: Msg[]; prompt: string; ctx: number }) {
+  const reply = Math.min(1024, Math.floor(o.ctx * 0.25));
+  const room = o.ctx - reply - 150; // tokens for instructions + chat + message
+  const head = [clip(o.persona || `You are ${o.name}, a helpful assistant.`, 500), `You are ${o.name}, on the person's Android phone in DanDroid.`, LOCAL_ONLY_RULES].join("\n\n");
+  const prompt = tokensOf(o.prompt.length) > room * 0.4 ? `${o.prompt.slice(0, Math.floor(room * 0.4 * 3))}\n(The rest of this message was too long for the phone's AI.)` : o.prompt;
+  let left = room - tokensOf(head.length + o.clock.length + prompt.length);
+  // Their own rules and memory next, but never more than a third of what's left: recent chat matters too.
+  const extra = (text: string, share: number) => {
+    const max = Math.max(0, Math.floor(left * share) * 3);
+    const t = text.length > max ? (max > 200 ? `${text.slice(0, max - 40)}\n(…shortened for the phone's AI)` : "") : text;
+    left -= tokensOf(t.length);
+    return t;
+  };
+  const playbook = extra(o.playbook.trim(), 0.3);
+  const core = extra(o.core.trim(), 0.2);
+  const history = [...o.history];
+  const size = (m: Msg) => tokensOf(JSON.stringify(m.content).length);
+  let used = history.reduce((n, m) => n + size(m), 0);
+  while (history.length && used > left) used -= size(history.shift()!);
+  while (history.length && history[0].role !== "user") used -= size(history.shift()!);
+  const system = [head, playbook, core, o.clock].filter(Boolean).join("\n\n");
+  return { system, history, prompt, maxTokens: reply };
+}
+
+/** One reply from the phone's model when it's the only AI allowed: fitted to its memory, streamed into the chat. */
+async function leanLocalTurn(bot: Bot, p: ProviderConfig, batch: Queued[], signal: AbortSignal, st: Attempt) {
+  phoneState.at = 0; // it may have just been started: read its real memory size
+  const { ctx } = await phoneReady();
+  const raw = batch.map((b) => b.raw ?? b.text).join("\n\n");
+  const fit = fitLocalRequest({
+    persona: bot.persona,
+    name: bot.name,
+    playbook: playbookContext(bot),
+    core: coreBlock(bot.id).text,
+    clock: `It is ${fmtLong(new Date())} (${settings().timeZone}).`,
+    history: phoneHistory(bot.id, batch.length, ctx, [...batch.map((b) => b.msgId).filter((x): x is string => Boolean(x)), ...waitingIds(bot.id)]),
+    prompt: batch.map((b) => b.text).join("\n\n"),
+    ctx,
+  });
+  activityStep(bot.id, { stage: "respond", capability: "local-model", status: "running", summary: "The phone's AI is answering (nothing is sent online)" });
+  let bubble = st.bubble ? messages(bot.id, undefined, 20).find((m) => m.id === st.bubble) : undefined;
+  if (!bubble) {
+    bubble = addMessage(bot.id, { role: "assistant", text: "", status: "streaming" });
+    emit("message", { botId: bot.id, message: bubble });
+    st.bubble = bubble.id;
+  }
+  const id = bubble.id;
+  let full = "";
+  const turn = await modelTurn(p, p.defaultModel, fit.system, [...fit.history, { role: "user", content: [{ type: "text", text: fit.prompt }] }], [], signal, (d: string) => {
+    full += d;
+    st.visible = true;
+    emit("message.delta", { botId: bot.id, messageId: id, delta: d });
+  }, taskKind({ hasTools: false }), { bot: bot.name, turnId: newTurnId(), source: batch[0]?.source === "routine" ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+  const text = (turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("") || full).trim();
+  if (!text) throw new Error("the phone's AI gave an empty answer");
+  patchMessage(bot.id, id, { text, status: "done" });
+  emit("message.updated", { botId: bot.id, messageId: id, text, status: "done" });
+  st.bubble = undefined;
+  lastReply.set(bot.id, text);
+  const h = history(bot.id);
+  h.push({ role: "user", content: [{ type: "text", text: raw }] }, { role: "assistant", content: [{ type: "text", text }] });
+  setHistory(bot.id, h);
+  markSeen(bot.id, "api", waitingIds(bot.id));
+  const cur = getBot(bot.id);
+  if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
+}
+
 async function tryPhoneFirst(bot: Bot, own: ProviderConfig, batch: Queued[], signal: AbortSignal): Promise<boolean> {
   const p = phoneProvider();
   if (!p || !localFirstPrefs().on || own.id === p.id) return false;
