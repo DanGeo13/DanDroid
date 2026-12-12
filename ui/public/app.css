@@ -807,6 +807,7 @@ html, body { overflow: hidden; }
 
 /* ---- Tasks (tasks.tsx): Important wears the sign colour; Suggested and Can wait are plain ruled panels. ---- */
 .tasks-page { display: flex; flex-direction: column; gap: .9rem; }
+.tasks-page > * { flex-shrink: 0; }
 .task-add { display: flex; gap: .4rem; align-items: center; background: var(--raised); box-shadow: inset 0 0 0 1.5px var(--rule-strong); border-radius: var(--radius); padding: .35rem .35rem .35rem .5rem; }
 .task-add input { flex: 1; min-width: 0; background: transparent; padding: .6rem .3rem; }
 .task-add input:focus { background: transparent; border-color: transparent; }
@@ -816,8 +817,9 @@ html, body { overflow: hidden; }
 .task-group h2 { font-size: 1rem; font-weight: 700; margin: 0; padding: .7rem 1rem; display: flex; align-items: center; gap: .5rem; text-transform: uppercase; letter-spacing: .06em; }
 .task-group > .help, .task-group > .task-older { margin: 0; padding: 0 1rem .8rem; }
 .task-group.important h2 { background: var(--sign); color: var(--on-sign); border-bottom: 3px solid var(--frame); margin-bottom: .2rem; }
+.task-group.important h2 .task-count { background: var(--on-sign); color: var(--sign); }
 .task-group.important > .help { padding-top: .6rem; }
-.task-count { font-variant-numeric: tabular-nums; font-size: .8rem; min-width: 1.6rem; padding: .05rem .4rem; text-align: center; border-radius: .25rem; background: var(--picto-bg); color: var(--picto-fg); letter-spacing: 0; }
+.task-count { font-variant-numeric: tabular-nums; font-size: .8rem; min-width: 1.6rem; padding: .05rem .4rem; text-align: center; border-radius: .25rem; background: var(--text); color: var(--bg); letter-spacing: 0; }
 .task-older { color: var(--muted); font-size: .84rem; border-top: 1px dashed var(--line); padding-top: .6rem !important; }
 .task-list { list-style: none; margin: 0; padding: 0 .4rem .3rem; }
 .task-row { display: flex; align-items: center; gap: .4rem; padding: .45rem .5rem; min-height: 3.2rem; }
@@ -844,4 +846,7 @@ html, body { overflow: hidden; }
 .task-row.is-done .task-title { text-decoration: line-through; font-weight: 400; color: var(--muted); }
 .task-error { color: var(--danger); display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .task-empty { text-align: center; padding: 1rem; }
-@media (max-width: 400px) { .task-row { flex-wrap: wrap; } .task-row .task-body { flex-basis: calc(100% - 3rem); } .task-group.suggested .task-row .icon-btn { margin-left: auto; } }
+.task-group.suggested .task-row { flex-wrap: wrap; padding-top: .7rem; padding-bottom: .7rem; }
+.task-group.suggested .task-body { flex-basis: 100%; margin-bottom: .3rem; }
+.task-group.suggested .task-row > :nth-child(2) { margin-left: auto; }
+@media (max-width: 359px) { .task-row { flex-wrap: wrap; } .task-row .task-body { flex-basis: calc(100% - 3rem); } }

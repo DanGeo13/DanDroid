@@ -123,6 +123,16 @@ export const SELF_SETTINGS: Record<string, SettingDef> = {
     set: (v) => updateSettings((s) => void (s.policy = { ...(s.policy ?? {}), localOnly: onOff(v) })),
     loosens: (b, a) => (b === true && !onOff(a) ? "Turn off Local AI only (online AIs may be used again)" : null),
   },
+  tool_gateway: {
+    label: "One-tool gateway (local = the phone's AI reaches every tool through one tool; all = every bot does; off)",
+    values: "local / all / off",
+    get: () => settings().gateway ?? "local",
+    set: (v) => {
+      const m = String(v).trim().toLowerCase();
+      if (m !== "local" && m !== "all" && m !== "off") throw new Error("Use local, all or off.");
+      updateSettings((s) => void (s.gateway = m));
+    },
+  },
   phone_model_first: {
     label: "Try the phone's own AI first for simple requests",
     values: "on / off",

@@ -17,7 +17,8 @@ import { describeSkills, SELF_SERVICE, gate, memoryContext, toolsFor, type Tool 
 import { VOLATILE_HEADING } from "./savings/prompt-cache.ts";
 import { playbookContext } from "./playbook.ts";
 import { accessNote, LATEST_ACCESS_UPDATE } from "./access-updates.ts";
-import { clip, errorText } from "./util.ts";
+import { clip, errorText, id as newId } from "./util.ts";
+import * as gw from "./gateway.ts";
 import { outputCap, sanitiseError, ShownError, taskKind, type TaskKind } from "./output-cap.ts";
 import { config } from "./config.ts";
 import { fmtLong } from "./time.ts";
@@ -617,7 +618,9 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     h[h.length - 1]?.content.push({ type: "text", text: note });
     st.needsNote = false;
   }
-  const tools = await toolsFor(bot);
+  const allTools = await toolsFor(bot);
+  // Gateway "all": the AI sees one tool and reaches the rest through it (gateway.ts).
+  const tools = gatewayMode() === "all" ? [gatewayToolFor(bot, allTools, signal)] : allTools;
   const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
   const choice = bot.model === AUTO ? pickModel(p, batch.map((b) => b.text).join("\n"), { routineId, attachments: batch.reduce((n, b) => n + (b.attachments?.length ?? 0), 0), botId: bot.id }) : null;
   // A backup AI doesn't know the bot's saved model: it uses its own default (or its own Smart pick).
@@ -719,6 +722,11 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
 
 async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "tool_use" }>, signal: AbortSignal): Promise<Block> {
   const tool = tools.find((t) => t.spec.name === call.name);
+  if (tool && call.name === gw.GATEWAY_NAME) {
+    const out = await tool.run({ bot, signal }, call.input);
+    const res = typeof out === "string" ? { text: out } : out;
+    return { type: "tool_result", toolUseId: call.id, content: clip(res.text), isError: res.isError };
+  }
   const card = addMessage(bot.id, { role: "tool", text: "", tool: { name: call.name, input: call.input, status: "running" } });
   emit("message", { botId: bot.id, message: card });
   const sid = toolStep(bot.id, call.name, call.input);
@@ -751,6 +759,17 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
     finish(errorText(e), true, "done");
     return { type: "tool_result", toolUseId: call.id, content: errorText(e), isError: true };
   }
+}
+
+export const gatewayMode = (): gw.GatewayMode => settings().gateway ?? "local";
+
+/** The one gateway tool for this bot: every tool it may use, each call through runTool (approval gate, tool card, activity). */
+export function gatewayToolFor(bot: Bot, real: Tool[], signal: AbortSignal): Tool {
+  const run: gw.Runner = async (t, input) => {
+    const b = await runTool(bot, [t as Tool], { type: "tool_use", id: newId("gw"), name: t.spec.name, input }, signal);
+    return b.type === "tool_result" ? { text: b.content, isError: b.isError } : { text: "" };
+  };
+  return { group: "core", spec: gw.GATEWAY_SPEC, run: async (_c, input) => gw.handle({ botId: bot.id, tools: real as gw.GatewayTool[], run, signal }, input ?? {}) };
 }
 
 /** Live activity for a tool call: what it is, in plain words, with its real source (activity.ts describeTool). */
@@ -1123,6 +1142,8 @@ export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096, e
  * Nothing is shown until the reply is clearly not the escalation word, so a passed-on request leaves no trace.
  */
 /** What the phone model is told when it's the only AI allowed: no tools, no handing over, honest about limits. */
+/** With the gateway: the phone's AI can act, through one tool. */
+export const LOCAL_TOOL_RULES = "You're the only AI the person allows right now: a small model running on their phone. You can act through one tool, dandroid_gateway: use action=discover to find the tool you need (email, calendar, tasks, reminders, weather, web, memory, files, settings), then action=execute with its args, or action=workflow for several steps. Use it for actions and for anything live instead of guessing. Keep replies short. Changes may ask the person first; if a tool fails, say so plainly. Never make up facts, names, numbers or dates.";
 export const LOCAL_ONLY_RULES = "You're the only AI the person allows right now: a small model running on their phone, with no tools and no internet. Answer directly and briefly from what you know and what's in this chat. If they need an action (calendar, email, messages, reminders, files) or live information (news, weather, prices, today's events), say plainly that you can't do that while phone-only mode is on, and that saying \"use online AI again\" turns it back on. Never make up facts, names, numbers or dates.";
 
 /** About how many tokens a piece of text takes (a little on the high side, so the request always fits). */
@@ -1132,10 +1153,11 @@ const tokensOf = (chars: number) => Math.ceil(chars / 3);
  * Everything the phone model is sent, fitted to its memory (context size): short instructions, the playbook and
  * memory clipped to what's left, then as much recent chat as fits, then the message. Room is kept for the reply.
  */
-export function fitLocalRequest(o: { persona: string; name: string; playbook: string; core: string; clock: string; history: Msg[]; prompt: string; ctx: number }) {
+export function fitLocalRequest(o: { persona: string; name: string; playbook: string; core: string; clock: string; history: Msg[]; prompt: string; ctx: number; tools?: boolean }) {
   const reply = Math.min(1024, Math.floor(o.ctx * 0.25));
-  const room = o.ctx - reply - 150; // tokens for instructions + chat + message
-  const head = [clip(o.persona || `You are ${o.name}, a helpful assistant.`, 500), `You are ${o.name}, on the person's Android phone in DanDroid.`, LOCAL_ONLY_RULES].join("\n\n");
+  // With the gateway, its one definition and room for a couple of tool results come off the top.
+  const room = o.ctx - reply - 150 - (o.tools ? gw.tokensOf(gw.GATEWAY_SPEC) + Math.floor(o.ctx * 0.15) : 0); // tokens for instructions + chat + message
+  const head = [clip(o.persona || `You are ${o.name}, a helpful assistant.`, 500), `You are ${o.name}, on the person's Android phone in DanDroid.`, o.tools ? LOCAL_TOOL_RULES : LOCAL_ONLY_RULES].join("\n\n");
   const prompt = tokensOf(o.prompt.length) > room * 0.4 ? `${o.prompt.slice(0, Math.floor(room * 0.4 * 3))}\n(The rest of this message was too long for the phone's AI.)` : o.prompt;
   let left = room - tokensOf(head.length + o.clock.length + prompt.length);
   // Their own rules and memory next, but never more than a third of what's left: recent chat matters too.
@@ -1161,7 +1183,11 @@ async function leanLocalTurn(bot: Bot, p: ProviderConfig, batch: Queued[], signa
   phoneState.at = 0; // it may have just been started: read its real memory size
   const { ctx } = await phoneReady();
   const raw = batch.map((b) => b.raw ?? b.text).join("\n\n");
+  const useGateway = gatewayMode() !== "off";
+  const real = useGateway ? await toolsFor(bot) : [];
+  const gateway = useGateway ? gatewayToolFor(bot, real, signal) : null;
   const fit = fitLocalRequest({
+    tools: useGateway,
     persona: bot.persona,
     name: bot.name,
     playbook: playbookContext(bot),
@@ -1180,11 +1206,33 @@ async function leanLocalTurn(bot: Bot, p: ProviderConfig, batch: Queued[], signa
   }
   const id = bubble.id;
   let full = "";
-  const turn = await modelTurn(p, p.defaultModel, fit.system, [...fit.history, { role: "user", content: [{ type: "text", text: fit.prompt }] }], [], signal, (d: string) => {
-    full += d;
-    st.visible = true;
-    emit("message.delta", { botId: bot.id, messageId: id, delta: d });
-  }, taskKind({ hasTools: false }), { bot: bot.name, turnId: newTurnId(), source: batch[0]?.source === "routine" ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+  const turnId = newTurnId();
+  const msgs: Msg[] = [...fit.history, { role: "user", content: [{ type: "text", text: fit.prompt }] }];
+  // Budget for the whole exchange (instructions, chat, tool results and the reply) inside the phone model's memory.
+  const budgetChars = Math.floor((ctx * 0.95 - fit.maxTokens) * 3);
+  const usedChars = () => fit.system.length + JSON.stringify(msgs).length + (gateway ? JSON.stringify(gw.GATEWAY_SPEC).length : 0);
+  let turn!: Awaited<ReturnType<typeof modelTurn>>;
+  for (let round = 0; round < 6; round++) {
+    const canUseTools = Boolean(gateway) && round < 5 && budgetChars - usedChars() > 600;
+    full = "";
+    turn = await modelTurn(p, p.defaultModel, fit.system, msgs, canUseTools && gateway ? [gateway] : [], signal, (d: string) => {
+      full += d;
+      st.visible = true;
+      emit("message.delta", { botId: bot.id, messageId: id, delta: d });
+    }, taskKind({ hasTools: false }), { bot: bot.name, turnId, source: batch[0]?.source === "routine" ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+    const calls = canUseTools ? (turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[]) : [];
+    if (!calls.length || signal.aborted) break;
+    msgs.push({ role: "assistant", content: turn.blocks });
+    const results: Block[] = [];
+    for (const call of calls) {
+      const r = call.name === gw.GATEWAY_NAME ? await gateway!.run({ bot, signal }, call.input) : { text: `Only ${gw.GATEWAY_NAME} is available.`, isError: true };
+      const res = typeof r === "string" ? { text: r } : r;
+      // Each result fits what's left of the phone model's memory (the full copy stays on the phone: status id=r_…).
+      const room = Math.max(300, Math.floor((budgetChars - usedChars()) / calls.length) - 200);
+      results.push({ type: "tool_result", toolUseId: call.id, content: clip(res.text, room), isError: res.isError });
+    }
+    msgs.push({ role: "user", content: results });
+  }
   const text = (turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("") || full).trim();
   if (!text) throw new Error("the phone's AI gave an empty answer");
   patchMessage(bot.id, id, { text, status: "done" });

@@ -131,7 +131,15 @@ test("'use local models only' works with no AI reachable: it switches, starts th
   const ph = await fakePhone();
   ph.st.models.push("Qwen3-1.7B-Q8_0.gguf");
   ph.st.port = 8752; // the phone's runner answers on a runner port, like the real one (8740–8760)
-  const onPhone = await fakeModel(() => ({ text: "Hello from the phone." }), { port: 8752 });
+  // The phone's model: answers, or (for "add milk") uses the one gateway tool: discover, then execute.
+  const onPhone = await fakeModel((body) => {
+    const i = body.messages.findLastIndex((m) => m.role === "user");
+    if (!JSON.stringify(body.messages[i]).includes("add milk")) return { text: "Hello from the phone." };
+    const toolsSince = body.messages.slice(i).filter((m) => m.role === "tool").length;
+    if (toolsSince === 0) return { tool: "dandroid_gateway", args: { action: "discover", query: "add a task to my list" } };
+    if (toolsSince === 1) return { tool: "dandroid_gateway", args: { action: "execute", tool: "task_add", args: { title: "Buy milk" } } };
+    return { text: "Added milk to your tasks." };
+  }, { port: 8752 });
   const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
   try {
     const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
@@ -145,9 +153,17 @@ test("'use local models only' works with no AI reachable: it switches, starts th
     await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "hi" });
     await e.until(async () => (await said()).some((m) => /Hello from the phone/.test(m.text)), "answered on the phone");
     const sent = onPhone.seen.at(-1);
-    assert.ok(!sent.tools?.length, "no tool list: it doesn't fit and the phone model can't use it");
-    assert.ok(JSON.stringify(sent.messages).length / 3 < 4096, "the whole request fits the phone model's memory");
+    assert.deepEqual(sent.tools.map((t) => t.function.name), ["dandroid_gateway"], "exactly one tool: the gateway");
+    assert.ok(JSON.stringify(sent).length / 3 < 4096, "the whole request, tool included, fits the phone model's memory");
     assert.match(JSON.stringify(sent.messages), /the only AI the person allows/);
+
+    // The phone's AI acts through the gateway: discover, then execute (the real task tool, its normal checks).
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "please add milk to my tasks" });
+    await e.until(async () => (await said()).some((m) => /Added milk/.test(m.text)), "acted through the gateway", 20000);
+    assert.ok((await e.call("/api/todos")).data.canWait.some((t) => t.title === "Buy milk"));
+    const discovered = onPhone.seen.find((b) => b.messages.at(-1).role === "tool");
+    assert.match(JSON.stringify(discovered.messages.at(-1)), /task_add\(title\*/, "discover listed task_add with its required args");
+    for (const b of onPhone.seen.slice(-3)) assert.ok(JSON.stringify(b).length / 3 < 4096, "every round fits");
 
     // The phone stopped the model (memory, restart): the next message starts it again instead of failing.
     ph.st.running = null;
