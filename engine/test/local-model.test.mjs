@@ -132,15 +132,35 @@ test("'use local models only' works with no AI reachable: it switches, starts th
   ph.st.models.push("Qwen3-1.7B-Q8_0.gguf");
   ph.st.port = 8752; // the phone's runner answers on a runner port, like the real one (8740–8760)
   // The phone's model: answers, or (for "add milk") uses the one gateway tool: discover, then execute.
+  // A stand-in weather service (Open-Meteo's place search and forecast), the same numbers every day.
+  const days = Array.from({ length: 10 }, (_, k) => new Date(Date.now() + (k - 1) * 86_400_000).toISOString().slice(0, 10));
+  const wx = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    if (req.url.startsWith("/v1/search")) return res.end(JSON.stringify({ results: [{ name: "Parramatta", admin1: "New South Wales", country_code: "AU", latitude: -33.81, longitude: 151.0 }] }));
+    const fill = (v) => days.map(() => v);
+    res.end(JSON.stringify({ daily: { time: days, weather_code: fill(61), temperature_2m_max: fill(27.4), temperature_2m_min: fill(17.2), precipitation_probability_max: fill(70), precipitation_sum: fill(4.2), wind_speed_10m_max: fill(22), uv_index_max: fill(9) } }));
+  });
+  await new Promise((r) => wx.listen(0, "127.0.0.1", r));
+  const wxUrl = `http://127.0.0.1:${wx.address().port}`;
   const onPhone = await fakeModel((body) => {
     const i = body.messages.findLastIndex((m) => m.role === "user");
-    if (!JSON.stringify(body.messages[i]).includes("add milk")) return { text: "Hello from the phone." };
+    const last = JSON.stringify(body.messages[i]);
+    // What happened on Dan's phone: a tool name in the action slot, then nothing to say. Now it's guided, the
+    // read-only weather tool runs, and an empty answer gets one plain retry.
+    if (last.includes("Now answer my last message")) return { text: "Tomorrow in Parramatta: showers, 17 to 27°C, 70% chance of rain." };
+    if (last.includes("weather tomorrow") || body.messages.slice(i).some((m) => m.role === "tool")) {
+      const tools = body.messages.slice(i).filter((m) => m.role === "tool");
+      if (last.includes("weather tomorrow") && tools.length === 0) return { tool: "dandroid_gateway", args: { action: "routine_run_now", id: "run_e4a9642f6eb9418b" } };
+      if (last.includes("weather tomorrow") && tools.length === 1) return { tool: "dandroid_gateway", args: { action: "weather_forecast", place: "Parramatta", day: "tomorrow" } };
+      if (last.includes("weather tomorrow")) return { text: "" };
+    }
+    if (!last.includes("add milk")) return { text: "Hello from the phone." };
     const toolsSince = body.messages.slice(i).filter((m) => m.role === "tool").length;
     if (toolsSince === 0) return { tool: "dandroid_gateway", args: { action: "discover", query: "add a task to my list" } };
     if (toolsSince === 1) return { tool: "dandroid_gateway", args: { action: "execute", tool: "task_add", args: { title: "Buy milk" } } };
     return { text: "Added milk to your tasks." };
   }, { port: 8752 });
-  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x", MAUSDROID_OPEN_METEO: wxUrl, MAUSDROID_OPEN_METEO_GEO: wxUrl } });
   try {
     const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
     const said = async () => (await e.call(`/api/bots/${main.id}/messages`)).data.filter((m) => m.role === "assistant");
@@ -165,6 +185,15 @@ test("'use local models only' works with no AI reachable: it switches, starts th
     assert.match(JSON.stringify(discovered.messages.at(-1)), /task_add\(title\*/, "discover listed task_add with its required args");
     for (const b of onPhone.seen.slice(-3)) assert.ok(JSON.stringify(b).length / 3 < 4096, "every round fits");
 
+    // "What is the weather tomorrow": it uses the internet through the gateway, even with a muddled first try.
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "what is the weather tomorrow" });
+    await e.until(async () => (await said()).some((m) => /Tomorrow in Parramatta: showers/.test(m.text)), "answered the weather", 20000);
+    const rounds = onPhone.seen.filter((b) => JSON.stringify(b.messages).includes("weather tomorrow"));
+    const results = rounds.at(-1).messages.filter((m) => m.role === "tool").map((m) => String(m.content));
+    assert.match(results[0], /routine_run_now is a tool, not an action/, "the wrong tool wasn't run, and it was told how to ask");
+    assert.match(results[1], /Tomorrow in Parramatta, New South Wales: showers, 17 to 27°C, 70% chance of rain \(about 4\.2 mm\), wind up to 22 km\/h, UV 9/);
+    assert.ok(!(await said()).some((m) => /<tool_call>|empty answer/.test(m.text)));
+
     // The phone stopped the model (memory, restart): the next message starts it again instead of failing.
     ph.st.running = null;
     await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "still there?" });
@@ -179,6 +208,7 @@ test("'use local models only' works with no AI reachable: it switches, starts th
     await e.stop();
     onPhone.close();
     ph.close();
+    wx.close();
   }
 });
 

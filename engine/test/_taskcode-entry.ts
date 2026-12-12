@@ -10,4 +10,5 @@ export { listSelfSettings, changeSelfSetting, loosening } from "../src/self-sett
 export { logAction, logTask, estimate, processLog, processLogReport } from "../src/process-log.ts";
 export { createRoutine, getRoutine, failStreak, addRun } from "../src/routines.ts";
 export { tick } from "../src/scheduler.ts";
-export { fitLocalRequest, LOCAL_ONLY_RULES } from "../src/agent.ts";
+export { fitLocalRequest, LOCAL_ONLY_RULES, phoneHistory, stripToolMarkup } from "../src/agent.ts";
+export { dayFor, describeCode } from "../src/forecast.ts";

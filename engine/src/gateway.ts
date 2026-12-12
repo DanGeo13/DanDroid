@@ -44,7 +44,7 @@ export interface GatewayCtx {
 }
 
 export const GATEWAY_NAME = "dandroid_gateway";
-const WRITE_WORDS = /create|send|delete|remove|update|edit|add|set|post|reply|forward|trash|move|pay|book|install|write|save|cancel|archive|mark|start|assign|done|dismiss|suggest/i;
+const WRITE_WORDS = /create|send|delete|remove|update|edit|add|set|post|reply|forward|trash|move|pay|book|install|write|save|cancel|archive|mark|start|assign|done|dismiss|suggest|run|trigger|enable|disable|apply|stop|restart|change|toggle|launch|close|call|share|upload|import|approve|forget|switch|modify|rename|label/i;
 
 // ---------------- The one tool ----------------
 
@@ -114,7 +114,12 @@ const SYNONYMS: Record<string, string[]> = {
   search: ["find", "look", "query"],
   find: ["search", "look"],
   web: ["internet", "fetch", "browse", "search", "online"],
-  weather: ["forecast", "rain"],
+  weather: ["forecast", "rain", "temperature"],
+  forecast: ["weather"],
+  internet: ["web", "search", "online"],
+  online: ["web", "internet", "search"],
+  news: ["web", "search"],
+  price: ["web", "search"],
   remember: ["memory", "fact", "note"],
   note: ["memory", "file", "save"],
   file: ["document", "doc", "drive", "attachment"],
@@ -634,7 +639,16 @@ export async function handle(ctx: GatewayCtx, input: Record<string, any>): Promi
       }
       return { text: summary(w) };
     }
-    return { text: "action must be discover, execute, workflow or status.", isError: true };
+    // Small models often put the tool's name in `action`. A read-only tool runs as asked (it could have been run
+    // with execute anyway); anything that changes things or asks first is explained, never run on a guess.
+    const named = action ? registry(ctx.tools).entries.find((e) => e.name.toLowerCase() === action.toLowerCase()) : undefined;
+    if (named && !named.asksFirst && !named.writes) {
+      const { action: _a, tool: _t, args, ...rest } = input ?? {};
+      const r = await execOne(ctx, named.name, args && typeof args === "object" ? args : rest);
+      return { text: r.text, isError: r.isError };
+    }
+    if (named) return { text: `${named.name} is a tool, not an action. To use it: action=execute, tool=${named.name}, args={...}. Check it's what the person asked for first.`, isError: true };
+    return { text: "action must be discover, execute, workflow or status. Start with action=discover and a few words of what you need (e.g. weather, web search, email).", isError: true };
   } catch (e) {
     return { text: `The gateway had a problem: ${(e as Error).message}`, isError: true };
   }
