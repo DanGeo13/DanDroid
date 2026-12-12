@@ -100,6 +100,36 @@ function WorkflowSupervision({ workflow, reload }: { workflow: Wf; reload: () =>
   );
 }
 
+type StandingGoal = { id: string; title: string; why: string; state: "ok" | "attention" | "rule"; detail: string; items?: string[] };
+const GOAL_WORD: Record<StandingGoal["state"], string> = { ok: "On track", attention: "Needs attention", rule: "Always kept" };
+
+/** DanDroid's own goals, set up from the start, each checked against what DanDroid records (standing-goals.ts). */
+function StandingGoals() {
+  const [report, setReport] = useState<{ goals: StandingGoal[]; attention: number } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => void api<{ goals: StandingGoal[]; attention: number }>("standing-goals").then(setReport).catch((e: Error) => setError(e.message)), []);
+  if (error) return <section class="section"><h2>DanDroid's goals</h2><p role="alert">{error}</p></section>;
+  if (!report) return null;
+  return (
+    <section class="section">
+      <h2>DanDroid's goals</h2>
+      <p class="muted">What everything DanDroid does is measured against. {report.attention ? `${report.attention} need${report.attention === 1 ? "s" : ""} attention.` : "All on track."}</p>
+      <ul class="standing-goals">
+        {report.goals.map((g) => (
+          <li key={g.id} class={`is-${g.state}`}>
+            <details>
+              <summary><span class="goal-state">{GOAL_WORD[g.state]}</span><strong>{g.title}</strong></summary>
+              <p class="muted">{g.why}</p>
+              <p>{g.detail}</p>
+              {g.items?.length ? <ul class="goal-items">{g.items.map((x) => <li key={x}>{x}</li>)}</ul> : null}
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function Goals({ onBack, openActivity, openAutomations }: { onBack: () => void; openActivity: () => void; openAutomations?: () => void }) {
   const [data, setData] = useState<Goals | null>(null);
   const [goal, setGoal] = useState("");
@@ -124,6 +154,7 @@ export function Goals({ onBack, openActivity, openAutomations }: { onBack: () =>
     <>
       <Header title="Goals" sub="Written once, then run by themselves" onBack={onBack} right={<span style={{ display: "flex", gap: "6px" }}>{openAutomations ? <button class="btn secondary small" onClick={openAutomations}>Automations</button> : null}<button class="btn secondary small" onClick={openActivity}>Activity</button></span>} />
       <div class="page plan-page">
+        <StandingGoals />
         <section class="section">
           <h2>New goal</h2>
           <textarea rows={3} value={goal} maxLength={500} onInput={(e) => setGoal((e.target as HTMLTextAreaElement).value)} placeholder="e.g. When I get a flight email, build a trip checklist" aria-label="Goal" />

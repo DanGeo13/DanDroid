@@ -742,3 +742,15 @@ html, body { overflow: hidden; }
 .bench-checks .is-bad span[aria-hidden] { color: var(--danger); font-weight: 700; }
 .bench-sample { display: block; margin-bottom: .5rem; }
 .bench-sample textarea { display: block; width: 100%; margin-top: .35rem; font: inherit; }
+
+/* Goals → DanDroid's goals (goals.tsx StandingGoals). */
+.standing-goals, .goal-items { list-style: none; margin: .4rem 0 0; padding: 0; }
+.standing-goals > li { border-top: 1px solid var(--panel2); }
+.standing-goals summary { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; padding: .3rem 0; cursor: pointer; }
+.standing-goals details[open] { padding-bottom: .6rem; }
+.standing-goals details p { margin: .3rem 0; }
+.goal-state { flex: none; min-width: 6.6rem; padding: .1rem .4rem; border-radius: .3rem; font-size: .8rem; font-weight: 700; text-align: center; }
+.is-ok .goal-state { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.is-attention .goal-state { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.is-rule .goal-state { color: var(--text); background: var(--panel2); }
+.goal-items li { padding: .2rem 0; font-size: .9rem; overflow-wrap: anywhere; }

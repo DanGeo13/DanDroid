@@ -117,6 +117,17 @@ the answer it gives, the bug it finds, and a regular expression it writes, match
 - These are phone-sized models. The scores show how each does on these tasks; they don't show it matches a cloud
   assistant.
 
+**Share results.** In Skills benchmark results, **Share results** saves every model's answers, scores and checks as one
+Markdown file in Download/DanDroid, then opens the share sheet with a short summary (`skillsReport()` in
+`skills-bench.ts`, `POST /api/skills-bench/share`). It contains the benchmark answers only: no settings, keys or
+writing sample.
+
+**DanDroid's own goals.** The Goals screen opens with DanDroid's goals (`engine/src/standing-goals.ts`,
+`GET /api/standing-goals`), set up from the start: never touch sign-in secrets, ask before anything that can't be taken
+back, no hidden paid AI use, errors fixed quickly, routines on time, repeating jobs as code, work on the phone where it
+can, team jobs to tested models, and new automations proving themselves first. Each is checked by plain code against
+what DanDroid already records, and shows On track, Needs attention (with what to fix) or Always kept (enforced by code).
+
 The manual steps below still work for one model at a time.
 
 1. On a test build with the matching engine and APK, open Settings → AI → On-phone specialists. Choose the existing **AIModels** folder. The grant applies to that folder. The app leaves its files in place.

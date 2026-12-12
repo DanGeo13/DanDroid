@@ -62,6 +62,7 @@ export function SkillsResults(props: { stamp: number; styleSample?: string; role
   const [sample, setSample] = useState(props.styleSample ?? "");
   const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sharedTo, setSharedTo] = useState("");
   const load = () => api<Summary>("skills-bench").then(setS).catch((e: Error) => setError(e.message));
   useEffect(() => void load(), [props.stamp]);
   useEffect(() => setSample(props.styleSample ?? ""), [props.styleSample]);
@@ -73,6 +74,19 @@ export function SkillsResults(props: { stamp: number; styleSample?: string; role
       await api("experts", { method: "PUT", body: { styleSample: sample } });
       setSaved(sample.trim() ? "Saved. The next benchmark checks writing against it." : "Cleared.");
       props.onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function share() {
+    setBusy(true);
+    setError("");
+    setSharedTo("");
+    try {
+      const r = await api<{ location: string | null; name: string; shared: boolean }>("skills-bench/share", { method: "POST" });
+      setSharedTo(r.location ? `Every answer is saved in ${r.location}. ${r.shared ? "Pick where to send the summary, then attach that file too." : "Attach that file wherever you want to send it."}` : `Saved as ${r.name}.`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -116,6 +130,10 @@ export function SkillsResults(props: { stamp: number; styleSample?: string; role
             })}
           </dl>
           <p class="help">Each job's score adds up the skills it needs, minus up to 30 points for slow answers. These are phone-sized models: the scores show how they do on these tasks, not that they match a cloud assistant.</p>
+          <div class="wizard-actions">
+            <button class="btn small" disabled={busy} onClick={() => void share()}>Share results</button>
+          </div>
+          {sharedTo ? <p class="help" role="status">{sharedTo}</p> : null}
           <h4 class="bench-heading">Each model</h4>
           <ul class="bench-models">
             {s.models.map((m) => (
