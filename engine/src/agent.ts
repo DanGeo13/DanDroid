@@ -1114,7 +1114,13 @@ function phoneSystem(bot: Bot): string {
  */
 export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096, exclude: string[] = []): Msg[] {
   const skipIds = new Set(exclude);
-  const all = messages(botId, undefined, 80).filter((m) => (m.role === "user" || m.role === "assistant") && m.text?.trim() && m.status !== "streaming" && m.status !== "error" && m.status !== "stopped" && !skipIds.has(m.id));
+  // Routine runs (and the answers to them) are left out: their long instructions crowd the phone model's small
+  // memory and it may act on them instead of on what the person just asked.
+  let inRoutine = false;
+  const all = messages(botId, undefined, 80).filter((m) => {
+    if (m.role === "user") inRoutine = String(m.source ?? "").startsWith("routine");
+    return !inRoutine && (m.role === "user" || m.role === "assistant") && m.text?.trim() && m.status !== "streaming" && m.status !== "error" && m.status !== "stopped" && !skipIds.has(m.id);
+  });
   // The newest user messages are this request (sent separately, with any call instructions).
   let skip = skipUserTurns;
   while (skip > 0 && all.length && all[all.length - 1].role === "user") (all.pop(), skip--);
@@ -1143,8 +1149,12 @@ export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096, e
  */
 /** What the phone model is told when it's the only AI allowed: no tools, no handing over, honest about limits. */
 /** With the gateway: the phone's AI can act, through one tool. */
-export const LOCAL_TOOL_RULES = "You're the only AI the person allows right now: a small model running on their phone. You can act through one tool, dandroid_gateway: use action=discover to find the tool you need (email, calendar, tasks, reminders, weather, web, memory, files, settings), then action=execute with its args, or action=workflow for several steps. Use it for actions and for anything live instead of guessing. Keep replies short. Changes may ask the person first; if a tool fails, say so plainly. Never make up facts, names, numbers or dates.";
+export const LOCAL_TOOL_RULES = "You're the only AI the person allows right now: a small model running on their phone. You CAN use the internet and DanDroid through one tool, dandroid_gateway: first action=discover with a few words (e.g. \"weather\", \"web search\", \"email\", \"calendar\", \"tasks\"), then action=execute with tool and args, or action=workflow for several steps. Use it for anything live (weather, news, prices, opening hours, email, calendar) instead of guessing or saying you can't. Only do what the person asked in their latest message. Keep replies short. Changes may ask the person first; if a tool fails or nothing fits, say so plainly. Never make up facts, names, numbers or dates.";
 export const LOCAL_ONLY_RULES = "You're the only AI the person allows right now: a small model running on their phone, with no tools and no internet. Answer directly and briefly from what you know and what's in this chat. If they need an action (calendar, email, messages, reminders, files) or live information (news, weather, prices, today's events), say plainly that you can't do that while phone-only mode is on, and that saying \"use online AI again\" turns it back on. Never make up facts, names, numbers or dates.";
+
+/** Tool calls a small model wrote out as text (<tool_call>…</tool_call>, <function=…>) are never shown as its answer. */
+export const stripToolMarkup = (text: string) =>
+  text.replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/gi, "").replace(/<function=[\s\S]*?(<\/function>|$)/gi, "").trim();
 
 /** About how many tokens a piece of text takes (a little on the high side, so the request always fits). */
 const tokensOf = (chars: number) => Math.ceil(chars / 3);
@@ -1219,9 +1229,11 @@ async function leanLocalTurn(bot: Bot, p: ProviderConfig, batch: Queued[], signa
       full += d;
       st.visible = true;
       emit("message.delta", { botId: bot.id, messageId: id, delta: d });
-    }, taskKind({ hasTools: false }), { bot: bot.name, turnId, source: batch[0]?.source === "routine" ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+    }, taskKind({ hasTools: false }), { bot: bot.name, turnId, source: String(batch[0]?.source ?? "").startsWith("routine") ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
     const calls = canUseTools ? (turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[]) : [];
     if (!calls.length || signal.aborted) break;
+    // Words streamed before a tool call (often the call itself, written out) aren't the answer: clear them.
+    if (full) emit("message.updated", { botId: bot.id, messageId: id, text: "", status: "streaming" });
     msgs.push({ role: "assistant", content: turn.blocks });
     const results: Block[] = [];
     for (const call of calls) {
@@ -1233,7 +1245,15 @@ async function leanLocalTurn(bot: Bot, p: ProviderConfig, batch: Queued[], signa
     }
     msgs.push({ role: "user", content: results });
   }
-  const text = (turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("") || full).trim();
+  const said = () => stripToolMarkup((turn.blocks.filter((b) => b.type === "text").map((b: any) => b.text).join("") || full));
+  let text = said();
+  // Nothing to say after using tools (small models sometimes stop there): one more try, tools off, asked plainly.
+  if (!text && !signal.aborted && msgs.length > fit.history.length + 1) {
+    msgs.push({ role: "user", content: [{ type: "text", text: "Now answer my last message in plain words, using the tool results above. If they didn't give the answer, say so." }] });
+    full = "";
+    turn = await modelTurn(p, p.defaultModel, fit.system, msgs, [], signal, (d: string) => (full += d), taskKind({ hasTools: false }), { bot: bot.name, turnId, source: "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+    text = said();
+  }
   if (!text) throw new Error("the phone's AI gave an empty answer");
   patchMessage(bot.id, id, { text, status: "done" });
   emit("message.updated", { botId: bot.id, messageId: id, text, status: "done" });

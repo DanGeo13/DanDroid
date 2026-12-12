@@ -52,6 +52,7 @@ import * as placeReminders from "../place-reminders.ts";
 import { howText, lastPlaces, placeAhead } from "../ahead.ts";
 import { calendarConflict, duplicateSummary, readCalendarDay } from "../intelligence/calendar.ts";
 import { localAnswer } from "../intelligence/routines.ts";
+import { forecast } from "../forecast.ts";
 import { localParts } from "../time.ts";
 import fs from "node:fs";
 import { describe as describeFile, filePath, getFile, readText } from "../files.ts";
@@ -101,6 +102,8 @@ const builtins: Tool[] = [
     spec: { name: "web_search", description: "Search the web. Returns titles, links and snippets.", inputSchema: obj({ query: str("What to search for") }, ["query"]) },
     run: (_c, i) => webSearch(i.query),
   },
+  { group: "web", spec: { name: "weather_forecast", description: "Weather forecast for a day (today, tomorrow, a weekday or a date up to 7 days ahead): conditions, low and high °C, rain chance, wind, UV. Uses the internet (Open-Meteo). Leave place empty for home.", inputSchema: obj({ place: str("Suburb, town or saved place (empty = home)"), day: str("today, tomorrow, a weekday or YYYY-MM-DD (default today)") }) },
+    run: async (_ctx, input) => (await forecast({ place: input.place, day: input.day })).text },
   {
     group: "web",
     spec: {

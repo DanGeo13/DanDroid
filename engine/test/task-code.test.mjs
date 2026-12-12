@@ -336,3 +336,21 @@ test("phone-only requests always fit the phone model's memory, even with a huge 
   const huge = m.fitLocalRequest({ persona: "", name: "Main", playbook: "", core: "", clock: "", history: [], prompt: "x".repeat(60_000), ctx: 4096 });
   assert.match(huge.prompt, /too long for the phone's AI/);
 });
+
+test("the phone's AI: routine runs stay out of its memory, written-out tool calls are never shown, days read right", () => {
+  const bot = m.createBot({ name: "Phoney" });
+  m.addMessage(bot.id, { role: "user", text: "hi", source: "you" });
+  m.addMessage(bot.id, { role: "assistant", text: "Hello!" });
+  m.addMessage(bot.id, { role: "user", text: "In connected work Gmail only, find messages from notifications… (This is your routine)", source: "routine: File new notifications" });
+  m.addMessage(bot.id, { role: "assistant", text: "Filed 3 messages." });
+  m.addMessage(bot.id, { role: "user", text: "what is the weather tomorrow", source: "you" });
+  const h = m.phoneHistory(bot.id, 1);
+  assert.deepEqual(h.map((x) => x.content.at(-1).text), ["hi", "Hello!"], "the routine and its answer are left out; the new question is sent separately");
+  assert.equal(m.stripToolMarkup("<tool_call>\n<function=dandroid_gateway>\n<parameter=action>\nroutine_run_now\n</parameter>\n</function>\n</tool_call>"), "");
+  assert.equal(m.stripToolMarkup("Sure. <tool_call><function=x>"), "Sure.");
+  const sat = new Date("2026-12-12T02:00:00Z");
+  assert.notEqual(m.dayFor("tomorrow", sat), m.dayFor("today", sat));
+  assert.match(m.dayFor("monday", sat), /^\d{4}-\d{2}-\d{2}$/);
+  assert.throws(() => m.dayFor("someday", sat), /today, tomorrow/);
+  assert.equal(m.describeCode(61), "showers");
+});
