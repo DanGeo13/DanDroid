@@ -20,6 +20,7 @@ import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
 import { Improve } from "./improve.tsx";
 const Jobs = lazyScreen(() => import("./jobs.tsx").then((m) => m.Jobs));
+const Tasks = lazyScreen(() => import("./tasks.tsx").then((m) => m.Tasks));
 import { CallScreen } from "./call.tsx";
 import { ReplyDesk } from "./reply.tsx";
 import { ArrangeTime } from "./arrange.tsx";
@@ -199,6 +200,7 @@ function Home({ poll }: { poll: boolean }) {
   const [onboarding, setOnboarding] = useState(false);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [pendingReplies, setPendingReplies] = useState(0);
+  const [tasksNeedYou, setTasksNeedYou] = useState(0);
   /** Carries text (e.g. a shared response) into a bot's chat, ready to review before sending. */
   const openBot = (botId: string, text: string) => {
     setInitial({ botId, text });
@@ -229,6 +231,7 @@ function Home({ poll }: { poll: boolean }) {
     setCards(s.cards);
     setUnreadAlerts(s.unreadAlerts);
     setPendingReplies(s.pendingReplies ?? 0);
+    setTasksNeedYou(s.tasksNeedYou ?? 0);
     setVoiceOk(Boolean(s.nativeBridge) && !poll);
     if (!s.onboardingDone && !poll) setOnboarding(true);
     return s;
@@ -268,6 +271,7 @@ function Home({ poll }: { poll: boolean }) {
         if (e.type === "alerts.read") setUnreadAlerts(e.unread ?? 0);
         if (["message", "message.updated", "settings.changed"].includes(e.type)) softRefresh();
         if (e.type === "reply-desk") setPendingReplies(e.pending ?? 0);
+        if (e.type === "todos") (setTasksNeedYou(e.count ?? 0), window.dispatchEvent(new Event("dandroid-todos")));
       }, s.seq, poll);
     });
     // Notification taps open the right chat: the shell calls window.mausdroidOpen(botId).
@@ -609,12 +613,14 @@ function Home({ poll }: { poll: boolean }) {
           <MemoryScreen onBack={goBack} />
         ) : view.kind === "usage" ? (
           <Usage onBack={goBack} />
+        ) : view.kind === "tasks" ? (
+          <Tasks onBack={goBack} openChat={(id) => setView({ kind: "chat", botId: id })} openReply={(id) => setView({ kind: "replydesk", id })} />
         ) : view.kind === "jobs" ? (
           <Jobs onBack={goBack} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
           <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
         ) : view.kind === "more" ? (
-          <MoreScreen key={view.search ? "search" : "more"} ctx={navCtx} bots={bots} open={openFeature} openBot={(id) => setView({ kind: "chat", botId: id })} onBack={goBack} focusSearch={view.search} badges={{ "reply-desk": pendingReplies, notifications: unreadAlerts, approvals: cards.length }} />
+          <MoreScreen key={view.search ? "search" : "more"} ctx={navCtx} bots={bots} open={openFeature} openBot={(id) => setView({ kind: "chat", botId: id })} onBack={goBack} focusSearch={view.search} badges={{ tasks: tasksNeedYou, "reply-desk": pendingReplies, notifications: unreadAlerts, approvals: cards.length }} />
         ) : view.kind === "settings" ? (
           <Settings tab={view.tab} setTab={(tab) => replaceView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} openMain={() => { const m = mainOf(bots); if (m) setView({ kind: "chat", botId: m.id }); }} />
         ) : (

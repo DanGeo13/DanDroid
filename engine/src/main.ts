@@ -92,6 +92,7 @@ async function main() {
   await step("scheduler", () => startScheduler());
   await step("work list", async () => (await import("./work-list.ts")).startWorkList());
   await step("helpers", async () => (await import("./helpers.ts")).startHelpers());
+  await step("tasks", async () => (await import("./todos.ts")).startTodos());
   // Repeating jobs the AI already does well become saved code (once, a few minutes after start-up, one at a time).
   setTimeout(() => void import("./routine-scripts.ts").then((m) => m.catchUpScripts()).catch(() => {}), 3 * 60_000).unref?.();
   const { startWeather } = await import("./weather.ts");
