@@ -75,8 +75,8 @@ export function view(t: WorkTask) {
 export const listTasks = (limit = 50) => tasks.get().slice(-limit).reverse().map(view);
 
 /** Gives a bot a task. A repeat of the same request (same key, or same bot and words still waiting) returns the first. */
-export function assignTask(input: { botId: string; request: string; key?: string; from?: string; byBot?: string }) {
-  if (!workListOn()) throw new Error('The work list is off. Turn on "Work list" in Settings → Features first.');
+export function assignTask(input: { botId: string; request: string; key?: string; from?: string; byBot?: string; /** A helper's job (helpers.ts): works without the Work list switch. */ internal?: boolean }) {
+  if (!workListOn() && !input.internal) throw new Error('The work list is off. Turn on "Work list" in Settings → Features first.');
   const bot = getBot(input.botId);
   if (!bot) throw new Error("Choose one of your bots.");
   const request = String(input.request ?? "").trim();
@@ -139,8 +139,23 @@ export function runAgain(id: string) {
   return assignTask({ botId: t.botId, request: t.request, from: t.id });
 }
 
+const finishListeners: ((t: WorkTask) => void)[] = [];
+/** Called after a task finishes (done, failed, stopped or interrupted). */
+export function onTaskFinish(fn: (t: WorkTask) => void) {
+  finishListeners.push(fn);
+}
+
 function finish(id: string, status: TaskStatus, result: string) {
   const t = patch(id, { status, endedAt: now(), result: clip(result, 8000) });
+  if (t) queueMicrotask(() => {
+    for (const fn of finishListeners) {
+      try {
+        fn(t);
+      } catch {
+        /* a listener never breaks the task record */
+      }
+    }
+  });
   // A stopped or interrupted request stays in the chat, marked so no AI later takes it as something to do now.
   if (t?.msgId && (status === "stopped" || status === "interrupted")) patchMessage(t.botId, t.msgId, { status: "stopped" });
   // A handed-over task reports back to the bot that gave it: a note in its chat, read on its next turn (no new turn).

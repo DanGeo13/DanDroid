@@ -9,7 +9,7 @@ test("tools, Maus editing bots without blocking + undo, Improver admin acting im
   const scripts = new Map(); // bot persona marker -> queue of replies
   const m = await fakeModel((body) => {
     const sys = JSON.stringify(body.messages?.[0] ?? "");
-    const key = /You are Maus/.test(sys) ? "maus" : /self-improvement bot/.test(sys) ? "improver" : "other";
+    const key = /You are (Maus|Main)/.test(sys) ? "maus" : /self-improvement bot/.test(sys) ? "improver" : "other";
     const last = body.messages.at(-1);
     const q = scripts.get(key) ?? [];
     if (last.role === "tool" || last.role === "user") return q.shift() ?? { text: "Done." };
@@ -20,7 +20,7 @@ test("tools, Maus editing bots without blocking + undo, Improver admin acting im
     await useModel(e, m.url);
     await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
     const st = (await e.call("/api/state")).data;
-    const maus = st.bots.find((b) => b.name === "Maus");
+    const maus = st.bots.find((b) => b.name === "Main");
     const researcher = st.bots.find((b) => b.name === "Researcher");
     const imp = st.bots.find((b) => b.name === "Improver");
     await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake" });
@@ -59,7 +59,7 @@ test("tools, Maus editing bots without blocking + undo, Improver admin acting im
     assert.match(edit.tool.result, /model: null → "fast-model"|model: null → fast-model/);
     assert.equal((await e.call("/api/cards")).data.filter((c) => c.botId === maus.id).length, 0, "no approval card");
     const changes = (await e.call("/api/bot-changes")).data;
-    assert.equal(changes[0].by, "Maus");
+    assert.equal(changes[0].by, "Main");
     assert.deepEqual(Object.keys(changes[0].after).sort(), ["model", "persona"]);
 
     // Undo puts it back.

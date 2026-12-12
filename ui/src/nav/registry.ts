@@ -103,6 +103,7 @@ export interface Feature {
 
 /** Settings pages, in the order the Settings screen shows them (must match SETTINGS_TABS in settings.tsx). */
 export const SETTINGS_PAGES: { tab: string; id: string; description: string; icon: IconKey; keywords: string[]; needs?: string[]; category?: CategoryId }[] = [
+  { tab: "Overview", id: "settings-overview", description: "What DanDroid looks after for you, and the few things that need you", icon: "gear", keywords: ["settings", "overview", "preferences", "options", "change a setting"] },
   { tab: "AI", id: "settings-ai", description: "Sign in to Claude or ChatGPT, the free on-phone AI, backups and optional features", icon: "spark", keywords: ["sign in", "login", "claude", "chatgpt", "model", "brain", "free", "on-phone", "decision", "decisions", "optional features", "switches", "options", "check-ins", "swipe", "save ai use"] },
   { tab: "Voice & assistant", id: "settings-voice", description: "Voices, speech, calls and the phone's assistant button", icon: "mic", keywords: ["voice", "speech", "speak", "listen", "assistant", "calls", "hands-free"] },
   { tab: "Appearance", id: "settings-appearance", description: "Text size and light or dark", icon: "doc", keywords: ["text size", "bigger", "font", "zoom", "dark", "light", "theme", "look"] },
@@ -145,7 +146,7 @@ export const FEATURES: Feature[] = [
   // ---- Automations ----
   { id: "automations", name: "Automations", description: "What DanDroid does by itself, and suggestions", category: "automations", icon: "spark", route: { kind: "automations" }, owns: ["automations"], parent: "more", links: ["automations"], keywords: ["automatic", "check-ins", "guard rails", "suggested"], pinnable: true },
   { id: "goals", name: "Goals", description: "Describe a goal once; it becomes a workflow that runs by itself", category: "automations", icon: "spark", route: { kind: "goals" }, owns: ["goals"], parent: "more", links: ["goals:"], keywords: ["goals", "workflows", "when this happens", "trigger"], pinnable: true },
-  { id: "activity", name: "Activity", description: "What your workflows did", category: "automations", icon: "clock", route: { kind: "activity" }, owns: ["activity"], parent: "goals", keywords: ["activity", "log", "history", "runs"] },
+  { id: "activity", name: "What I did", description: "Everything DanDroid did, who started it, and how it went", category: "automations", icon: "clock", route: { kind: "activity" }, owns: ["activity"], parent: "goals", keywords: ["activity", "log", "history", "runs", "what did you do", "process log", "failures"] },
   { id: "jobs", name: "Work list", description: "Jobs your bots are working on, and repeating tasks", category: "automations", icon: "check", route: { kind: "jobs" }, owns: ["jobs"], parent: "more", links: ["jobs:"], keywords: ["jobs", "tasks", "work list", "to do", "assign", "repeating"], pinnable: true },
   { id: "improvements", name: "Improvements", description: "Ask for changes to DanDroid and follow them", category: "automations", icon: "wrench", route: { kind: "improve" }, owns: ["improve"], parent: "more", links: ["improve:"], keywords: ["improve", "feature request", "fix", "update", "change dandroid"], pinnable: true, bots: ["Improver"] },
 
@@ -154,7 +155,7 @@ export const FEATURES: Feature[] = [
   { id: "usage", name: "Usage", description: "AI use and limits", category: "saved", icon: "chart", route: { kind: "usage" }, owns: ["usage"], parent: "more", keywords: ["usage", "tokens", "limits", "cost", "credits"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
 
   // ---- Settings (one entry per settings page) ----
-  ...SETTINGS_PAGES.map((p): Feature => ({ id: p.id, name: p.tab === "Memory" ? "Memory settings" : p.tab, description: p.description, category: p.category ?? "settings", icon: p.icon, route: { kind: "settings", tab: p.tab }, owns: [], tab: p.tab, parent: "more", keywords: ["settings", ...p.keywords], needs: p.needs, pinnable: true })),
+  ...SETTINGS_PAGES.map((p): Feature => ({ id: p.id, name: p.tab === "Memory" ? "Memory settings" : p.tab === "Overview" ? "Settings" : p.tab, description: p.description, category: p.category ?? "settings", icon: p.icon, route: { kind: "settings", tab: p.tab }, owns: [], tab: p.tab, parent: "more", keywords: ["settings", ...p.keywords], needs: p.needs, pinnable: true })),
 ];
 
 const byId = new Map(FEATURES.map((f) => [f.id, f]));
@@ -194,7 +195,7 @@ export function parseLink(link: string): Route | null {
   if (link.startsWith("feature:")) return feature(link.slice(8))?.route ?? null;
   if (link.startsWith("settings:")) {
     const want = link.slice(9);
-    return { kind: "settings", tab: SETTINGS_PAGES.find((p) => settingsSlug(p.tab) === want || p.id === want)?.tab ?? "AI" };
+    return { kind: "settings", tab: SETTINGS_PAGES.find((p) => settingsSlug(p.tab) === want || p.id === want)?.tab ?? "Overview" };
   }
   if (link.startsWith("briefing:")) return { kind: "briefing", id: arg("briefing:") };
   if (link.startsWith("audio:")) return { kind: "briefing", audioId: arg("audio:") };

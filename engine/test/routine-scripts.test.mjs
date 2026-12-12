@@ -261,7 +261,7 @@ test("the helpers only read and notify: no sending, and only GET fetches", async
   const bot = m.createBot({ name: "Scripty" });
   const rt = m.createRoutine({ botId: bot.id, title: "T", prompt: "p", schedule: { kind: "daily", time: "03:00" } });
   const names = Object.keys(m.makeHelpers(rt)).sort();
-  assert.deepEqual(names, ["calendarBusy", "calendarList", "describeFile", "fetchJson", "fetchText", "fmtLong", "localParts", "notify", "now", "readFile"]);
+  assert.deepEqual(names, ["calendarBusy", "calendarList", "describeFile", "fetchJson", "fetchText", "fmtLong", "loadState", "localParts", "notify", "now", "readFile", "saveState"]);
   assert.ok(!names.some((n) => /send|post|pay|delete|email|message|setting|write|create/i.test(n)));
   const out = await m.runSandboxed('const p = await localParts("2026-03-04T10:15:00"); await notify("Direct", "check"); return p.ymd + " " + typeof (await now());', m.makeHelpers(rt));
   assert.equal(out, "2026-03-04 string");

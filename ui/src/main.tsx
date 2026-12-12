@@ -6,7 +6,6 @@ import { applyActivity, type Task } from "./activity.tsx";
 import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
 import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconInbox, IconLink, IconPlus, IconRing, IconSearch, IconSpark } from "./icons.tsx";
-import { ActivityLog, Goals } from "./goals.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { useFlag } from "./flags.ts";
 // Loaded the first time they're opened (their own small files), so the app starts no slower.
@@ -14,6 +13,8 @@ const Automations = lazyScreen(() => import("./automations.tsx").then((m) => m.A
 const Approvals = lazyScreen(() => import("./approvals.tsx").then((m) => m.Approvals));
 const MemoryScreen = lazyScreen(() => import("./memory-screen.tsx").then((m) => m.MemoryScreen));
 const Usage = lazyScreen(() => import("./usage.tsx").then((m) => m.Usage));
+const Goals = lazyScreen(() => import("./goals.tsx").then((m) => m.Goals));
+const ActivityLog = lazyScreen(() => import("./goals.tsx").then((m) => m.ActivityLog));
 import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
@@ -43,6 +44,20 @@ function when(iso?: string) {
   if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   if (Date.now() - d.getTime() < 6 * 86400_000) return d.toLocaleDateString([], { weekday: "short" });
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+/** The everyday assistant: the bot named Main (old name Maus), else the pinned one, else the first. */
+export function mainOf(bots: Bot[]): Bot | undefined {
+  const own = bots.filter((b) => !b.helper && !b.hidden);
+  const named = (n: string) => own.find((b) => b.name.trim().toLowerCase() === n);
+  return named("main") ?? named("maus") ?? own.find((b) => b.pinned) ?? own[0];
+}
+
+/** When a helper closes, in a few words. */
+function closesText(h: NonNullable<Bot["helper"]>) {
+  if (h.closeWhen === "done") return "closes when done";
+  if (h.closeWhen === "chat") return "closes with this chat";
+  return `closes ${new Date(h.closeAt).toLocaleDateString([], { day: "numeric", month: "short" })}`;
 }
 
 /** Every screen, from the navigation registry (nav/registry.ts). */
@@ -189,7 +204,9 @@ function Home({ poll }: { poll: boolean }) {
     setInitial({ botId, text });
     setView({ kind: "chat", botId });
   };
-  const [query, setQuery] = useState("");
+  /** Earlier chats with Main, newest first (bots/:id/archives). */
+  const [chats, setChats] = useState<{ id: string; title: string; lastAt: string; count: number }[]>([]);
+  const [allChats, setAllChats] = useState(false);
   const [voiceOk, setVoiceOk] = useState(false);
   // Location indicator: who is using location right now (or just did).
   const [loc, setLoc] = useState<{ state: "active" | "done"; requester: string; outcome?: string } | null>(null);
@@ -328,7 +345,54 @@ function Home({ poll }: { poll: boolean }) {
     [bots],
   );
   const current = view.kind === "chat" ? bots.find((b) => b.id === view.botId) : undefined;
-  const shown = sorted.filter((b) => !query.trim() || `${b.name} ${b.persona}`.toLowerCase().includes(query.trim().toLowerCase()));
+  // Main (the one everyday assistant), its helpers (short-lived, close by themselves) and any other bots, tucked away.
+  const main = useMemo(() => mainOf(bots), [bots]);
+  const helperBots = sorted.filter((b) => b.helper);
+  const otherBots = sorted.filter((b) => !b.helper && b.id !== main?.id);
+  const loadChats = () => (main ? api(`bots/${main.id}/archives`).then(setChats).catch(() => {}) : Promise.resolve());
+  useEffect(() => void loadChats(), [main?.id, main?.lastMessageAt]);
+  /** Starts a fresh chat with Main; the current one goes into Earlier chats. */
+  const newChat = async () => {
+    if (!main) return;
+    try {
+      await api(`bots/${main.id}/archive`, { body: {} });
+      await loadChats();
+      if (view.kind === "chat" && view.botId === main.id) void loadMsgs(main.id);
+      else setView({ kind: "chat", botId: main.id });
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+  /** Carries on an earlier chat (the current one is kept in the list). */
+  const reopen = async (chatId: string) => {
+    if (!main) return;
+    try {
+      await api(`bots/${main.id}/archives/${chatId}/reopen`, { body: {} });
+      await loadChats();
+      if (view.kind === "chat" && view.botId === main.id) void loadMsgs(main.id);
+      else setView({ kind: "chat", botId: main.id });
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+  const botRow = (b: Bot, preview?: string) => (
+    <button class={`row ${current?.id === b.id ? "active" : ""}`} onClick={() => setView({ kind: "chat", botId: b.id })}>
+      <Avatar bot={b} live={b.busy} />
+      <div class="meta">
+        <div class="top">
+          <span class="name">{b.name}</span>
+          <span class="time">{when(b.last?.at ?? b.lastMessageAt)}</span>
+        </div>
+        <div class="top">
+          <span class={`preview ${b.busy ? "working" : ""}`} style={{ flex: 1 }}>
+            {b.busy ? "working…" : preview ?? (b.last ? `${b.last.role === "user" ? "You: " : ""}${plainPreview(b.last.text)}` : aboutBot(b.persona))}
+          </span>
+          {cards.some((c) => c.botId === b.id) ? <span class="badge">!</span> : b.unread ? <span class="badge">{b.unread}</span> : null}
+        </div>
+      </div>
+      <span class="chev"><IconArrow /></span>
+    </button>
+  );
 
   const navCtx: NavContext = { flag: (name) => (name === "ui.nebula" ? newScreens : false), remote: poll };
   /** Opens a registered feature at its canonical screen. */
@@ -344,7 +408,7 @@ function Home({ poll }: { poll: boolean }) {
   };
   /** The bottom bar: tapping the tab you're on does nothing; Talk calls your pinned bot. */
   const goPrimary = (f: Feature) => {
-    if (f.id === "talk") return setView({ kind: "call", botId: (bots.find((b) => b.pinned) ?? bots[0])?.id });
+    if (f.id === "talk") return setView({ kind: "call", botId: (mainOf(bots) ?? bots[0])?.id });
     if (!f.route || f.route.kind === view.kind) return;
     // Between Today, Saved and More the tab swaps in place, so Back from any of them goes Home (like Android apps).
     if (f.route.kind !== "list" && TAB_HOMES.has(view.kind)) replaceView(f.route, true);
@@ -374,7 +438,7 @@ function Home({ poll }: { poll: boolean }) {
           ))}
           {shared.text ? <span class="file-chip"><IconLink /> <span class="fname">{shared.text}</span></span> : null}
         </div>
-        {sorted.map((b) => (
+        {sorted.filter((b) => !b.helper).map((b) => (
           <button
             class="row"
             onClick={() => {
@@ -431,48 +495,52 @@ function Home({ poll }: { poll: boolean }) {
           openReply={(id) => setView({ kind: "replydesk", id })}
           openAlerts={() => setView({ kind: "alerts" })}
         />
-        {sorted.length > 6 || query ? (
-          <div class="search">
-            <IconSearch />
-            <input value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} placeholder="Search bots" aria-label="Search bots" />
-          </div>
-        ) : null}
         <div class="list">
           <div class="list-head">
-            <span>Your bots</span>
-            <button class="btn small" onClick={() => setView({ kind: "edit", botId: null })}>
-              <IconPlus /> New bot
-            </button>
+            <span>Chats</span>
+            {main ? (
+              <button class="btn small" onClick={() => void newChat()}>
+                <IconPlus /> New chat
+              </button>
+            ) : null}
           </div>
-          {[
-            [shown.some((b) => !b.pinned) ? "Pinned" : "", shown.filter((b) => b.pinned)],
-            [shown.some((b) => b.pinned) ? "Others" : "", shown.filter((b) => !b.pinned)],
-          ].map(([label, list]) =>
-            (list as Bot[]).length ? (
-              <>
-                {label ? <div class="list-label">{label as string}</div> : null}
-                {(list as Bot[]).map((b) => (
-                  <button class={`row ${current?.id === b.id ? "active" : ""}`} onClick={() => setView({ kind: "chat", botId: b.id })}>
-                    <Avatar bot={b} live={b.busy} />
-                    <div class="meta">
-                      <div class="top">
-                        <span class="name">{b.name}</span>
-                        <span class="time">{when(b.last?.at ?? b.lastMessageAt)}</span>
-                      </div>
-                      <div class="top">
-                        <span class={`preview ${b.busy ? "working" : ""}`} style={{ flex: 1 }}>
-                          {b.busy ? "working…" : b.last ? `${b.last.role === "user" ? "You: " : ""}${plainPreview(b.last.text)}` : aboutBot(b.persona)}
-                        </span>
-                        {cards.some((c) => c.botId === b.id) ? <span class="badge">!</span> : b.unread ? <span class="badge">{b.unread}</span> : null}
-                      </div>
+          {main ? botRow(main) : null}
+          {chats.length ? (
+            <>
+              <div class="list-label">Earlier chats</div>
+              {chats.slice(0, allChats ? chats.length : 6).map((c) => (
+                <button class="row chat-row" key={c.id} onClick={() => void reopen(c.id)}>
+                  <div class="meta">
+                    <div class="top">
+                      <span class="name">{c.title}</span>
+                      <span class="time">{when(c.lastAt)}</span>
                     </div>
-                    <span class="chev"><IconArrow /></span>
-                  </button>
-                ))}
-              </>
-            ) : null,
-          )}
-          {!shown.length ? <div class="empty">No bots match “{query}”.</div> : null}
+                  </div>
+                  <span class="chev"><IconArrow /></span>
+                </button>
+              ))}
+              {chats.length > 6 && !allChats ? (
+                <button class="list-more" onClick={() => setAllChats(true)}>
+                  Show all {chats.length} chats
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {helperBots.length ? (
+            <>
+              <div class="list-label">Helpers at work</div>
+              {helperBots.map((b) => botRow(b, `${b.helper!.job} · ${closesText(b.helper!)}`))}
+            </>
+          ) : null}
+          <details class="other-bots">
+            <summary class="list-label">Other bots{otherBots.length ? ` (${otherBots.length})` : ""}</summary>
+            {otherBots.map((b) => botRow(b))}
+            <div class="other-bots-foot">
+              <button class="btn secondary small" onClick={() => setView({ kind: "edit", botId: null })}>
+                <IconPlus /> New bot
+              </button>
+            </div>
+          </details>
         </div>
         </div>
         <PrimaryNav route={view} go={goPrimary} badges={{ more: pendingReplies }} />
@@ -494,6 +562,7 @@ function Home({ poll }: { poll: boolean }) {
             onCall={() => setView({ kind: "call", botId: current.id })}
             initial={initial?.botId === current.id ? initial : undefined}
             openBot={openBot}
+            onNewChat={current.id === main?.id ? () => void newChat() : undefined}
           />
         ) : view.kind === "edit" ? (
           <BotEditor
@@ -547,7 +616,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "more" ? (
           <MoreScreen key={view.search ? "search" : "more"} ctx={navCtx} bots={bots} open={openFeature} openBot={(id) => setView({ kind: "chat", botId: id })} onBack={goBack} focusSearch={view.search} badges={{ "reply-desk": pendingReplies, notifications: unreadAlerts, approvals: cards.length }} />
         ) : view.kind === "settings" ? (
-          <Settings tab={view.tab} setTab={(tab) => replaceView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} />
+          <Settings tab={view.tab} setTab={(tab) => replaceView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} openMain={() => { const m = mainOf(bots); if (m) setView({ kind: "chat", botId: m.id }); }} />
         ) : (
           <div class="signpane">
             <div class="sign">
@@ -555,8 +624,8 @@ function Home({ poll }: { poll: boolean }) {
                 <IconBack />
               </span>
               <span>
-                Choose a bot
-                <small>Your bots and what needs you are on the left.</small>
+                Choose a chat
+                <small>Main, your earlier chats and what needs you are on the left.</small>
               </span>
             </div>
           </div>

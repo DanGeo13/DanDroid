@@ -238,6 +238,78 @@ export function Goals({ onBack, openActivity, openAutomations }: { onBack: () =>
 
 type Activity = { audit: { id: string; time: string; goalId: string; step: string; tool: string; input: string; output: string; approvedBy: string; prediction?: { expectedState: string; recovery: string }; verification?: string }[]; facts: { id: string; category: string; text: string }[]; summaries: { id: string; text: string }[] };
 
+type LogEntry = { id: string; at: string; who: "you" | "dandroid" | "routine"; by: string; what: string; why: string; tools: string[]; outcome: "done" | "failed" | "stopped" | "waiting" | "skipped"; detail?: string; ms?: number };
+type ProcessLog = { entries: LogEntry[]; counts: Record<LogEntry["who"], number>; failures: number };
+const WHO: Record<LogEntry["who"], string> = { you: "You asked", dandroid: "On its own", routine: "Routine" };
+const RESULT: Record<LogEntry["outcome"], string> = { done: "Done", failed: "Failed", stopped: "Stopped", waiting: "Waiting on you", skipped: "Skipped" };
+
+/** "What I did": one record of everything, newest first — who started it, why, the tools, and how it went. */
+function WhatIDid() {
+  const [days, setDays] = useState(7);
+  const [who, setWho] = useState<"all" | LogEntry["who"]>("all");
+  const [log, setLog] = useState<ProcessLog | null>(null);
+  const [limit, setLimit] = useState(30);
+  const [sharing, setSharing] = useState(false);
+  useEffect(() => void api<ProcessLog>(`process-log?days=${days}`).then(setLog).catch(() => setLog({ entries: [], counts: { you: 0, dandroid: 0, routine: 0 }, failures: 0 })), [days]);
+  const share = () => {
+    setSharing(true);
+    api<{ location: string | null; shared: boolean }>("process-log/share", { body: { days } })
+      .then((r) => toast(r.location ? `Saved to ${r.location}` : "Saved"))
+      .catch(fail)
+      .finally(() => setSharing(false));
+  };
+  const shown = (log?.entries ?? []).filter((e) => who === "all" || e.who === who);
+  const time = (t: string) => new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return (
+    <section class="section">
+      <div class="log-head">
+        <h2>Actions</h2>
+        <button class="btn secondary small" onClick={share} disabled={sharing || !log?.entries.length}>
+          {sharing ? "Saving…" : "Share"}
+        </button>
+      </div>
+      {log ? (
+        <p class="help">
+          Last {days} days: you asked {log.counts.you}, on its own {log.counts.dandroid}, routines {log.counts.routine}
+          {log.failures ? `, ${log.failures} failed` : ""}.
+        </p>
+      ) : null}
+      <div class="seg log-filter" role="group" aria-label="Show">
+        {(["all", "you", "dandroid", "routine"] as const).map((k) => (
+          <button class={who === k ? "on" : undefined} aria-pressed={who === k} onClick={() => (setWho(k), setLimit(30))}>
+            {k === "all" ? "All" : WHO[k]}
+          </button>
+        ))}
+      </div>
+      {!log ? <p class="muted" role="status">Loading…</p> : !shown.length ? <p class="muted">Nothing in the last {days} days.</p> : null}
+      {shown.slice(0, limit).map((e) => (
+        <div class={`log-line${e.outcome === "failed" ? " failed" : ""}`} key={e.id}>
+          <div class="log-top">
+            <strong>{e.what}</strong>
+            <span class="log-result">{RESULT[e.outcome]}</span>
+          </div>
+          <small>
+            {time(e.at)} · {WHO[e.who]}
+            {e.by && e.who !== "you" ? ` · ${e.by}` : ""}
+            {e.tools.length ? ` · ${e.tools.join(", ")}` : ""}
+          </small>
+          {e.why && e.why !== "You asked in chat" ? <small>Why: {e.why}</small> : null}
+          {e.detail ? <small>{e.detail}</small> : null}
+        </div>
+      ))}
+      {shown.length > limit ? (
+        <button class="list-more" onClick={() => setLimit(limit + 50)}>
+          Show more ({shown.length - limit})
+        </button>
+      ) : log && days < 30 ? (
+        <button class="list-more" onClick={() => setDays(30)}>
+          Show the last 30 days
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
 export function ActivityLog({ onBack }: { onBack: () => void }) {
   const [data, setData] = useState<Activity | null>(null);
   const load = () => void api<Activity>("activity").then(setData).catch(() => {});
@@ -246,12 +318,13 @@ export function ActivityLog({ onBack }: { onBack: () => void }) {
   const when = (t: string) => new Date(t).toLocaleString();
   return (
     <>
-      <Header title="Activity" sub="Everything workflows did, and what DanDroid remembers" onBack={onBack} />
+      <Header title="What I did" sub="Who started each thing, and how it went" onBack={onBack} />
       <div class="page plan-page">
+        <WhatIDid />
         {!data ? <p class="muted" role="status">Loading…</p> : (
           <>
             <section class="section">
-              <h2>Actions</h2>
+              <h2>Workflow steps</h2>
               {!data.audit.length ? <p class="muted">Nothing yet.</p> : null}
               {data.audit.map((a) => (
                 <div class="payday-line" key={a.id}>
@@ -267,7 +340,7 @@ export function ActivityLog({ onBack }: { onBack: () => void }) {
             </section>
             <section class="section">
               <h2>Remembered facts</h2>
-              {!data.facts.length ? <p class="muted">None. Tell Maus a fact ("Sam is vegetarian") and it remembers it.</p> : null}
+              {!data.facts.length ? <p class="muted">None. Tell Main a fact ("Sam is vegetarian") and it remembers it.</p> : null}
               {data.facts.map((f) => (
                 <div class="payday-line" key={f.id}>
                   <div><strong>{f.text}</strong><small>{f.category}</small></div>

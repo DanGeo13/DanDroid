@@ -56,14 +56,14 @@ test("playbook: import, followed by the main assistant, reference lookups, corre
   let mausScript = [];
   const m = await fakeModel((body) => {
     const sys = JSON.stringify(body.messages?.[0] ?? "");
-    if (/You are Maus/.test(sys)) return mausScript.shift() ?? { text: "ok" };
+    if (/You are (Maus|Main)/.test(sys)) return mausScript.shift() ?? { text: "ok" };
     return { text: "ok" };
   });
   const e = await startEngine();
   try {
     await useModel(e, m.url);
     const bots = (await e.call("/api/state")).data.bots;
-    const maus = bots.find((b) => b.name === "Maus");
+    const maus = bots.find((b) => b.name === "Main");
     const researcher = bots.find((b) => b.name === "Researcher");
     const memoryBefore = (await e.call("/api/memory/about-me")).data;
 
@@ -82,11 +82,11 @@ test("playbook: import, followed by the main assistant, reference lookups, corre
     mausScript = [{ text: "hi" }];
     await e.call(`/api/bots/${maus.id}/messages`, "POST", { text: "hello" });
     await e.call(`/api/bots/${researcher.id}/messages`, "POST", { text: "hello" });
-    const mausReq = await e.until(async () => m.seen.find((b) => /You are Maus/.test(JSON.stringify(b.messages?.[0] ?? ""))), "Maus asked");
+    const mausReq = await e.until(async () => m.seen.find((b) => /You are (Maus|Main)/.test(JSON.stringify(b.messages?.[0] ?? ""))), "Maus asked");
     const sys = JSON.stringify(mausReq.messages[0]);
     assert.match(sys, /The person's playbook/);
     assert.match(sys, /Never delete email: archive only/);
-    assert.match(sys, /Tilly.{0,6}\), that now means you, Maus/);
+    assert.match(sys, /Tilly.{0,6}\), that now means you, (Maus|Main)/);
     assert.match(sys, new RegExp(`Sam guide\\.docx \\(id ${ref.id}\\)`));
     assert.ok(!sys.includes("Check the timetable source first"), "reference documents aren't pasted in every time");
     const resReq = await e.until(async () => m.seen.find((b) => /research topics/.test(JSON.stringify(b.messages?.[0] ?? ""))), "Researcher asked");
@@ -99,7 +99,7 @@ test("playbook: import, followed by the main assistant, reference lookups, corre
     await e.until(async () => (await e.call(`/api/bots/${maus.id}/messages`)).data.some((x) => x.role === "assistant" && x.text === "Saved."), "Maus done");
     const updated = (await e.call(`/api/playbook/${md.id}/text`)).data.text;
     assert.match(updated, /## Email\n- Never delete email: archive only\.\n- Legal mail is never archived automatically\.\n/);
-    assert.match(updated, /## Change log\n- \d{4}-\d{2}-\d{2}: added to Email \(Maus\): Legal mail is never archived automatically\.\n- 2026-01-01: Playbook created\./);
+    assert.match(updated, /## Change log\n- \d{4}-\d{2}-\d{2}: added to Email \((Maus|Main)\): Legal mail is never archived automatically\.\n- 2026-01-01: Playbook created\./);
     assert.ok(!updated.includes("4111"));
     const msgs = (await e.call(`/api/bots/${maus.id}/messages`)).data;
     assert.ok(msgs.some((x) => x.tool?.name === "playbook_add" && x.tool.isError && /code or account number/.test(x.tool.result)));

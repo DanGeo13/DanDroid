@@ -39,7 +39,7 @@ test("place_ahead: direction, sides, limits, navigation, privacy, errors", { tim
     fs.rmSync(e.dir, { recursive: true, force: true });
   });
   await useModel(e, m.url);
-  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
   const run = await toolRunner(e, maus, m, queue);
   /** Two fixes: from P0 moving `metres` on `bearing` over `secs` seconds. Returns the second (current) position. */
   let arm = () => {};

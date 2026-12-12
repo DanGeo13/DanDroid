@@ -356,7 +356,7 @@ async function drain(botId: string) {
       // Live activity: one task per batch, ended below with what really happened (activity.ts).
       const domain = domainForSource(batch[0]?.source);
       turnDomain.set(botId, domain);
-      const task = startTask(botId, batch.map((b) => b.raw ?? b.text).join(" "));
+      const task = startTask(botId, batch.map((b) => b.raw ?? b.text).join(" "), batch[0]?.source);
       const taskStart = task.at;
       let outcome: "completed" | "failed" | "blocked" = "completed";
       if (specialistsReady() || expertActivity(botId)) showActivity(botId, null);

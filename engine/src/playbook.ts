@@ -3,7 +3,7 @@ import path from "node:path";
 import { collection, dataPath } from "./store.ts";
 import { emit } from "./events.ts";
 import { clip, docxText, id as newId, now } from "./util.ts";
-import { getBot, listBots, type Bot } from "./bots.ts";
+import { getBot, listBots, mainBot as findMain, type Bot } from "./bots.ts";
 
 /**
  * Your playbook: how your assistant should work with you (e.g. documents
@@ -85,10 +85,10 @@ export function setAppliesTo(v: PlaybookState["appliesTo"]) {
   emit("settings.changed");
 }
 
-/** The main assistant: the bot named Maus, else the pinned bot. */
+/** The main assistant: the bot named Main (old name Maus), else the pinned bot. */
 function mainBot(): Bot | undefined {
   const bots = listBots().filter((b) => !b.hidden);
-  return bots.find((b) => b.name.trim().toLowerCase() === "maus") ?? bots.find((b) => b.pinned) ?? bots[0];
+  return findMain(bots);
 }
 export function appliesTo(bot: Bot): boolean {
   const s = store.get();

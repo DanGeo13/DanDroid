@@ -291,7 +291,7 @@ test("bot tools: no approval needed, unknown place asks, add/list/cancel", { tim
     fs.rmSync(e.dir, { recursive: true, force: true });
   });
   await useModel(e, model.url);
-  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
   let n = 0;
   const tool = async (name, args = {}) => {
     queue.length = 0;

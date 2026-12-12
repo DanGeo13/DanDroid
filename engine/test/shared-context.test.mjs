@@ -154,10 +154,10 @@ test("one conversation across ChatGPT, a key AI, Claude, the phone model and oth
     const system = own.seen.at(-1).messages[0];
     assert.equal(system.role, "system");
     assert.match(system.content, /recent chats with their other bots/);
-    assert.match(system.content, /With Maus[^\n]*Biscuit/, "the other bot sees the person's chat with Maus");
+    assert.match(system.content, /With Main[^\n]*Biscuit/, "the other bot sees the person's chat with Main");
     r = await ask(researcher, "search my chats for the dog");
     assert.equal(r.text, "Found it.");
-    assert.match(searched, /Maus chat · Person: My dog's name is Biscuit\./, "chat_search finds it in Maus's chat");
+    assert.match(searched, /Main chat · Person: My dog's name is Biscuit\./, "chat_search finds it in Main's chat");
 
     // 8. Switched off: other bots' chats stay private.
     assert.equal((await e.call("/api/shared-context")).data.acrossBots, true, "on by default");
@@ -166,9 +166,9 @@ test("one conversation across ChatGPT, a key AI, Claude, the phone model and oth
     ownReply = (body) => {
       const last = body.messages.at(-1);
       if (last.role === "tool") { privacyResult = String(last.content); return { text: "Checked." }; }
-      return { tool: "chat_search", args: { query: "Biscuit", bot: "Maus" } };
+      return { tool: "chat_search", args: { query: "Biscuit", bot: "Main" } };
     };
-    await ask(researcher, "Search Maus for Biscuit");
+    await ask(researcher, "Search Main for Biscuit");
     assert.match(privacyResult, /switched off/);
     assert.doesNotMatch(privacyResult, /My dog's name/);
     ownReply = () => ({ text: "ok" });
@@ -191,10 +191,10 @@ test("saved chats survive a restart and search respects cross-bot privacy", { ti
     const last = body.messages.at(-1);
     if (last.role === "tool") return { text: String(last.content) };
     const text = JSON.stringify(last);
-    if (text.includes("find old detail")) return { tool: "chat_search", args: { query: "Biscuit", bot: "Maus" } };
+    if (text.includes("find old detail")) return { tool: "chat_search", args: { query: "Biscuit", bot: "Main" } };
     if (text.includes("read old detail")) {
       const archive = text.match(/msg_[a-f0-9]+/g) ?? [];
-      return { tool: "chat_read", args: { bot: "Maus", archive: archive[0], message: archive[1] } };
+      return { tool: "chat_read", args: { bot: "Main", archive: archive[0], message: archive[1] } };
     }
     return { text: "I will remember." };
   });

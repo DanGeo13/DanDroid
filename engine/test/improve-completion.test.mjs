@@ -174,7 +174,7 @@ test("improve completion: no answer in time leaves the card untouched; manual Ma
     const names = (b) => (b.tools ?? []).map((t) => t.function?.name);
     const impReq = s.m.seen.find((b) => /self-improvement bot/.test(JSON.stringify(b.messages?.[0] ?? "")));
     for (const n of NEW) assert.ok(names(impReq).includes(n), `Improver has ${n}`);
-    const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+    const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
     await e.call(`/api/bots/${maus.id}/messages`, "POST", { text: "hi" });
     const mausReq = await e.until(async () => s.m.seen.find((b) => !/self-improvement bot/.test(JSON.stringify(b.messages?.[0] ?? ""))), "Maus turn");
     for (const n of NEW) assert.ok(!names(mausReq).includes(n), `Maus doesn't have ${n}`);

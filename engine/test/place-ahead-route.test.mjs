@@ -43,7 +43,7 @@ test("place_ahead: journey in progress uses searchAlongRoute and the route's sid
     fs.rmSync(e.dir, { recursive: true, force: true });
   });
   await useModel(e, m.url);
-  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
   const run = await toolRunner(e, maus, m, queue);
   assert.equal((await e.call("/api/composio/key", "POST", { key: "ak_test" })).status, 200);
   await e.call("/api/places", "POST", { name: "Home", address: "1 Home St, Sampletown", home: true, district: "Metropolitan" });

@@ -38,6 +38,8 @@ export interface Routine {
   allowedTools?: string[];
   /** Built-in routine (e.g. the weekly audit); only its owner bot or the person can change it. */
   system?: string;
+  /** Stops by itself at this time (ISO): a watch with an end date. The routine is paused, not deleted. */
+  endsAt?: string;
   /** A saved JavaScript script that does this job without AI (see routine-scripts.ts). Only DanDroid writes it. */
   script?: string;
   /** "script" runs the saved script with no AI call; "ai" (default) asks the AI every time. */
@@ -128,6 +130,7 @@ export interface RoutineInput {
   researchCutoffMinutes?: number;
   allowedTools?: string[];
   system?: string;
+  endsAt?: string;
 }
 
 function check(schedule: Schedule) {
@@ -141,6 +144,7 @@ export function createRoutine(input: RoutineInput, userEdited = false): Routine 
     input = { ...input, schedule: { ...input.schedule, decision: { ...input.schedule.decision, allowed: false } } };
   }
   check(input.schedule);
+  checkEnd(input.endsAt);
   if (!input.title?.trim()) throw new Error("Give the routine a short title.");
   if (!input.prompt?.trim()) throw new Error("Say what the routine should do.");
   const clean: Record<string, unknown> = { ...input };
@@ -164,6 +168,7 @@ export function createRoutine(input: RoutineInput, userEdited = false): Routine 
 export function updateRoutine(rid: string, patch: Partial<Routine>, userEdited = false): Routine {
   let out: Routine | undefined;
   if (patch.schedule) check(patch.schedule);
+  if (patch.endsAt) checkEnd(patch.endsAt);
   file.update((l) => {
     const r = l.find((x) => x.id === rid);
     if (!r) throw new Error("No such routine");
@@ -189,6 +194,35 @@ export function updateRoutine(rid: string, patch: Partial<Routine>, userEdited =
   });
   emit("routines.changed", {});
   return out!;
+}
+
+/** An end date must be a real time in the future, within a year. */
+function checkEnd(endsAt?: string) {
+  if (endsAt === undefined || endsAt === null || endsAt === "") return;
+  const t = Date.parse(endsAt);
+  if (!Number.isFinite(t)) throw new Error("The end date isn't a date.");
+  if (t <= Date.now()) throw new Error("The end date has already passed.");
+  if (t > Date.now() + 366 * 86_400_000) throw new Error("Choose an end date within a year.");
+}
+
+/**
+ * How many times in a row this routine has failed: occurrences (not retries) whose last attempt failed or timed out,
+ * counting back from the latest one that finished. A success ends the streak; skipped and missed runs don't count.
+ */
+export function failStreak(routineId: string): { count: number; lastError?: string } {
+  const byKey = new Map<string, Run>();
+  for (const r of runsFile.get()) {
+    if (r.routineId !== routineId || !["succeeded", "failed", "timed_out"].includes(r.status)) continue;
+    const prev = byKey.get(r.key);
+    if (!prev || r.queuedAt >= prev.queuedAt) byKey.set(r.key, r);
+  }
+  const latest = [...byKey.values()].sort((a, b) => (b.finishedAt ?? b.queuedAt).localeCompare(a.finishedAt ?? a.queuedAt));
+  let count = 0;
+  for (const r of latest) {
+    if (r.status === "succeeded") break;
+    count++;
+  }
+  return { count, lastError: count ? latest[0].error : undefined };
 }
 
 export function deleteRoutine(rid: string) {
@@ -297,6 +331,8 @@ export function routineDetails(r: Routine) {
     retry: r.retry,
     timeoutMinutes: r.timeoutMinutes,
     deadline: r.deadline ?? null,
+    endsAt: r.endsAt || null,
+    failStreak: failStreak(r.id).count,
     system: r.system ?? null,
     mode: r.script && r.mode === "script" ? "script" : "ai",
     script: r.script ?? null,

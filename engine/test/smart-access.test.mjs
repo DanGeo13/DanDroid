@@ -39,7 +39,7 @@ test("existing chats catch up on access changes once; new bots start up to date"
   const e = await startEngine();
   try {
     await useModel(e, m.url);
-    const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+    const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
     // A bot from before the change (it never saw an access update), with its chat history.
     await e.call(`/api/bots/${maus.id}`, "PATCH", { accessSeen: null });
     await e.call(`/api/bots/${maus.id}/messages`, "POST", { text: "read my email" });

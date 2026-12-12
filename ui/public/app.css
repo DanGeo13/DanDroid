@@ -397,6 +397,34 @@ html, body { overflow: hidden; }
 .list-head .btn { display: inline-flex; align-items: center; gap: .35rem; }
 .list-head .btn svg { width: 1.15rem; height: 1.15rem; }
 .list-label { font-size: .82rem; font-weight: 600; color: var(--muted); padding: .7rem 1.1rem .1rem; }
+/* Earlier chats with Main: one line each (the title is what was asked), lighter than a bot row. */
+.chat-row { min-height: 48px; padding: .55rem .9rem .55rem .7rem; }
+.chat-row .name { font-weight: 500; font-size: .98rem; }
+.list-more { display: block; min-height: 48px; margin: 0 1.1rem; padding: .6rem 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: .2em; }
+/* Bots other than Main stay out of the way until opened. */
+.other-bots { margin-top: .4rem; }
+.other-bots > summary { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding-right: 1.3rem; cursor: pointer; list-style: none; -webkit-user-select: none; user-select: none; }
+.other-bots > summary::-webkit-details-marker { display: none; }
+.other-bots > summary::after { content: ""; width: .5rem; height: .5rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform 160ms cubic-bezier(.23, 1, .32, 1); }
+.other-bots[open] > summary::after { transform: rotate(225deg); }
+.other-bots-foot { padding: .6rem 1.1rem 1rem; }
+@media (prefers-reduced-motion: reduce) { .other-bots > summary::after, .fold > summary::after { transition: none; } }
+/* Settings overview: what DanDroid looks after, read-only; the few things that need Dan; everything else folded. */
+.overview-intro p { margin: 0 0 .8rem; font-size: 1rem; line-height: 1.45; }
+.set-rows { margin: 0 -1rem; }
+.set-row { flex-direction: column; align-items: flex-start; gap: .1rem; min-height: 48px; margin: 0; width: 100%; padding: .65rem 1rem; }
+.set-row:last-child { border-bottom: 0; }
+.set-row .name { font-weight: 600; }
+.set-row .muted { font-size: .86rem; }
+.ov-list { margin: 0; }
+.ov-row { display: flex; justify-content: space-between; gap: .8rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+.ov-row:last-child { border-bottom: 0; }
+.ov-row dt { flex: 1; min-width: 0; color: var(--muted); }
+.ov-row dd { flex: none; max-width: 55%; margin: 0; text-align: right; font-weight: 600; }
+.fold > summary { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 48px; cursor: pointer; list-style: none; font-weight: 600; -webkit-user-select: none; user-select: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after { content: ""; flex: none; width: .5rem; height: .5rem; margin-right: .3rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform 160ms cubic-bezier(.23, 1, .32, 1); }
+.fold[open] > summary::after { transform: rotate(225deg); }
 /* Pictograms large enough that the hand shows. */
 .icon-btn svg { width: 1.6rem; height: 1.6rem; }
 .resp-actions .icon-btn { color: var(--text); }
@@ -669,6 +697,7 @@ html, body { overflow: hidden; }
 .act.done-task { margin-top: .15rem; }
 .act.done-task .act-list { background: var(--panel2); border-radius: var(--radius); padding: .2rem .55rem; }
 .act-who { margin: 0 0 .35rem; font-size: .85rem; color: var(--muted); }
+.act-eta { margin: 0 0 .4rem; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .act-mark.live i { animation: none; } }
 .warn-text { color: var(--warn); }
 /* Settings → AI → On-phone specialists: the model setup wizard (model-wizard.tsx). */
@@ -754,3 +783,16 @@ html, body { overflow: hidden; }
 .is-attention .goal-state { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .is-rule .goal-state { color: var(--text); background: var(--panel2); }
 .goal-items li { padding: .2rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+/* What I did: one line per action, newest first. Failed lines carry the word, not only a colour. */
+.log-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin-bottom: .3rem; }
+.log-head h2 { margin: 0; }
+.log-filter { margin: .2rem 0 .6rem; }
+.log-filter button { padding: .55rem .3rem; font-size: .86rem; }
+.log-line { display: flex; flex-direction: column; gap: .15rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.log-line:last-of-type { border-bottom: 0; }
+.log-line small { color: var(--muted); font-size: .84rem; overflow-wrap: anywhere; }
+.log-top { display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; }
+.log-top strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.log-result { flex: none; font-size: .82rem; font-weight: 600; color: var(--muted); }
+.log-line.failed .log-result { color: var(--text); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .2em; }
+.section .list-more { margin: 0; }

@@ -72,7 +72,7 @@ test("journey tools: status, key tests, drive/transit match the API, late messag
     fs.rmSync(e.dir, { recursive: true, force: true });
   });
   await useModel(e, m.url);
-  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Maus");
+  const maus = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
   let n = 0;
   /** Maus calls one tool; returns the text the tool gave back (and checks the tool needed no approval). */
   const tool = async (name, args = {}) => {
