@@ -126,3 +126,52 @@ test("local model: any bot can manage it from chat, and a chat on the Local prov
     ph.close();
   }
 });
+
+test("'use local models only' works with no AI reachable: it switches, starts the phone's AI, and later chats start it again", { timeout: 90000 }, async () => {
+  const ph = await fakePhone();
+  ph.st.models.push("Qwen3-1.7B-Q8_0.gguf");
+  ph.st.port = 8752; // the phone's runner answers on a runner port, like the real one (8740–8760)
+  const onPhone = await fakeModel(() => ({ text: "Hello from the phone." }), { port: 8752 });
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  try {
+    const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
+    const said = async () => (await e.call(`/api/bots/${main.id}/messages`)).data.filter((m) => m.role === "assistant");
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "Use local models only" });
+    const done = await e.until(async () => (await said()).find((m) => /Only the AI on this phone answers now/.test(m.text)), "switched without an AI");
+    assert.match(done.text, /Qwen3-1\.7B-Q8_0/);
+    assert.equal(ph.st.running, "Qwen3-1.7B-Q8_0.gguf", "the phone's AI was started");
+    assert.equal((await e.call("/api/self-settings")).data.find((s) => s.name === "local_only").value, true);
+
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "hi" });
+    await e.until(async () => (await said()).some((m) => /Hello from the phone/.test(m.text)), "answered on the phone");
+
+    // The phone stopped the model (memory, restart): the next message starts it again instead of failing.
+    ph.st.running = null;
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "still there?" });
+    await e.until(async () => (await said()).filter((m) => /Hello from the phone/.test(m.text)).length === 2, "started again on demand");
+    assert.equal(ph.st.running, "Qwen3-1.7B-Q8_0.gguf");
+
+    // Back to online AI, also without an AI.
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "use online AI again" });
+    await e.until(async () => (await said()).some((m) => /online AI is allowed again/.test(m.text)), "switched back");
+    assert.equal((await e.call("/api/self-settings")).data.find((s) => s.name === "local_only").value, false);
+  } finally {
+    await e.stop();
+    onPhone.close();
+    ph.close();
+  }
+});
+
+test("with no model downloaded, 'local only' says exactly what's missing", { timeout: 60000 }, async () => {
+  const ph = await fakePhone();
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  try {
+    const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "local only" });
+    const m = await e.until(async () => (await e.call(`/api/bots/${main.id}/messages`)).data.find((x) => x.role === "assistant"), "reply");
+    assert.match(m.text, /no AI model is downloaded on this phone yet/);
+  } finally {
+    await e.stop();
+    ph.close();
+  }
+});

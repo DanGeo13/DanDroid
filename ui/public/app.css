@@ -796,3 +796,11 @@ html, body { overflow: hidden; }
 .log-result { flex: none; font-size: .82rem; font-weight: 600; color: var(--muted); }
 .log-line.failed .log-result { color: var(--text); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .2em; }
 .section .list-more { margin: 0; }
+/* Chat header on a phone: the name always shows. The picture gives way first, then the description line. */
+.chat-top h1 { min-width: 4.5rem; }
+@media (max-width: 480px) {
+  .chat-top > .avatar, .chat-top > [class*="avatar"] { display: none; }
+  .chat-top .icon-btn { width: 2.9rem; padding: 0; }
+}
+/* Back to latest sits at the side, so it covers as little of the message as possible. */
+.to-live { align-self: flex-end; margin-right: .8rem; min-height: 2.75rem; padding: 0 .95rem; font-size: .88rem; }

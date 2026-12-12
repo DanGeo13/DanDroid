@@ -220,7 +220,7 @@ test("every AI fails: one plain message naming them, no keys or links anywhere, 
     const msgs = await r.chat(b);
     const errors = msgs.filter((m) => m.status === "error");
     assert.equal(errors.length, 1, "exactly one final message");
-    assert.match(errors[0].text, /tried FakeA and FakeB.*Settings → AI/);
+    assert.match(errors[0].text, /tried FakeA and FakeB[\s\S]*Settings → AI/);
     assert.deepEqual(done.provider.failed.map((f) => [f.provider, f.status]), [[r.ids[0], 400], [r.ids[1], 404]], "each failed status is recorded");
     assert.deepEqual([done.provider.fallback, done.provider.provider], [true, r.ids[1]]);
     const everything = JSON.stringify([msgs, done, (await r.e.call("/api/settings")).data.lastProvider]);
@@ -305,4 +305,12 @@ test("Settings source: 'If an AI fails' with move up, move down, remove, add bac
   assert.match(sec, /lastProvider/);
   assert.match(src, /<FallbackOrder /);
   assert.ok(!/enabled:|key:|defaultModel|providerId/.test(sec.replace(/p\.enabled|\.hasKey/g, "")), "only the order is written");
+});
+
+test("when every AI fails, the message says why each one failed and how to use only the phone's AI", () => {
+  const msg = fb.allFailedMessage([{ label: "Claude", error: "HTTP 402 payment required" }, { label: "On this phone", error: "no AI model is downloaded on this phone yet" }, { label: "Groq", error: "connect ECONNREFUSED 1.2.3.4:443" }]);
+  assert.match(msg, /- Claude: ran out of credit/);
+  assert.match(msg, /- On this phone: no AI model is downloaded on this phone yet/);
+  assert.match(msg, /- Groq: (couldn't be reached|isn't responding)/);
+  assert.match(msg, /say "use local models only"/);
 });
