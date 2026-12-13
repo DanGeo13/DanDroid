@@ -262,6 +262,19 @@ test("normal chat runs a local team: planner, builder, inspector and communicato
   await e.call("/api/policy", "PUT", { localOnly: true });
   await send("Plan one more project", /Usual AI reply/);
   assert.match(await steps(), /So the AI on this device is answering as usual/);
+  // One model per turn: when the AI on this device runs on the phone's own model runner, a specialist that was loaded
+  // and then failed isn't followed by a second on-phone model in the same turn. Sent again, the AI on this device answers.
+  const ownRunner = await fakeModel(() => ({ text: "Runner reply" }), { port: 8754 });
+  t.after(() => ownRunner.close());
+  await e.call("/api/settings/providers/local", "PUT", { baseUrl: "http://127.0.0.1:8754/v1" });
+  const stopped = await send("Plan a last project", /doesn't start a second on-phone AI/);
+  assert.equal(stopped.status, "error");
+  assert.equal(ownRunner.seen.length, 0, "no second on-phone model in that turn");
+  // Sent again: no specialist is loaded; it goes straight to the AI on this device (this stand-in phone has none downloaded).
+  const loadsBefore = launched.length;
+  await send("Plan a last project", /no AI model is downloaded on this phone yet/);
+  assert.equal(launched.length, loadsBefore, "the retry skipped the specialists");
+  await e.call("/api/settings/providers/local", "PUT", { baseUrl: usual.url });
   await e.call("/api/policy", "PUT", { localOnly: false });
 
   // External inference blocked: no fallback to any other AI; the specialist's error is shown.

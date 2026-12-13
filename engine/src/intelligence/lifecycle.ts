@@ -36,6 +36,7 @@ export const prefs = (): ExpertPrefs => ({
 
 const isId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 export function savePrefs(input: Omit<Partial<ExpertPrefs>, "workflowReviewer"> & { workflowReviewer?: ExpertPrefs["workflowReviewer"] | null }) {
+  lastLook = undefined; // a switched-on model or a new memory limit is looked at again
   const current = prefs();
   if (typeof input.enabled === "boolean") current.enabled = input.enabled;
   if (input.routing === "auto" || input.routing === "manual") current.routing = input.routing;
@@ -100,7 +101,7 @@ export async function discover(refresh = false) {
   const found = await bridge<{ models: FileEntry[] }>("/local-model/experts", { tree, refresh });
   const saved = results.get();
   const p = prefs();
-  return found.models.map((file) => {
+  const list = found.models.map((file) => {
     const family = identifyFamily(file.metadata ?? {}, file.name);
     const projector = /mmproj/i.test(file.name) || file.metadata?.["general.architecture"] === "clip";
     const visualParts = family === "gemma" ? found.models.filter((f) => !f.error &&
@@ -119,8 +120,15 @@ export async function discover(refresh = false) {
       stats: { runs: runs.length, successful: runs.filter((r) => r.ok).length, last, recentFailures: runs.filter((r) => !r.ok).slice(-3) },
     };
   });
+  lastLook = { usable: list.some((m) => m.family && !m.projector && !m.error && m.enabled && m.text) };
+  return list;
 }
 export type Expert = Awaited<ReturnType<typeof discover>>[number];
+/** What the last look at the phone's files found: whether any specialist is switched on and has passed its text test. */
+let lastLook: { usable: boolean } | undefined;
+/** Specialist models really loaded (not reused) since the engine started: a turn compares before and after. */
+let loads = 0;
+export const expertLoads = () => loads;
 /**
  * Whether typed chat should try the specialists at all: they're on, this is the Android app, and some model has
  * passed its text test. Cheap (no call to the phone), so a phone without specialists keeps its usual path untouched.
@@ -137,8 +145,14 @@ export function runnerSafe(version = config.apkVersion) {
   return a * 1e6 + b * 1e3 + c >= 19_006;
 }
 export const RUNNER_UPDATE = `Update the DanDroid app to ${RUNNER_FIX_APK} or later to test or use specialists. Older versions can close when a model is switched.`;
-export const specialistsReady = () => !wizardRunning() && runnerSafe() && prefs().enabled && bridgeAvailable() && Object.values(results.get().smoke).some((r) => r?.text);
-export const saveSmoke = (key: string, smoke: SmokeResult) => results.update((s) => void (s.smoke[key] = smoke));
+// A saved test result can belong to a file that's gone or to an older app version, so once a look at the phone has
+// found no usable specialist, typed chat skips them (no slow check every turn) until a test, a setting or the next
+// look changes that.
+export const specialistsReady = () => !wizardRunning() && runnerSafe() && prefs().enabled && bridgeAvailable() && lastLook?.usable !== false && Object.values(results.get().smoke).some((r) => r?.text);
+export const saveSmoke = (key: string, smoke: SmokeResult) => {
+  lastLook = undefined;
+  results.update((s) => void (s.smoke[key] = smoke));
+};
 export const saveBench = (key: string, benchmark: BenchmarkResult) => results.update((s) => void (s.bench[key] = benchmark));
 
 export async function status(refresh = false) {
@@ -259,6 +273,7 @@ export function onExpert<T>(
       }
       warm = undefined;
       loaded = true;
+      if (!reuse) loads++;
       if (!reuse) await bridge("/local-model/expert/start", { ...cfg, tree: settings().localModel?.folder ?? "", id: file.id, projector, check: options.check, apiKey });
       const until = Date.now() + (options.check ? 180_000 : 100_000);
       for (;;) {

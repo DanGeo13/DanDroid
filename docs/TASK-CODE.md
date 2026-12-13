@@ -7,6 +7,14 @@ its own, in the background. Dan doesn't need to do anything.
 
 Everyday requests are answered by plain code before any AI is asked (`engine/src/quick-answers.ts`, run by `runQuick` in `agent.ts`): the time and date, the weather ("what's the weather tomorrow", "will it rain in Parramatta on Friday"), today's or tomorrow's calendar, your Tasks list, and "add … to my tasks". Each goes through the bot's real tool, so approvals and the log are the same. Anything less clear, or anything that sets something up for later ("tell me if…", "every morning…"), goes to the AI as usual.
 
+Also answered by plain code (engine 0.17.85):
+
+- **Short follow-ups** to the last quick answer that change only the day or the place: "Tomorrow?", "And Saturday?", "What about in Parramatta?", "Will it rain?" after a weather answer, and "And tomorrow?" after today's calendar. A follow-up only counts right after the quick answer (within 30 minutes, with nothing in between). A bare name ("What about Parramatta?") is used only if the place search finds it; otherwise the AI answers.
+- **Checks**: "check the weather warnings", "show my upcoming bills", "find duplicate calendar events today" (exact phrases).
+- **"Run my <routine>"** for one of the bot's routines that already runs by saved code (its exact name). The script runs and its result is the reply; if the script fails, the AI does that run as before.
+
+None of these choose, check or start an AI model first. "Local AI only" never blocks them: it only stops online AI from thinking, never the internet (weather, web search, web pages).
+
 ## Why
 
 Doing the same job again and again with an AI costs tokens and time, and the answer can change from run to run. Once
