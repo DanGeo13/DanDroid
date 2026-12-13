@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { load } from "./_load.mjs";
 import { fakeModel, startEngine } from "./_engine.mjs";
+import { fakeComposio } from "./_composio.mjs";
 
 const q = await load("src/quick-answers.ts");
 
@@ -28,7 +29,7 @@ test("follow-ups to a quick answer: only the day or the place changes, and norma
   // Calendar: today and tomorrow only (that's what the quick calendar answer knows).
   const cal = { kind: "calendar", day: "today" };
   assert.deepEqual(f("And tomorrow?", cal), { kind: "calendar", day: "tomorrow" });
-  assert.equal(f("And Saturday?", cal), null);
+  assert.deepEqual(f("And Saturday?", cal), { kind: "calendar", day: "saturday" }, "any day, since engine 0.17.86");
   assert.equal(f("What about Parramatta?", cal), null);
   // Not follow-ups: chat, plans, things to set up, or no quick answer just before.
   for (const t of ["What about you?", "and then?", "ok cool", "How about a movie?", "what about dinner tomorrow", "Thanks!", "And?", "remind me tomorrow",
@@ -228,6 +229,129 @@ test("'run my <routine>' for a routine with saved code: the script runs and its 
     await e.call("/api/routines", "POST", { botId: main.id, title: "Weekly recap", prompt: "Recap my week.", schedule: { kind: "daily", time: "04:00" } });
     await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "run my weekly recap" });
     await e.until(async () => ai.seen.length > calls, "the AI took it");
+  } finally {
+    await e.stop();
+    ai.close();
+  }
+});
+
+test("calendar for any day, and the new everyday questions, are matched strictly", () => {
+  const r = q.quickRequest;
+  assert.deepEqual(r("What do I have on for Thursday?"), { kind: "calendar", day: "thursday" });
+  assert.deepEqual(r("what's on next monday"), { kind: "calendar", day: "next monday" });
+  assert.deepEqual(r("What have I got on the 15th?"), { kind: "calendar", day: "the 15th" });
+  assert.deepEqual(r("what's on 15 december"), { kind: "calendar", day: "15 december" });
+  assert.deepEqual(r("What's on this week?"), { kind: "calendar", day: "this week" });
+  assert.deepEqual(r("am I free on Friday"), { kind: "calendar", day: "friday" });
+  assert.deepEqual(r("What does my week look like?"), { kind: "calendar", day: "this week" });
+  assert.deepEqual(r("What's my day look like?"), { kind: "my-day" });
+  assert.deepEqual(r("brief me"), { kind: "my-day" });
+  assert.deepEqual(r("Who's waiting on me?"), { kind: "replies" });
+  assert.deepEqual(r("what emails do I need to reply to"), { kind: "replies" });
+  assert.deepEqual(r("Any missed calls?"), { kind: "missed-calls" });
+  assert.deepEqual(r("show my routines"), { kind: "routines" });
+  assert.deepEqual(r("What have you done today?"), { kind: "what-i-did" });
+  assert.deepEqual(r("When do I need to leave?"), { kind: "journeys" });
+  for (const t of ["What do I have on for Thursday, and should I cancel?", "what's on my mind", "Who's waiting on me at the shops and why", "reply to Alex Example's email", "draft a reply to the school", "any missed calls from Alex Example I should return?"])
+    assert.equal(r(t), null, t);
+  // Follow-ups after a calendar answer: any day.
+  const cal = { kind: "calendar", day: "thursday" };
+  assert.deepEqual(q.quickFollowUp("And Friday?", cal), { kind: "calendar", day: "friday" });
+  assert.deepEqual(q.quickFollowUp("what about next week", cal), { kind: "calendar", day: "next week" });
+  assert.deepEqual(q.quickFollowUp("the 15th?", cal), { kind: "calendar", day: "the 15th" });
+});
+
+test("calendar day phrases become dates with plain date maths", () => {
+  // Sunday 13 December 2026 (weekday 0).
+  const d = (p) => q.calendarDays(p, "2026-12-13", 0);
+  assert.deepEqual(d("today"), { from: "2026-12-13", days: 1, label: "Today" });
+  assert.deepEqual(d("tomorrow"), { from: "2026-12-14", days: 1, label: "Tomorrow" });
+  assert.deepEqual(d("thursday"), { from: "2026-12-17", days: 1, label: "Thursday 17 December" });
+  assert.deepEqual(d("sunday"), { from: "2026-12-13", days: 1, label: "Today" });
+  assert.deepEqual(d("next sunday"), { from: "2026-12-20", days: 1, label: "Sunday 20 December" });
+  assert.deepEqual(d("the 15th"), { from: "2026-12-15", days: 1, label: "Tuesday 15 December" });
+  assert.deepEqual(d("the 2nd"), { from: "2027-01-02", days: 1, label: "Saturday 2 January" }, "a passed day means next month");
+  assert.deepEqual(d("3 january"), { from: "2027-01-03", days: 1, label: "Sunday 3 January" }, "an earlier month means next year");
+  assert.deepEqual(d("december 25"), { from: "2026-12-25", days: 1, label: "Friday 25 December" });
+  assert.deepEqual(d("this week"), { from: "2026-12-13", days: 7, label: "The next 7 days" });
+  assert.deepEqual(d("next week"), { from: "2026-12-14", days: 7, label: "Next week (from Monday 14 December)" });
+  assert.deepEqual(d("the weekend"), { from: "2026-12-12", days: 2, label: "The weekend (Saturday 12 December)" });
+  assert.equal(d("31 november"), null);
+  assert.equal(d("someday"), null);
+  // Wednesday 16 December 2026.
+  assert.deepEqual(q.calendarDays("the weekend", "2026-12-16", 3), { from: "2026-12-19", days: 2, label: "The weekend (Saturday 19 December)" });
+});
+
+test("'What do I have on for Thursday?' then 'And Friday?': read from the calendar by plain code, no AI, no model", { timeout: 60000 }, async () => {
+  // The engine runs in UTC here, so "Thursday" is worked out the same way below.
+  const now = new Date();
+  const ymd = (n) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + n)).toISOString().slice(0, 10);
+  const thu = ymd((4 - now.getUTCDay() + 7) % 7);
+  const fri = ymd((5 - now.getUTCDay() + 7) % 7);
+  const events = [
+    { summary: "Year 9 excursion", start: { dateTime: `${thu}T09:00:00Z` }, end: { dateTime: `${thu}T15:00:00Z` } },
+    { summary: "Staff meeting", start: { dateTime: `${thu}T15:30:00Z` }, end: { dateTime: `${thu}T16:30:00Z` } },
+    { summary: "Pick up Alex Example", start: { dateTime: `${fri}T07:00:00Z` }, end: { dateTime: `${fri}T07:30:00Z` } },
+  ];
+  const c = await fakeComposio({
+    accounts: [{ id: "ca_personal", alias: "personal", toolkit: "googlecalendar" }],
+    tools: { GOOGLECALENDAR_LIST_CALENDARS: [], GOOGLECALENDAR_EVENTS_LIST: ["calendarId", "timeMin", "timeMax", "singleEvents", "maxResults"] },
+    handlers: {
+      GOOGLECALENDAR_LIST_CALENDARS: () => ({ items: [{ id: "me@example.com", summary: "Personal", accessRole: "owner", primary: true }] }),
+      GOOGLECALENDAR_EVENTS_LIST: (a) => ({ items: events.filter((e) => new Date(e.start.dateTime) >= new Date(a.timeMin) && new Date(e.start.dateTime) < new Date(a.timeMax)) }),
+    },
+  });
+  const ai = await fakeModel(() => ({ text: "Hi from the AI." }));
+  const e = await startEngine({ env: { TZ: "UTC", MAUSDROID_COMPOSIO_API: c.url } });
+  try {
+    assert.equal((await e.call("/api/composio/key", "POST", { key: "ak_test" })).status, 200);
+    await e.call("/api/settings/providers/cloud", "PUT", { kind: "openai", label: "Cloud", baseUrl: ai.url, defaultModel: "fake", enabled: true });
+    await e.call("/api/settings/general", "PUT", { defaultProvider: "cloud" });
+    const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
+    const replies = async () => (await e.call(`/api/bots/${main.id}/messages`)).data.filter((m) => m.role === "assistant");
+    const ask = async (text) => {
+      const n = (await replies()).length;
+      await e.call(`/api/bots/${main.id}/messages`, "POST", { text });
+      return e.until(async () => { const r = await replies(); return r.length > n && r.at(-1).status === "done" && r.at(-1); }, `reply to ${text}`, 15000);
+    };
+    const thursday = await ask("What do I have on for Thursday?");
+    assert.match(thursday.text, /09:00–15:00 Year 9 excursion\n- 15:30–16:30 Staff meeting/);
+    const friday = await ask("And Friday?");
+    assert.match(friday.text, /07:00–07:30 Pick up Alex Example/);
+    const week = await ask("What's on this week?");
+    assert.match(week.text, /^The next 7 days/);
+    assert.match(week.text, /Year 9 excursion[\s\S]*Pick up Alex Example|Pick up Alex Example[\s\S]*Year 9 excursion/);
+    assert.equal(ai.seen.length, 0, "no AI was asked");
+  } finally {
+    await e.stop();
+    ai.close();
+    c.close?.();
+  }
+});
+
+test("a routine that reacts to alerts gets saved code after one good AI run, and the code reads the alert", { timeout: 60000 }, async () => {
+  const SCRIPT = 'async ({ alert }) => { const a = await alert(); if (!a) throw new Error("no alert"); return /Excursion/.test(a) ? "Excursion notice seen." : "Other notice."; }';
+  const ai = await fakeModel((body) => (/without AI/.test(JSON.stringify(body.messages)) ? { text: SCRIPT } : { text: "Noted the notice." }));
+  const e = await startEngine();
+  try {
+    await e.call("/api/settings/providers/cloud", "PUT", { kind: "openai", label: "Cloud", baseUrl: ai.url, defaultModel: "fake", enabled: true });
+    await e.call("/api/settings/general", "PUT", { defaultProvider: "cloud" });
+    const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
+    const r = (await e.call("/api/routines", "POST", { botId: main.id, title: "School notices", prompt: "When a school notice arrives, say whether it is about an excursion.", schedule: { kind: "alert", alert: { source: "school" } } })).data;
+    const runs = async () => (await e.call(`/api/routines/${r.id}/runs`)).data;
+    await e.call("/api/alerts/incoming", "POST", { id: "n1", title: "Excursion notice", body: "Year 9", source: "School", notify: false });
+    await e.until(async () => (await e.call("/api/routines")).data.find((x) => x.id === r.id).mode === "script", "script mode", 20000);
+    assert.equal((await runs())[0].via, "ai", "the first run was the AI");
+    const calls = ai.seen.length;
+    await e.call("/api/alerts/incoming", "POST", { id: "n2", title: "Excursion notice", body: "Year 10", source: "School", notify: false });
+    const run = await e.until(async () => { const l = await runs(); return l.length >= 2 && l[0].status === "succeeded" && l[0]; }, "script run");
+    assert.equal(run.via, "script");
+    assert.equal(run.result, "Excursion notice seen.");
+    // An alert carrying something like a one-time code reaches the code only as "[hidden…]".
+    await e.call("/api/alerts/incoming", "POST", { id: "n3", title: "Excursion notice", body: "Your code is 123456", source: "School", notify: false });
+    const hidden = await e.until(async () => { const l = await runs(); return l.length >= 3 && l[0].status === "succeeded" && l[0]; }, "third run");
+    assert.equal(hidden.result, "Other notice.");
+    assert.equal(ai.seen.length, calls, "no AI call for the scripted runs");
   } finally {
     await e.stop();
     ai.close();

@@ -30,7 +30,7 @@ AI providers a bot can use:
   `subscriptions.ts`). Each keeps its own conversation (session id).
 - **API-key / OpenAI-compatible endpoints** (OpenRouter etc.), in `providers/openai.ts` and `providers/anthropic.ts`.
 - **The on-phone model:** the "local" provider, which calls llama-server at `http://127.0.0.1:8740-8760/v1`.
-  "Phone model first" (`local-first.ts`, on by default) lets it answer simple messages first. It escalates
+  "Phone model first" (`local-first.ts`, off by default since 0.17.86) lets it answer simple messages first. It escalates
   everything else by replying `ESCALATE`.
 
 ## 2. Build and test
@@ -138,8 +138,9 @@ his phone.
 
 **Quality**
 
-- New feature flags default **off**. Exceptions Dan approved: phone-model-first is on, Decision Intelligence
-  Advisory mode is on, and "Bots know your other chats" is on.
+- New feature flags default **off**. Exceptions Dan approved: Decision Intelligence Advisory mode is on, and
+  "Bots know your other chats" is on. (Phone-model-first was on by default until engine 0.17.86; Dan asked for it to be
+  off so online AI answers straight away.)
 - No mock implementations, placeholder features, fake test results, or UI controls that do nothing.
 - Don't claim something was verified on the phone unless Dan actually ran it there.
 - Label desktop or simulated numbers as such.

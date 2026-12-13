@@ -36,7 +36,7 @@ export const prefs = (): ExpertPrefs => ({
 
 const isId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 export function savePrefs(input: Omit<Partial<ExpertPrefs>, "workflowReviewer"> & { workflowReviewer?: ExpertPrefs["workflowReviewer"] | null }) {
-  lastLook = undefined; // a switched-on model or a new memory limit is looked at again
+  forgetLook(); // a switched-on model or a new memory limit is looked at again
   const current = prefs();
   if (typeof input.enabled === "boolean") current.enabled = input.enabled;
   if (input.routing === "auto" || input.routing === "manual") current.routing = input.routing;
@@ -120,12 +120,18 @@ export async function discover(refresh = false) {
       stats: { runs: runs.length, successful: runs.filter((r) => r.ok).length, last, recentFailures: runs.filter((r) => !r.ok).slice(-3) },
     };
   });
-  lastLook = { usable: list.some((m) => m.family && !m.projector && !m.error && m.enabled && m.text) };
+  const usable = list.some((m) => m.family && !m.projector && !m.error && m.enabled && m.text);
+  looks.set({ usable, apk: config.apkVersion, at: new Date().toISOString() });
   return list;
 }
 export type Expert = Awaited<ReturnType<typeof discover>>[number];
-/** What the last look at the phone's files found: whether any specialist is switched on and has passed its text test. */
-let lastLook: { usable: boolean } | undefined;
+/**
+ * What the last look at the phone's files found: whether any specialist is switched on and has passed its text test.
+ * Kept across restarts (for the same app version), so a phone without usable specialists never waits for the check.
+ */
+const looks = collection<{ usable?: boolean; apk?: string; at?: string }>("expert-look", {});
+const lastUsable = () => { const l = looks.get(); return l.apk === config.apkVersion ? l.usable : undefined; };
+const forgetLook = () => looks.set({});
 /** Specialist models really loaded (not reused) since the engine started: a turn compares before and after. */
 let loads = 0;
 export const expertLoads = () => loads;
@@ -148,9 +154,9 @@ export const RUNNER_UPDATE = `Update the DanDroid app to ${RUNNER_FIX_APK} or la
 // A saved test result can belong to a file that's gone or to an older app version, so once a look at the phone has
 // found no usable specialist, typed chat skips them (no slow check every turn) until a test, a setting or the next
 // look changes that.
-export const specialistsReady = () => !wizardRunning() && runnerSafe() && prefs().enabled && bridgeAvailable() && lastLook?.usable !== false && Object.values(results.get().smoke).some((r) => r?.text);
+export const specialistsReady = () => !wizardRunning() && runnerSafe() && prefs().enabled && bridgeAvailable() && lastUsable() !== false && Object.values(results.get().smoke).some((r) => r?.text);
 export const saveSmoke = (key: string, smoke: SmokeResult) => {
-  lastLook = undefined;
+  forgetLook();
   results.update((s) => void (s.smoke[key] = smoke));
 };
 export const saveBench = (key: string, benchmark: BenchmarkResult) => results.update((s) => void (s.bench[key] = benchmark));

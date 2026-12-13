@@ -79,6 +79,7 @@ test("one conversation across ChatGPT, a key AI, Claude, the phone model and oth
     await e.call("/api/settings/general", "PUT", { providerOrder: [id] });
     await e.call("/api/local-model/start", "POST", { name: "Phone-Q4.gguf" });
     await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: phone.url, defaultModel: "Phone-Q4" });
+    await e.call("/api/local-first", "PUT", { on: true }); // off by default since engine 0.17.86
     const [maus, researcher] = (await e.call("/api/state")).data.bots;
     const chat = async (b) => (await e.call(`/api/bots/${b.id}/messages`)).data;
     // A tool-only step can finish with an empty message before the bot replies.

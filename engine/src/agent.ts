@@ -22,7 +22,8 @@ import * as gw from "./gateway.ts";
 import { outputCap, sanitiseError, ShownError, taskKind, type TaskKind } from "./output-cap.ts";
 import { config } from "./config.ts";
 import { fmtLong, localParts } from "./time.ts";
-import { quickFollowUp, quickRequest, routineRequest, type Quick } from "./quick-answers.ts";
+import { calendarDays, quickFollowUp, quickRequest, routineRequest, type Quick } from "./quick-answers.ts";
+import { looksLikeCode, looksSecret } from "./audit.ts";
 import { mcpTokenFor } from "./mcp-server.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import type { Block, ModelTurn, Msg } from "./types.ts";
@@ -536,9 +537,9 @@ async function switchLocalOnly(bot: Bot, to: "on" | "off") {
     try {
       await ensureRunning((summary) => activityStep(bot.id, { stage: "capabilities", capability: "local-model", status: "running", summary }));
       const model = settings().localModel?.model?.replace(/\.gguf$/, "");
-      text = `Done. Only the AI on this phone answers now${model ? ` (${model})` : ""}: nothing is sent online. It's running and ready. To go back, say "use online AI again".`;
+      text = `Done. Only the AI on this phone answers now${model ? ` (${model})` : ""}: no online AI is used. It can still look things up on the internet (weather, web, your calendar). It's running and ready. To go back, say "use online AI again".`;
     } catch (e) {
-      text = `Local AI only is on, so nothing is sent online. But the phone's AI isn't ready: ${(e as Error).message}. Open Settings → AI → On-phone AI to fix it, then send your message again.`;
+      text = `Local AI only is on, so no online AI is used (internet lookups still work). But the phone's AI isn't ready: ${(e as Error).message}. Open Settings → AI → On-phone AI to fix it, then send your message again.`;
     }
   }
   const m = addMessage(bot.id, { role: "assistant", text, status: "done" });
@@ -625,17 +626,50 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
       const r = await use("task_add", { title: q.title });
       if (r.isError) throw new Error(r.text);
       text = r.text;
-    } else {
-      const date = localParts(new Date(Date.now() + (q.day === "tomorrow" ? 86_400_000 : 0))).ymd;
-      const r = await use("calendar_day", { date });
+    } else if (q.kind === "calendar") text = await calendarText(q.day, use);
+    else if (q.kind === "my-day") {
+      // Each part is optional: a bot without calendar or weather still gets the rest.
+      const parts: string[] = [];
+      const tryPart = async (f: () => Promise<string>) => { try { parts.push(await f()); } catch (e) { if (signal.aborted) throw e; } };
+      await tryPart(() => calendarText("today", use));
+      await tryPart(async () => { const r = await use("weather_forecast", { day: "today" }); if (r.isError) throw new Error(r.text); return r.text; });
+      await tryPart(async () => `Tasks:\n${(await use("task_list", {})).text || "Your Tasks list is empty."}`);
+      if (!parts.length) throw new UseUsualAI("No part of today's summary could be read.");
+      text = parts.join("\n\n");
+    } else if (q.kind === "replies") {
+      const r = await use("reply_desk_list", { status: "pending" });
       if (r.isError) throw new Error(r.text);
-      const day = JSON.parse(r.text) as { events: { title: string; start: string; end: string; allDay: boolean }[]; partial: boolean };
-      const hm = (iso: string) => localParts(new Date(iso)).hm;
-      const lines = day.events.sort((a, b) => a.start.localeCompare(b.start)).map((e) => `- ${e.allDay ? "All day" : `${hm(e.start)}–${hm(e.end)}`} ${e.title}`);
-      const label = q.day === "tomorrow" ? "Tomorrow" : "Today";
-      text = lines.length ? `${label}:\n${lines.join("\n")}` : `Nothing on your calendar ${q.day}.`;
-      if (day.partial) text += "\n(Some calendars couldn't be read.)";
-    }
+      const items = JSON.parse(r.text) as { sender?: string; service?: string; subject?: string; preview?: string; text?: string; at?: string }[];
+      text = items.length
+        ? `Waiting for your reply (${items.length}):\n${items.slice(0, 8).map((i) => `- ${i.sender || "Someone"} (${i.service || "message"}): ${safe(i.subject || i.preview || i.text || "", 90)}`).join("\n")}${items.length > 8 ? `\n…and ${items.length - 8} more on the Reply Desk.` : ""}`
+        : "Nothing on the Reply Desk is waiting for a reply.";
+    } else if (q.kind === "missed-calls") {
+      const r = await use("phone_notifications", { since_hours: 24, limit: 200 });
+      if (r.isError) throw new Error(r.text);
+      const calls = (JSON.parse(r.text) as { title: string; text: string; postedAt: string }[]).filter((n) => /missed call/i.test(`${n.title} ${n.text}`));
+      text = calls.length
+        ? `Missed calls in the last 24 hours:\n${calls.slice(0, 10).map((c) => `- ${localParts(new Date(c.postedAt)).hm} ${safe((c.text.match(/missed call from\s+(.+)/i)?.[1] ?? c.title.replace(/missed call/i, "")).trim() || "Unknown caller", 60)}`).join("\n")}`
+        : "No missed calls in the last 24 hours (that the phone showed DanDroid).";
+    } else if (q.kind === "routines") {
+      const r = await use("routine_list", {});
+      if (r.isError) throw new Error(r.text);
+      const list = JSON.parse(r.text) as { title: string; scheduleText: string; enabled: boolean; mode: string; nextRunAt: string | null }[];
+      text = list.length
+        ? `Your routines (${list.length}):\n${list.map((x) => `- ${x.title}: ${x.scheduleText}${x.enabled ? "" : " (paused)"} · ${x.mode === "script" ? "saved code, no AI" : "AI"}`).join("\n")}`
+        : "This bot has no routines yet.";
+    } else if (q.kind === "what-i-did") {
+      const r = await use("what_i_did", { days: 1 });
+      if (r.isError) throw new Error(r.text);
+      text = r.text;
+    } else if (q.kind === "journeys") {
+      const r = await use("journeys_today", {});
+      if (r.isError) throw new Error(r.text);
+      const list = JSON.parse(r.text) as { title: string; start: string; place: string | null; onMyWay: boolean; leaveBy: string | null }[];
+      if (!Array.isArray(list)) throw new Error("Journeys didn't return a list.");
+      text = list.length
+        ? `Today's journeys:\n${list.map((j) => `- ${localParts(new Date(j.start)).hm} ${j.title}${j.place ? ` at ${j.place}` : ""}${j.onMyWay ? " (on your way)" : j.leaveBy ? `: leave by ${localParts(new Date(j.leaveBy)).hm}` : ""}`).join("\n")}${list.some((j) => !j.leaveBy && !j.onMyWay) ? "\n(Ask \"how long to drive there?\" for live traffic.)" : ""}`
+        : "No journeys today.";
+    } else throw new UseUsualAI("No plain-code answer for this.");
   }
   signal.throwIfAborted();
   const m = addMessage(bot.id, { role: "assistant", text, status: "done" });
@@ -653,6 +687,37 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   lastReply.set(bot.id, text);
   const cur = getBot(bot.id);
   if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
+}
+
+/** Text shown in a quick answer (and kept in the chat history the AI reads later): codes and keys are never included. */
+const safe = (t: string, max: number) => {
+  const c = clip(t.replace(/\s+/g, " ").trim(), max);
+  return looksSecret(c) || looksLikeCode(c) ? "[hidden: looks like a code, key or password]" : c;
+};
+
+/** One day's or a few days' calendar, in plain code (calendar_day for each date, at most 7). */
+async function calendarText(phrase: string, use: (name: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>) {
+  const now = localParts(new Date());
+  const span = calendarDays(phrase, now.ymd, now.wd);
+  if (!span) throw new UseUsualAI(`"${phrase}" isn't a day plain code understands.`);
+  const hm = (iso: string) => localParts(new Date(iso)).hm;
+  const sections: string[] = [];
+  let partial = false;
+  for (let i = 0; i < Math.min(7, span.days); i++) {
+    const d = new Date(`${span.from}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + i);
+    const date = d.toISOString().slice(0, 10);
+    const r = await use("calendar_day", { date });
+    if (r.isError) throw new Error(r.text);
+    const day = JSON.parse(r.text) as { events: { title: string; start: string; end: string; allDay: boolean }[]; partial: boolean };
+    partial ||= day.partial;
+    const lines = day.events.sort((a, b) => a.start.localeCompare(b.start)).map((e) => `- ${e.allDay ? "All day" : `${hm(e.start)}–${hm(e.end)}`} ${e.title}`);
+    if (span.days === 1) sections.push(lines.length ? `${span.label}:\n${lines.join("\n")}` : `Nothing on your calendar ${/^(Today|Tomorrow)$/.test(span.label) ? span.label.toLowerCase() : `on ${span.label}`}.`);
+    else if (lines.length) sections.push(`${calendarDays(date, now.ymd, now.wd)?.label ?? date}:\n${lines.join("\n")}`);
+  }
+  let text = span.days === 1 ? sections[0] : sections.length ? `${span.label}\n\n${sections.join("\n\n")}` : `Nothing on your calendar: ${span.label.toLowerCase()}.`;
+  if (partial) text += "\n(Some calendars couldn't be read.)";
+  return text;
 }
 
 /**
@@ -1357,7 +1422,7 @@ async function leanLocalTurn(bot: Bot, p: ProviderConfig, batch: Queued[], signa
     prompt: batch.map((b) => b.text).join("\n\n"),
     ctx,
   });
-  activityStep(bot.id, { stage: "respond", capability: "local-model", status: "running", summary: "The phone's AI is answering (nothing is sent online)" });
+  activityStep(bot.id, { stage: "respond", capability: "local-model", status: "running", summary: "The phone's AI is answering (no online AI; it can still look things up on the internet)" });
   let bubble = st.bubble ? messages(bot.id, undefined, 20).find((m) => m.id === st.bubble) : undefined;
   if (!bubble) {
     bubble = addMessage(bot.id, { role: "assistant", text: "", status: "streaming" });

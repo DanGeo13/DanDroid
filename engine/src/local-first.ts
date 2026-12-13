@@ -47,7 +47,7 @@ export interface LocalFirstPrefs {
 }
 
 /** On by default (Dan asked for it); only does anything while the on-phone model is set up and running. */
-export const localFirstPrefs = (): LocalFirstPrefs => ({ on: true, calls: false, ...(settings().localFirst ?? {}) });
+export const localFirstPrefs = (): LocalFirstPrefs => ({ on: false, calls: false, ...(settings().localFirst ?? {}) });
 
 /** The "Local" provider pointed at the phone's model runner, if it's set up. */
 export function phoneProvider(): ProviderConfig | undefined {

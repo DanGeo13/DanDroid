@@ -59,7 +59,10 @@ test("phone model first: answers simple things on the phone, passes the rest to 
       });
     };
 
-    assert.equal((await e.call("/api/local-first")).data.on, true, "on by default");
+    // Off by default since engine 0.17.86 (online AI answers straight away); switched on here.
+    assert.equal((await e.call("/api/local-first")).data.on, false, "off by default");
+    await e.call("/api/local-first", "PUT", { on: true });
+    assert.equal((await e.call("/api/local-first")).data.on, true);
 
     // 1. A simple message: the phone model answers; the bot's own AI isn't asked.
     let r = await ask("hey, how's it going?");
