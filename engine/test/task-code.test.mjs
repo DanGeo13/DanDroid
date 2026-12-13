@@ -367,6 +367,8 @@ test("quick answers: clear everyday requests are answered by plain code; anythin
   assert.deepEqual(q("What do I have on tomorrow?"), { kind: "calendar", day: "tomorrow" });
   assert.deepEqual(q("show my tasks"), { kind: "tasks" });
   assert.deepEqual(q("Please add buy milk to my tasks"), { kind: "add-task", title: "buy milk" });
-  for (const t of ["Tell me if it rains tomorrow", "Every morning send me the weather", "Remind me to take an umbrella", "Check the weather warnings", "Why is it so hot", "I love sunny days", "Write a poem about rain", "What's the best umbrella to buy on a website that ships fast and is cheap and good quality?"])
+  // Weather warnings are a plain-code check (weather_warnings), not a forecast.
+  assert.deepEqual(q("Check the weather warnings"), { kind: "check", tool: "weather_warnings" });
+  for (const t of ["Tell me if it rains tomorrow", "Every morning send me the weather", "Remind me to take an umbrella", "Why is it so hot", "I love sunny days", "Write a poem about rain", "What's the best umbrella to buy on a website that ships fast and is cheap and good quality?"])
     assert.equal(q(t), null, t);
 });

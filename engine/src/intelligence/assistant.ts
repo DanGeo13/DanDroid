@@ -140,7 +140,6 @@ export async function answerLocally(input: {
   const plan = input.plan ?? planTask({ text: input.text, images: image, responsibilities: p.responsibilities });
   const intent = plan.intent;
   const route = ROUTES[intent];
-  progress(`TypeScript · ${plan.reason} (${LEVELS[plan.level].name})`);
   const requestedUrls = new Set(input.text.match(/https?:\/\/[^\s<>"]+/gi) ?? []);
   const tools = permittedExpertTools(intent, input.tools).filter((t) => t.name !== "web_fetch" || requestedUrls.size > 0);
   const toolTask = Boolean(sources[intent]) && tools.some((t) => sources[intent]?.includes(t.name));
@@ -161,6 +160,9 @@ export async function answerLocally(input: {
   const candidates = pool(plan.lead);
   const first = candidates[0];
   if (!first) throw new NoLocalExpert(image ? "No enabled, image-tested specialist fits the phone's current limits." : "No on-phone specialist has passed its test yet, or none fits the phone's current limits.");
+  // Named only now, so the activity never names a model that isn't on the phone or doesn't fit (it used to say
+  // "LFM2 is fastest for this" before checking, and then a different model answered).
+  progress(`TypeScript · ${first.family === plan.lead ? plan.reason : `${route.label}: ${FAMILIES[first.family!].split(" ")[0]} is standing in for ${FAMILIES[plan.lead].split(" ")[0]}`} (${LEVELS[plan.level].name})`);
   const world = new WorldState();
   world.observe("Android device", { thermal: device.device?.thermalStatus ?? null, freeMemory: device.ramFree, battery: device.device?.batteryPct ?? null }, {
     freshForMs: 120_000, verification: "verified", permissions: ["Android model bridge"], uncertainties: ["Measurements can change during inference."],

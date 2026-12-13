@@ -22,14 +22,15 @@ import * as gw from "./gateway.ts";
 import { outputCap, sanitiseError, ShownError, taskKind, type TaskKind } from "./output-cap.ts";
 import { config } from "./config.ts";
 import { fmtLong, localParts } from "./time.ts";
-import { quickRequest, type Quick } from "./quick-answers.ts";
+import { quickFollowUp, quickRequest, routineRequest, type Quick } from "./quick-answers.ts";
 import { mcpTokenFor } from "./mcp-server.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import type { Block, ModelTurn, Msg } from "./types.ts";
 import { noteFailure, noteUsage } from "./usage-limits.ts";
 import { toBlocks, type Attachment } from "./files.ts";
 import { logRequest, prepareRequest } from "./request-size.ts";
-import { getRoutine, getRun } from "./routines.ts";
+import { getRoutine, getRun, listRoutines, listRuns } from "./routines.ts";
+import { usesScript } from "./routine-scripts.ts";
 import { feature, cacheTTLSeconds, FEATURES, type FeatureName } from "./features.ts";
 import { recordUsage } from "./usage-ledger.ts";
 import { cacheKey, cachedTurn, rememberTurn } from "./savings/response-cache.ts";
@@ -40,7 +41,7 @@ import { ESCALATE, LOCAL_RULES, isEscalation, localFirstPrefs, logDecision, note
 import { coreBlock } from "./memory-layers/core.ts";
 import { answerLocally, expertActivity, NoLocalExpert, showActivity } from "./intelligence/assistant.ts";
 import { planTask } from "./intelligence/orchestrator.ts";
-import { prefs as expertPrefs, specialistsReady } from "./intelligence/lifecycle.ts";
+import { expertLoads, prefs as expertPrefs, specialistsReady } from "./intelligence/lifecycle.ts";
 import { deterministicRequest, localAnswer } from "./intelligence/routines.ts";
 import { EXTERNAL_REQUEST } from "./intelligence/router.ts";
 import { countUsage, describeTool, endTask, startTask, step as activityStep, update as activityUpdate, currentTask } from "./activity.ts";
@@ -379,8 +380,11 @@ async function drain(botId: string) {
           await switchLocalOnly(bot, switchTo);
           usual = false;
         }
-        // Everyday requests (weather, time, today's calendar, tasks): plain code answers in about a second, no AI.
-        const quick = usual && said && !batch[0].attachments?.length ? quickRequest(said) : null;
+        // Everyday requests (weather, time, today's calendar, tasks, checks, routines with saved code) and short
+        // follow-ups to the last one ("Tomorrow?", "And Saturday?"): plain code answers in about a second, no AI, and
+        // before any model is chosen or started.
+        const prevQuick = takeLastQuick(botId, batch[0]?.msgId);
+        const quick = usual && said && !batch[0].attachments?.length ? plainCodeRequest(bot, said, prevQuick) : null;
         if (quick) {
           try {
             await runQuick(bot, quick, said, ctl.signal);
@@ -390,11 +394,16 @@ async function drain(botId: string) {
             showActivity(botId, null); // couldn't: the AI answers as usual
           }
         }
-        if (usual && specialistsReady() && batch.every((b) => b.source === "you")) {
+        // One model per turn: a specialist that was loaded and then couldn't finish isn't followed by a second
+        // on-phone model in the same turn (that's minutes of loading); an online AI may still take over.
+        let specialistLoaded = false;
+        if (usual && !skipSpecialists.delete(botId) && specialistsReady() && batch.every((b) => b.source === "you")) {
+          const loadsBefore = expertLoads();
           try {
             await runSpecialistTurn(bot, batch, ctl.signal);
             usual = false;
           } catch (e) {
+            specialistLoaded = expertLoads() > loadsBefore;
             // A specialist couldn't take it before replying: the bot's usual AI answers, and says so. With Local AI only
             // on, "usual" means the AI on this device (the branch below). "External inference: Blocked" means no other AI.
             if (!(e instanceof UseUsualAI) || ctl.signal.aborted || expertPrefs().external === "blocked") throw e instanceof UseUsualAI && e.cause instanceof Error ? e.cause : e;
@@ -413,7 +422,13 @@ async function drain(botId: string) {
             const local = [phoneProvider(), ...chainFor(own), ...settings().providers.filter((x) => x.enabled)].filter((x): x is ProviderConfig => Boolean(x) && isLocalProvider(x!));
             return local.filter((x, i) => local.findIndex((y) => y.id === x.id) === i);
           };
-          let chain = localChain();
+          // After a specialist was loaded this turn, only an AI that isn't on the phone's runner (e.g. your computer).
+          const noSecondModel = (list: ProviderConfig[]) => (specialistLoaded ? list.filter((x) => !isRunnerUrl(x.baseUrl)) : list);
+          let chain = noSecondModel(localChain());
+          if (specialistLoaded && !chain.length) {
+            skipSpecialists.add(botId); // sent again, it goes straight to the AI on this device
+            throw new Error(`${SECOND_MODEL} Send your message again and the AI on this device will answer it.`);
+          }
           // Nothing set up yet, but a model may be downloaded: start it (that also points DanDroid at it) and look again.
           if (!chain.length) {
             await ensureRunning((summary) => activityStep(botId, { stage: "capabilities", capability: "local-model", status: "running", summary })).catch(() => {});
@@ -426,7 +441,13 @@ async function drain(botId: string) {
           await runWithBackups(bot, chain, batch, ctl.signal);
         } else {
           const own = resolveProvider(bot);
-          if (!(await tryPhoneFirst(bot, own, batch, ctl.signal))) await runWithBackups(bot, chainFor(own), batch, ctl.signal);
+          // After a specialist was loaded this turn: no phone-first try and no AI on the phone's runner, only the others.
+          const chain = specialistLoaded ? chainFor(own).filter((x) => !isRunnerUrl(x.baseUrl)) : chainFor(own);
+          if (specialistLoaded && !chain.length) {
+            skipSpecialists.add(botId);
+            throw new Error(`${SECOND_MODEL} Send your message again and your usual AI will answer it.`);
+          }
+          if (specialistLoaded || !(await tryPhoneFirst(bot, own, batch, ctl.signal))) await runWithBackups(bot, chain, batch, ctl.signal);
         }
       } catch (e) {
         if (ctl.signal.aborted) break;
@@ -538,6 +559,41 @@ function announceSwitch(bot: Bot, st: Attempt, from: ProviderConfig, to: Provide
   }
 }
 
+/** The quick answer each bot's last turn got, for follow-ups ("Tomorrow?"). Any other turn clears it. */
+const lastQuick = new Map<string, { q: Quick; at: number }>();
+/** Bots whose next typed message skips the specialists (one was loaded and couldn't finish last turn). */
+const skipSpecialists = new Set<string>();
+const SECOND_MODEL = "The on-phone specialist couldn't finish, and DanDroid doesn't start a second on-phone AI in the same turn (that takes minutes).";
+/** A follow-up only counts within this long of the answer it follows. */
+const FOLLOW_UP_MS = 30 * 60_000;
+
+/**
+ * The quick answer the previous turn got, or null. Read once per turn and cleared, so a follow-up can only follow the
+ * turn right before it. After a restart, the previous message itself is read again (a whole weather or calendar
+ * question counts even if the AI answered it).
+ */
+function takeLastQuick(botId: string, currentMsgId?: string): Quick | null {
+  const kept = lastQuick.get(botId);
+  lastQuick.delete(botId);
+  if (kept) return Date.now() - kept.at < FOLLOW_UP_MS ? kept.q : null;
+  const recent = messages(botId, undefined, 12).filter((m) => m.id !== currentMsgId && m.role === "user");
+  const prev = recent.at(-1);
+  if (!prev?.text || Date.now() - Date.parse(prev.at) > FOLLOW_UP_MS) return null;
+  const q = quickRequest(prev.text);
+  return q?.kind === "weather" || q?.kind === "calendar" ? q : null;
+}
+
+/** What plain code can answer for this message, or null for the AI. */
+function plainCodeRequest(bot: Bot, said: string, prev: Quick | null): Quick | null {
+  // A follow-up first, so "Will it rain?" right after Saturday's forecast for Parramatta means Saturday in Parramatta.
+  const q = quickFollowUp(said, prev) ?? quickRequest(said);
+  if (q) return q;
+  // A routine of this bot that already runs by saved code, asked for by its exact name.
+  if (!/^\s*(?:please\s+)?(?:run|start|do)\b/i.test(said)) return null;
+  const scripted = listRoutines().filter((r) => r.botId === bot.id && usesScript(r, "manual"));
+  return scripted.length ? routineRequest(said, scripted) : null;
+}
+
 /** Answers a quick request with plain code through the bot's real tools (same approvals and log), no AI. */
 async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   const started = Date.now();
@@ -554,9 +610,16 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
     };
     if (q.kind === "weather") {
       const r = await use("weather_forecast", { day: q.day, ...(q.place ? { place: q.place } : {}) });
-      // "Which suburb?" and similar are answers too: plain and quick. Only a broken service goes to the AI.
-      if (r.isError && !/suburb|couldn't find|no forecast|day must/i.test(r.text)) throw new Error(r.text);
+      // "Which suburb?" and similar are answers too: plain and quick. Only a broken service goes to the AI, and so does
+      // a guessed place that isn't one ("what about Parramatta?" is; "what about Jordan's?" may not be).
+      if (r.isError && (q.guess || !/suburb|couldn't find|no forecast|day must/i.test(r.text))) throw new Error(r.text);
       text = r.text.replace(/^ERROR:\s*/, "");
+    } else if (q.kind === "check") {
+      const r = await use(q.tool, {});
+      if (r.isError || !r.text.trim()) throw new Error(r.text || "The check did not return a result.");
+      text = r.text;
+    } else if (q.kind === "routine") {
+      text = await runScriptedRoutine(q, use, signal);
     } else if (q.kind === "tasks") text = (await use("task_list", {})).text || "Your Tasks list is empty.";
     else if (q.kind === "add-task") {
       const r = await use("task_add", { title: q.title });
@@ -579,6 +642,10 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   emit("message", { botId: bot.id, message: m });
   activityStep(bot.id, { stage: "respond", capability: "rules", status: "completed", summary: `Answered by plain code in ${((Date.now() - started) / 1000).toFixed(1)} s (no AI)` });
   showActivity(bot.id, null);
+  if (q.kind === "weather" || q.kind === "calendar") {
+    const { guess, ...kept } = q as Extract<Quick, { kind: "weather" }>;
+    lastQuick.set(bot.id, { q: kept as Quick, at: Date.now() });
+  }
   const h = history(bot.id);
   h.push({ role: "user", content: [{ type: "text", text: said }] }, { role: "assistant", content: [{ type: "text", text }] });
   setHistory(bot.id, h);
@@ -586,6 +653,27 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   lastReply.set(bot.id, text);
   const cur = getBot(bot.id);
   if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
+}
+
+/**
+ * Runs a routine that already has saved code, through routine_run_now (same approvals and log), and waits up to 25
+ * seconds for the script's result. If the script fails, the scheduler hands that run to the AI as it always does.
+ */
+async function runScriptedRoutine(q: Extract<Quick, { kind: "routine" }>, use: (name: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>, signal: AbortSignal) {
+  const r = getRoutine(q.id);
+  if (!r || !usesScript(r, "manual")) throw new UseUsualAI(`"${q.title}" doesn't run by saved code.`);
+  const started = await use("routine_run_now", { id: q.id });
+  if (started.isError) throw new Error(started.text);
+  const runId = listRuns(q.id, 1)[0]?.id;
+  const until = Date.now() + 25_000;
+  for (;;) {
+    const run = runId ? getRun(runId) : undefined;
+    if (run?.status === "succeeded" && run.via === "script") return run.result?.trim() || `Ran "${q.title}" by saved code.`;
+    if (!run || run.via !== "script" || ["failed", "timed_out", "skipped"].includes(run.status) || Date.now() > until)
+      return `Started "${q.title}". ${run?.via === "ai" ? "Its saved code didn't finish, so the AI is doing this run" : "It's still running"}; the result will be in Routines.`;
+    signal.throwIfAborted();
+    await new Promise((res) => setTimeout(res, 200));
+  }
 }
 
 /**
