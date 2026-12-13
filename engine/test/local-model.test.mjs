@@ -148,13 +148,13 @@ test("'use local models only' works with no AI reachable: it switches, starts th
     // What happened on Dan's phone: a tool name in the action slot, then nothing to say. Now it's guided, the
     // read-only weather tool runs, and an empty answer gets one plain retry.
     if (last.includes("Now answer my last message")) return { text: "Tomorrow in Parramatta: showers, 17 to 27°C, 70% chance of rain." };
-    if (last.includes("weather tomorrow") || body.messages.slice(i).some((m) => m.role === "tool")) {
+    if (last.includes("the weather tomorrow, is it") || body.messages.slice(i).some((m) => m.role === "tool")) {
       const tools = body.messages.slice(i).filter((m) => m.role === "tool");
-      if (last.includes("weather tomorrow") && tools.length === 0) return { tool: "dandroid_gateway", args: { action: "routine_run_now", id: "run_e4a9642f6eb9418b" } };
-      if (last.includes("weather tomorrow") && tools.length === 1) return { tool: "dandroid_gateway", args: { action: "weather_forecast", place: "Parramatta", day: "tomorrow" } };
-      if (last.includes("weather tomorrow")) return { text: "" };
+      if (last.includes("the weather tomorrow, is it") && tools.length === 0) return { tool: "dandroid_gateway", args: { action: "routine_run_now", id: "run_e4a9642f6eb9418b" } };
+      if (last.includes("the weather tomorrow, is it") && tools.length === 1) return { tool: "dandroid_gateway", args: { action: "weather_forecast", place: "Parramatta", day: "tomorrow" } };
+      if (last.includes("the weather tomorrow, is it")) return { text: "" };
     }
-    if (!last.includes("add milk")) return { text: "Hello from the phone." };
+    if (!last.includes("pop milk")) return { text: "Hello from the phone." };
     const toolsSince = body.messages.slice(i).filter((m) => m.role === "tool").length;
     if (toolsSince === 0) return { tool: "dandroid_gateway", args: { action: "discover", query: "add a task to my list" } };
     if (toolsSince === 1) return { tool: "dandroid_gateway", args: { action: "execute", tool: "task_add", args: { title: "Buy milk" } } };
@@ -178,7 +178,7 @@ test("'use local models only' works with no AI reachable: it switches, starts th
     assert.match(JSON.stringify(sent.messages), /the only AI the person allows/);
 
     // The phone's AI acts through the gateway: discover, then execute (the real task tool, its normal checks).
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "please add milk to my tasks" });
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "can you pop milk on my task list for later" });
     await e.until(async () => (await said()).some((m) => /Added milk/.test(m.text)), "acted through the gateway", 20000);
     assert.ok((await e.call("/api/todos")).data.canWait.some((t) => t.title === "Buy milk"));
     const discovered = onPhone.seen.find((b) => b.messages.at(-1).role === "tool");
@@ -186,13 +186,20 @@ test("'use local models only' works with no AI reachable: it switches, starts th
     for (const b of onPhone.seen.slice(-3)) assert.ok(JSON.stringify(b).length / 3 < 4096, "every round fits");
 
     // "What is the weather tomorrow": it uses the internet through the gateway, even with a muddled first try.
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "what is the weather tomorrow" });
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "so umm the weather tomorrow, is it going to be nice do you reckon" });
     await e.until(async () => (await said()).some((m) => /Tomorrow in Parramatta: showers/.test(m.text)), "answered the weather", 20000);
-    const rounds = onPhone.seen.filter((b) => JSON.stringify(b.messages).includes("weather tomorrow"));
+    const rounds = onPhone.seen.filter((b) => JSON.stringify(b.messages).includes("the weather tomorrow, is it"));
     const results = rounds.at(-1).messages.filter((m) => m.role === "tool").map((m) => String(m.content));
     assert.match(results[0], /routine_run_now is a tool, not an action/, "the wrong tool wasn't run, and it was told how to ask");
     assert.match(results[1], /Tomorrow in Parramatta, New South Wales: showers, 17 to 27°C, 70% chance of rain \(about 4\.2 mm\), wind up to 22 km\/h, UV 9/);
     assert.ok(!(await said()).some((m) => /<tool_call>|empty answer/.test(m.text)));
+
+    // Asked plainly, the weather needs no AI at all: plain code answers in about a second.
+    const before = onPhone.seen.length;
+    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "Will it rain in Parramatta on Friday?" });
+    const quick = await e.until(async () => (await said()).find((m) => /^Friday|in Parramatta, New South Wales/.test(m.text) && /\(Forecast by Open-Meteo\.\)$/.test(m.text) && !/^Tomorrow in Parramatta: showers/.test(m.text)), "quick weather", 10000);
+    assert.match(quick.text, /70% chance of rain/);
+    assert.equal(onPhone.seen.length, before, "no AI was asked");
 
     // The phone stopped the model (memory, restart): the next message starts it again instead of failing.
     ph.st.running = null;

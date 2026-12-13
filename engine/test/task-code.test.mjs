@@ -354,3 +354,19 @@ test("the phone's AI: routine runs stay out of its memory, written-out tool call
   assert.throws(() => m.dayFor("someday", sat), /today, tomorrow/);
   assert.equal(m.describeCode(61), "showers");
 });
+
+test("quick answers: clear everyday requests are answered by plain code; anything else goes to the AI", () => {
+  const q = m.quickRequest;
+  assert.deepEqual(q("What is the weather tomorrow?"), { kind: "weather", day: "tomorrow" });
+  assert.deepEqual(q("what's the weather tomorrow"), { kind: "weather", day: "tomorrow" });
+  assert.deepEqual(q("Will it rain in Parramatta on Friday?"), { kind: "weather", day: "friday", place: "parramatta" });
+  assert.deepEqual(q("weather in Bondi Beach"), { kind: "weather", day: "today", place: "bondi beach" });
+  assert.deepEqual(q("Hey Main, what's the forecast for tomorrow"), { kind: "weather", day: "tomorrow" });
+  assert.deepEqual(q("What time is it?"), { kind: "clock" });
+  assert.deepEqual(q("what's on today"), { kind: "calendar", day: "today" });
+  assert.deepEqual(q("What do I have on tomorrow?"), { kind: "calendar", day: "tomorrow" });
+  assert.deepEqual(q("show my tasks"), { kind: "tasks" });
+  assert.deepEqual(q("Please add buy milk to my tasks"), { kind: "add-task", title: "buy milk" });
+  for (const t of ["Tell me if it rains tomorrow", "Every morning send me the weather", "Remind me to take an umbrella", "Check the weather warnings", "Why is it so hot", "I love sunny days", "Write a poem about rain", "What's the best umbrella to buy on a website that ships fast and is cheap and good quality?"])
+    assert.equal(q(t), null, t);
+});

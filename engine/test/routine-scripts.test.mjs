@@ -1,4 +1,4 @@
-// Script routines: a job that worked twice with AI is turned into a saved script, runs with no AI,
+// Script routines: a job that worked once with AI is turned into a saved script, runs with no AI,
 // falls back to AI when the script breaks, and can never do more than the helpers allow.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -45,13 +45,10 @@ async function setup(handler) {
   return { model, e, make, detail, runs, runOnce, stop: async () => (await e.stop(), model.close()) };
 }
 
-test("a routine that succeeds twice gets a script written once and switches to script mode", async () => {
+test("a routine that succeeds once gets a script written once and switches to script mode", async () => {
   const s = await setup(() => GOOD);
   try {
     const r = await s.make("Page check", "Fetch the status page and tell me if it is up.");
-    await s.runOnce(r.id);
-    assert.equal(asking(s.model), 0, "one success is not enough");
-    assert.equal((await s.detail(r.id)).mode, "ai");
     await s.runOnce(r.id);
     const d = await s.e.until(async () => ((await s.detail(r.id)).mode === "script" ? await s.detail(r.id) : null), "script mode");
     assert.equal(d.script, GOOD);
@@ -68,7 +65,6 @@ test("a script run makes no AI call, records 'script', and its notify reaches no
   const s = await setup(() => GOOD);
   try {
     const r = await s.make("Page check", "Fetch the status page and tell me if it is up.");
-    await s.runOnce(r.id);
     await s.runOnce(r.id);
     await s.e.until(async () => (await s.detail(r.id)).mode === "script", "script mode");
     const calls = s.model.seen.length;
@@ -93,7 +89,6 @@ test("a failing script falls back to AI once, the script is rewritten, and 3 fai
   try {
     const r = await s.make("Page check", "Fetch the status page and tell me if it is up.");
     await s.runOnce(r.id);
-    await s.runOnce(r.id);
     await s.e.until(async () => (await s.detail(r.id)).mode === "script", "script mode");
     assert.equal(writes, 1);
 
@@ -101,7 +96,7 @@ test("a failing script falls back to AI once, the script is rewritten, and 3 fai
     assert.equal(f1.status, "succeeded", "the AI did the job");
     assert.equal(f1.via, "ai");
     assert.match(f1.note, /^Script failed: page changed; used AI/);
-    assert.equal(s.model.seen.filter((b) => !/without AI|stopped working/.test(JSON.stringify(b.messages))).length >= 3, true);
+    assert.equal(s.model.seen.filter((b) => !/without AI|stopped working/.test(JSON.stringify(b.messages))).length >= 2, true, "the first run and the fallback both used the AI");
     await s.e.until(async () => writes === 2, "script rewritten after the AI run");
     assert.equal((await s.detail(r.id)).mode, "script", "still on script after one failure");
 
@@ -127,7 +122,6 @@ test("a script that returns nothing counts as a failure", async () => {
   const s = await setup(() => "const x = 1;");
   try {
     const r = await s.make("Page check", "Fetch the status page and tell me if it is up.");
-    await s.runOnce(r.id);
     await s.runOnce(r.id);
     await s.e.until(async () => (await s.detail(r.id)).mode === "script", "script mode");
     const run = await s.runOnce(r.id);
