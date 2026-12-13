@@ -3,6 +3,10 @@
 This guide is for DanDroid itself, and for any AI or person changing how it writes task code. DanDroid follows it on
 its own, in the background. Dan doesn't need to do anything.
 
+## Quick answers (no AI, about a second)
+
+Everyday requests are answered by plain code before any AI is asked (`engine/src/quick-answers.ts`, run by `runQuick` in `agent.ts`): the time and date, the weather ("what's the weather tomorrow", "will it rain in Parramatta on Friday"), today's or tomorrow's calendar, your Tasks list, and "add … to my tasks". Each goes through the bot's real tool, so approvals and the log are the same. Anything less clear, or anything that sets something up for later ("tell me if…", "every morning…"), goes to the AI as usual.
+
 ## Why
 
 Doing the same job again and again with an AI costs tokens and time, and the answer can change from run to run. Once
@@ -13,8 +17,8 @@ The result is faster, cheaper and the same every time.
 
 | What | When |
 |---|---|
-| Write code for a routine | After the AI has done the routine well **twice** (`afterAiRun` in `engine/src/routine-scripts.ts`). |
-| Catch up after an update | Once, a few minutes after start-up: every routine the AI has *already* done well twice gets its code, one at a time (`catchUpScripts`). |
+| Write code for a routine | After the AI has done the routine well **once** (routines repeat by nature, so there's no reason to wait) (`afterAiRun` in `engine/src/routine-scripts.ts`). |
+| Catch up after an update | Once, a few minutes after start-up: every routine the AI has *already* done well gets its code, one at a time (`catchUpScripts`). |
 | Fix broken code | When the code fails, the AI does that run instead. Its next good run rewrites the code (`rewrite`). |
 | Give up on code | After 3 code failures in a row, the routine goes back to the AI for good (`scriptFailed`). |
 | Never | Built-in routines, alert routines, routines with a judgement condition, and jobs about new text (summarise, draft, reply, review…) stay on AI (`neverScripted`). |
@@ -101,7 +105,7 @@ jobs that need judgement or approval stay with the AI on purpose.
 | Drafting replies, letters and documents; shopping searches; payments | Stay with the AI, and anything sent, paid or deleted needs Dan's approval |
 
 To use one, ask DanDroid for a routine in plain words (for example "every morning, warn me about due dates in my
-email"). After two good AI runs it writes code shaped like the closest example. The names and addresses in the
+email"). After its first good AI run it writes code shaped like the closest example. The names and addresses in the
 examples are made up; DanDroid fills in the real ones from the routine's instructions.
 
 Every example is run in the real sandbox by `engine/test/task-code.test.mjs` with fake helpers.

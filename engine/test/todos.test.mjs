@@ -82,8 +82,14 @@ test("Start hands the task to Main as the person's message; bots add and suggest
     g = (await e.call("/api/todos")).data;
     assert.ok(g.important[0].startedAt, "marked started");
 
-    await e.call(`/api/bots/${r.botId}/messages`, "POST", { text: "Please add milk to my tasks" });
-    await e.until(async () => (await e.call("/api/todos")).data.canWait.some((x) => x.title === "Buy milk"), "task_add added it");
+    // Said plainly, adding a task is a quick answer: plain code through the same task_add tool, no AI call.
+    const calls = model.seen.length;
+    await e.call(`/api/bots/${r.botId}/messages`, "POST", { text: "Please add buy milk to my tasks" });
+    await e.until(async () => (await e.call("/api/todos")).data.canWait.some((x) => /^buy milk$/i.test(x.title)), "task_add added it");
+    assert.equal(model.seen.length, calls, "no AI was asked");
+    // Said loosely, the AI still does it with the tool.
+    await e.call(`/api/bots/${r.botId}/messages`, "POST", { text: "could you jot down that I need to add milk somewhere" });
+    await e.until(async () => (await e.call("/api/todos")).data.canWait.some((x) => x.title === "Buy milk"), "the AI added it with task_add");
     await e.call(`/api/bots/${r.botId}/messages`, "POST", { text: "I noticed the rates notice" });
     g = await e.until(async () => {
       const v = (await e.call("/api/todos")).data;

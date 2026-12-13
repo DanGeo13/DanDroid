@@ -12,3 +12,4 @@ export { createRoutine, getRoutine, failStreak, addRun } from "../src/routines.t
 export { tick } from "../src/scheduler.ts";
 export { fitLocalRequest, LOCAL_ONLY_RULES, phoneHistory, stripToolMarkup } from "../src/agent.ts";
 export { dayFor, describeCode } from "../src/forecast.ts";
+export { quickRequest } from "../src/quick-answers.ts";

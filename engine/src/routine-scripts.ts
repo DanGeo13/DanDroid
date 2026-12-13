@@ -16,7 +16,7 @@ import { suggestTodo } from "./todos.ts";
 import { looksLikeCode, looksSecret } from "./audit.ts";
 
 /**
- * Script routines: a repeating job that the AI has done well twice is turned
+ * Script routines: a repeating job that the AI has done well once is turned
  * into a short saved JavaScript script, so later runs need no AI at all.
  *
  * The script runs in a locked-down Node `vm` context: no require, process,
@@ -383,7 +383,7 @@ const inFlight = new Set<string>();
 
 async function learn(r: Routine) {
   const result = r.lastResult?.summary ? `\nWhat the last AI run reported: ${clip(r.lastResult.summary, 400)}` : "";
-  const prompt = `A repeating routine called "${r.title}" has worked twice with AI. Write a small JavaScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
+  const prompt = `A repeating routine called "${r.title}" has worked with AI. Write a small JavaScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
   const reply = await writeDraft(r.botId, prompt);
   if (isNotScriptable(reply)) {
     changeScript(r.id, (x) => void (x.scriptInfo = { ...x.scriptInfo!, notScriptable: true, note: "Stays on AI: this job needs judgement." }));
@@ -408,7 +408,7 @@ async function rewrite(r: Routine) {
   if (refused) changeScript(r.id, (x) => void (x.scriptInfo = { ...x.scriptInfo!, note: `Script not rewritten: ${refused}` }));
 }
 
-/** Called when an AI run ends. After two good AI runs DanDroid asks for a script; after a good run that followed a failed script, for a better one. */
+/** Called when an AI run ends. After the first good AI run DanDroid asks for a script (a routine repeats by nature); after a good run that followed a failed script, for a better one. */
 export async function afterAiRun(routineId: string, ok: boolean) {
   const r0 = getRoutine(routineId);
   if (!r0 || inFlight.has(routineId)) return;
@@ -421,7 +421,7 @@ export async function afterAiRun(routineId: string, ok: boolean) {
   const i = r.scriptInfo!;
   if (r.forceAi || i.locked || i.notScriptable) return;
   const rewriting = r.mode === "script" && !!r.script && !!i.needsRewrite;
-  const learning = r.mode !== "script" && !r.script && !i.asked && i.aiWins >= 2 && !neverScripted(r);
+  const learning = r.mode !== "script" && !r.script && !i.asked && i.aiWins >= 1 && !neverScripted(r);
   if (!rewriting && !learning) return;
   inFlight.add(routineId);
   try {
@@ -464,13 +464,13 @@ export function catchUpCandidates(): Routine[] {
     const i = r.scriptInfo;
     if (r.script || r.forceAi || i?.asked || i?.notScriptable || i?.locked || neverScripted(r)) return false;
     const wins = listRuns(r.id, 200).filter((x) => x.status === "succeeded" && x.via !== "script").length;
-    return wins >= 2;
+    return wins >= 1;
   });
 }
 
 /**
  * After this update, turn the repeating jobs DanDroid has ALREADY done well into saved code, one at a time (a pause
- * between each), instead of waiting for two more AI runs each. Runs once; every result goes in the "What I did" log.
+ * between each), instead of waiting for more AI runs. Runs once; every result goes in the "What I did" log.
  */
 export async function catchUpScripts(gapMs = 90_000) {
   if (catchUp.get().done) return [];

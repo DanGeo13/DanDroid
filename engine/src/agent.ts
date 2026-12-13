@@ -21,7 +21,8 @@ import { clip, errorText, id as newId } from "./util.ts";
 import * as gw from "./gateway.ts";
 import { outputCap, sanitiseError, ShownError, taskKind, type TaskKind } from "./output-cap.ts";
 import { config } from "./config.ts";
-import { fmtLong } from "./time.ts";
+import { fmtLong, localParts } from "./time.ts";
+import { quickRequest, type Quick } from "./quick-answers.ts";
 import { mcpTokenFor } from "./mcp-server.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import type { Block, ModelTurn, Msg } from "./types.ts";
@@ -378,6 +379,17 @@ async function drain(botId: string) {
           await switchLocalOnly(bot, switchTo);
           usual = false;
         }
+        // Everyday requests (weather, time, today's calendar, tasks): plain code answers in about a second, no AI.
+        const quick = usual && said && !batch[0].attachments?.length ? quickRequest(said) : null;
+        if (quick) {
+          try {
+            await runQuick(bot, quick, said, ctl.signal);
+            usual = false;
+          } catch (e) {
+            if (ctl.signal.aborted) throw e;
+            showActivity(botId, null); // couldn't: the AI answers as usual
+          }
+        }
         if (usual && specialistsReady() && batch.every((b) => b.source === "you")) {
           try {
             await runSpecialistTurn(bot, batch, ctl.signal);
@@ -524,6 +536,56 @@ function announceSwitch(bot: Bot, st: Attempt, from: ProviderConfig, to: Provide
     const m = addMessage(bot.id, { role: "note", text, status: "done" });
     emit("message", { botId: bot.id, message: m });
   }
+}
+
+/** Answers a quick request with plain code through the bot's real tools (same approvals and log), no AI. */
+async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
+  const started = Date.now();
+  showActivity(bot.id, "Quick answer · plain code, no AI");
+  let text: string;
+  if (q.kind === "clock") text = `It's ${fmtLong(new Date())}.`;
+  else {
+    const tools = await toolsFor(bot, true);
+    const use = async (name: string, input: Record<string, unknown>) => {
+      if (!tools.some((t) => t.spec.name === name)) throw new UseUsualAI(`This bot can't use ${name}.`);
+      const r = await runTool(bot, tools, { type: "tool_use", id: newTurnId(), name, input }, signal);
+      if (r.type !== "tool_result") throw new Error("no result");
+      return { text: String(r.content ?? ""), isError: Boolean(r.isError) };
+    };
+    if (q.kind === "weather") {
+      const r = await use("weather_forecast", { day: q.day, ...(q.place ? { place: q.place } : {}) });
+      // "Which suburb?" and similar are answers too: plain and quick. Only a broken service goes to the AI.
+      if (r.isError && !/suburb|couldn't find|no forecast|day must/i.test(r.text)) throw new Error(r.text);
+      text = r.text.replace(/^ERROR:\s*/, "");
+    } else if (q.kind === "tasks") text = (await use("task_list", {})).text || "Your Tasks list is empty.";
+    else if (q.kind === "add-task") {
+      const r = await use("task_add", { title: q.title });
+      if (r.isError) throw new Error(r.text);
+      text = r.text;
+    } else {
+      const date = localParts(new Date(Date.now() + (q.day === "tomorrow" ? 86_400_000 : 0))).ymd;
+      const r = await use("calendar_day", { date });
+      if (r.isError) throw new Error(r.text);
+      const day = JSON.parse(r.text) as { events: { title: string; start: string; end: string; allDay: boolean }[]; partial: boolean };
+      const hm = (iso: string) => localParts(new Date(iso)).hm;
+      const lines = day.events.sort((a, b) => a.start.localeCompare(b.start)).map((e) => `- ${e.allDay ? "All day" : `${hm(e.start)}–${hm(e.end)}`} ${e.title}`);
+      const label = q.day === "tomorrow" ? "Tomorrow" : "Today";
+      text = lines.length ? `${label}:\n${lines.join("\n")}` : `Nothing on your calendar ${q.day}.`;
+      if (day.partial) text += "\n(Some calendars couldn't be read.)";
+    }
+  }
+  signal.throwIfAborted();
+  const m = addMessage(bot.id, { role: "assistant", text, status: "done" });
+  emit("message", { botId: bot.id, message: m });
+  activityStep(bot.id, { stage: "respond", capability: "rules", status: "completed", summary: `Answered by plain code in ${((Date.now() - started) / 1000).toFixed(1)} s (no AI)` });
+  showActivity(bot.id, null);
+  const h = history(bot.id);
+  h.push({ role: "user", content: [{ type: "text", text: said }] }, { role: "assistant", content: [{ type: "text", text }] });
+  setHistory(bot.id, h);
+  markSeen(bot.id, "api", waitingIds(bot.id));
+  lastReply.set(bot.id, text);
+  const cur = getBot(bot.id);
+  if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
 }
 
 /**
