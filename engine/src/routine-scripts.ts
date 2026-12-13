@@ -178,7 +178,7 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
 }
 
 /** The helpers a routine script gets. Read-only, plus telling the person. */
-export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">): Record<string, Helper> {
+export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertText?: string): Record<string, Helper> {
   let fetches = 0;
   let notifies = 0;
   let searches = 0;
@@ -277,10 +277,13 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">): Record<
       const t = suggestTodo({ title: shown(title, 120), why: shown(why, 200), by: clip(r.title, 40) });
       return t ? "suggested" : "already on the list";
     },
+    // The alert that started this run (alert routines), as text; codes and keys hidden. null for scheduled runs.
+    alert: async () => (alertText?.trim() ? shown(alertText.trim(), 2000) : null),
   };
 }
 
-export const runScript = (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS) => runSandboxed(asBody(r.script ?? ""), makeHelpers(r), limitMs);
+/** Runs a routine's saved script. `alertText`: the alert that started it, for routines that react to alerts. */
+export const runScript = (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS, alertText?: string) => runSandboxed(asBody(r.script ?? ""), makeHelpers(r, alertText), limitMs);
 
 // ---------------- Choosing and learning ----------------
 
@@ -293,7 +296,7 @@ const withoutWatchPhrases = (text: string) =>
 
 /** Whether a routine runs by script right now. */
 export function usesScript(r: Routine, trigger: Run["trigger"]): boolean {
-  return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && trigger !== "retry" && trigger !== "decision" && trigger !== "context" && r.schedule.kind !== "alert";
+  return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && trigger !== "retry" && trigger !== "decision" && trigger !== "context";
 }
 
 const HELPER_DOCS = `Helpers (every one returns a Promise: always await it):
@@ -310,6 +313,7 @@ const HELPER_DOCS = `Helpers (every one returns a Promise: always await it):
 - emailSearch(gmailQuery, max?) -> { messages: [{ id, threadId, from, subject, text, at, unread }], problems } (read only, at most 5 searches a run)
 - calendarEvents(fromISO, toISO, calendarName?) -> { events: [{ calendar, title, start, end, allDay, location }], problems } (up to 31 days)
 - suggestTask(title, why) -> puts a suggestion in Tasks (the person accepts or dismisses it; at most 3 a run)
+- alert() -> for routines that run when an alert arrives: the alert's text (type, from, priority, title, body), or null
 Text that looks like a one-time code, key or password arrives as "${HIDDEN}".`;
 
 /**
@@ -373,7 +377,6 @@ function save(rid: string, code: string): string | null {
 /** Why this routine is never turned into a script (no AI call needed), or null. */
 export function neverScripted(r: Routine): string | null {
   if (r.system) return "built-in routine";
-  if (r.schedule.kind === "alert") return "it reacts to new alerts";
   if (r.schedule.conditions) return "it has a condition that needs judgement";
   if (JUDGEMENT.test(withoutWatchPhrases(`${r.title} ${r.prompt}`))) return "it needs judgement on new text";
   return null;
@@ -383,7 +386,8 @@ const inFlight = new Set<string>();
 
 async function learn(r: Routine) {
   const result = r.lastResult?.summary ? `\nWhat the last AI run reported: ${clip(r.lastResult.summary, 400)}` : "";
-  const prompt = `A repeating routine called "${r.title}" has worked with AI. Write a small JavaScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
+  const onAlert = r.schedule.kind === "alert" ? "\n\nThis routine runs each time a matching alert arrives: read it with await alert() and decide with plain code." : "";
+  const prompt = `A repeating routine called "${r.title}" has worked with AI. Write a small JavaScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}${onAlert}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
   const reply = await writeDraft(r.botId, prompt);
   if (isNotScriptable(reply)) {
     changeScript(r.id, (x) => void (x.scriptInfo = { ...x.scriptInfo!, notScriptable: true, note: "Stays on AI: this job needs judgement." }));

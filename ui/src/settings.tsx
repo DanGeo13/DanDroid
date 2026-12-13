@@ -44,7 +44,7 @@ function useLoad<T>(path: string, deps: unknown[] = []): [T | null, () => void, 
 const ExpertSettings = lazyScreen(() => import("./expert-settings.tsx").then((m) => m.ExpertSettings));
 
 // ---------------- AI ----------------
-/** Phone model first: the on-phone model answers by default; the bot's own AI takes over when needed. */
+/** Phone model first (off by default): the on-phone model answers first; the bot's own AI takes over when needed. */
 function PhoneFirst() {
   const [st, reload] = useLoad<any>("local-first");
   if (!st) return null;

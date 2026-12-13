@@ -255,7 +255,7 @@ test("the helpers only read, notify and suggest tasks: no sending, and only GET 
   const bot = m.createBot({ name: "Scripty" });
   const rt = m.createRoutine({ botId: bot.id, title: "T", prompt: "p", schedule: { kind: "daily", time: "03:00" } });
   const names = Object.keys(m.makeHelpers(rt)).sort();
-  assert.deepEqual(names, ["calendarBusy", "calendarEvents", "calendarList", "describeFile", "emailSearch", "fetchJson", "fetchText", "fmtLong", "loadState", "localParts", "messages", "notify", "now", "phoneNotifications", "readFile", "saveState", "suggestTask"]);
+  assert.deepEqual(names, ["alert", "calendarBusy", "calendarEvents", "calendarList", "describeFile", "emailSearch", "fetchJson", "fetchText", "fmtLong", "loadState", "localParts", "messages", "notify", "now", "phoneNotifications", "readFile", "saveState", "suggestTask"]);
   // Reading messages and searching email is fine; nothing may send, reply, move or change them.
   assert.ok(!names.some((n) => /send|post|pay|delete|reply|draft|forward|archive|move|mark|label|setting|write|create|update/i.test(n)));
   const out = await m.runSandboxed('const p = await localParts("2026-03-04T10:15:00"); await notify("Direct", "check"); return p.ymd + " " + typeof (await now());', m.makeHelpers(rt));

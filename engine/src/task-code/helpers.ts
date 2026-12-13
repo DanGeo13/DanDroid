@@ -39,6 +39,8 @@ export interface Helpers {
   calendarEvents(fromISO: string, toISO: string, calendarName?: string): Promise<{ events: CalendarEvent[]; problems: string[] }>;
   /** Suggest a task in Tasks → Suggested; the person accepts or dismisses it. At most 3 a run. */
   suggestTask(title: string, why: string): Promise<"suggested" | "already on the list">;
+  /** For routines that run when an alert arrives: the alert's text (type, from, priority, title, body), or null. */
+  alert(): Promise<string | null>;
 }
 
 /** Text that looks like a one-time code, key or password arrives as this instead. */

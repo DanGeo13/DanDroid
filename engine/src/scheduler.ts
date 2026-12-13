@@ -114,7 +114,7 @@ const okToStart = new Set<string>();
 async function runBySavedScript(r: Routine, run: Run, extra?: string) {
   patchRun(run.id, { status: "running", startedAt: new Date().toISOString() });
   try {
-    const text = await runScript(r);
+    const text = await runScript(r, undefined, r.schedule.kind === "alert" ? extra : undefined);
     if (getRun(run.id)?.status !== "running") return; // stopped meanwhile (e.g. timed out)
     scriptSucceeded(r.id);
     finish(run.id, "succeeded", text);

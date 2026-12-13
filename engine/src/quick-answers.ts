@@ -8,7 +8,20 @@
 export type Quick =
   | { kind: "clock" }
   | { kind: "weather"; day: string; place?: string; guess?: boolean }
-  | { kind: "calendar"; day: "today" | "tomorrow" }
+  /** day: today, tomorrow, a weekday, "next <weekday>", a date ("15 december", "the 15th"), "this week", "next week" or "the weekend". */
+  | { kind: "calendar"; day: string }
+  /** Today's calendar, weather and tasks together. */
+  | { kind: "my-day" }
+  /** Messages on the Reply Desk that may need a reply. */
+  | { kind: "replies" }
+  /** Missed calls from the phone's notifications (last 24 hours). */
+  | { kind: "missed-calls" }
+  /** The bot's routines and how each one runs. */
+  | { kind: "routines" }
+  /** DanDroid's own "What I did" record for today. */
+  | { kind: "what-i-did" }
+  /** Today's journeys and leave-by times already checked (uses no traffic checks). */
+  | { kind: "journeys" }
   | { kind: "tasks" }
   | { kind: "add-task"; title: string }
   /** A plain-code check that needs no input: weather warnings, upcoming bills, duplicate calendar events today. */
@@ -17,6 +30,11 @@ export type Quick =
   | { kind: "routine"; id: string; title: string };
 
 const DAY = "today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday";
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+/** The days a calendar question can name (the whole phrase must be one of these). */
+const CAL_DAY = `(?:today|tonight|tomorrow|(?:this |next )?(?:${WEEKDAYS.join("|")})|(?:the )?\\d{1,2}(?:st|nd|rd|th)?(?: of)?(?: (?:${MONTH}))?|(?:${MONTH}) \\d{1,2}(?:st|nd|rd|th)?|this week|next week|the week|the weekend|this weekend|next weekend|the rest of the week)`;
 /** Requests that set something up or need judgement: never a quick answer. */
 const NOT_QUICK = /\b(remind|reminder|tell me (?:if|when)|let me know|alert|notify|every|each|whenever|routine|set up|schedule|why|should i|compare|warnings?|email|text|message|send|buy|best|cheap|price|shop|website|poem|story)\b/i;
 
@@ -39,11 +57,19 @@ export function quickRequest(text: string): Quick | null {
   if (/^(?:check |show (?:me )?|list )?(?:my )?upcoming bills$/.test(t)) return { kind: "check", tool: "upcoming_bills" };
   if (/^(?:check |find |show (?:me )?)?(?:my )?duplicate calendar events today$/.test(t)) return { kind: "check", tool: "calendar_duplicates_today" };
 
+  if (/^(?:who(?:'s| is) waiting (?:on|for) me|what needs (?:a |my )?(?:reply|replies|answer)|(?:any|what) (?:messages|emails|texts) (?:do i need to|to|should i) (?:reply|answer|respond)(?: to)?|(?:show|list|check)(?: me)? (?:the |my )?reply desk|any (?:messages|emails|texts) waiting(?: for me| for a reply)?|who do i need to (?:reply|get back) to)$/.test(t)) return { kind: "replies" };
+
   if (NOT_QUICK.test(t)) return null;
 
-  const cal = t.match(/^(?:what's on|what is on|what do i have(?: on)?|what have i got(?: on)?|what's happening|show(?: me)? my (?:calendar|day|schedule)|my (?:calendar|schedule))(?: for)? (today|tomorrow)$/) ??
-    t.match(/^(?:what's|what is) (?:on )?my (?:calendar|schedule)(?: for| on)? (today|tomorrow)$/);
-  if (cal) return { kind: "calendar", day: cal[1] as "today" | "tomorrow" };
+  const cal = t.match(new RegExp(`^(?:what's on|what is on|what do i have(?: on)?|what have i got(?: on)?|what's happening|what's planned|anything on|am i (?:free|busy)|show(?: me)? my (?:calendar|day|schedule|week)|my (?:calendar|schedule))(?: for| on)? (${CAL_DAY})$`)) ??
+    t.match(new RegExp(`^(?:what's|what is|what does) (?:on )?my (?:calendar|schedule|week|day)(?: look)?(?: like)?(?: for| on)? (${CAL_DAY})$`));
+  if (cal) return { kind: "calendar", day: cal[1].replace(/^tonight$/, "today") };
+  if (/^(?:what(?:'s| is| does) my (?:day|week)(?: look)?(?: like)?|what's on this week|what do i have on this week)$/.test(t)) return /week/.test(t) ? { kind: "calendar", day: "this week" } : { kind: "my-day" };
+  if (/^(?:how(?:'s| is) my day(?: looking)?|brief me|give me (?:a |my )?(?:quick )?(?:rundown|brief|briefing|summary)(?: for today)?|my day(?: today)?|what's my day like today)$/.test(t)) return { kind: "my-day" };
+  if (/^(?:(?:did i|have i) (?:miss|missed|get|had) any (?:phone )?calls(?: today)?|any missed calls(?: today)?|who (?:called|rang)(?: me)?(?: today)?|did anyone (?:call|ring)(?: me)?(?: today)?|show(?: me)? (?:my )?missed calls)$/.test(t)) return { kind: "missed-calls" };
+  if (/^(?:show|list|what are)(?: me)? (?:my |all (?:my )?)?routines$/.test(t)) return { kind: "routines" };
+  if (/^(?:what (?:have you|did you) (?:been )?(?:do|done|doing)(?: today| lately| recently)?|what have you done(?: today)?|show(?: me)? what you(?:'ve)? did(?: today)?|show(?: me)? what you've done(?: today)?)$/.test(t)) return { kind: "what-i-did" };
+  if (/^(?:when (?:do|should) i (?:need to )?(?:leave|head off|go)(?: today)?|what(?:'s| are) my (?:trips|journeys)(?: today)?|any (?:trips|journeys) today)$/.test(t)) return { kind: "journeys" };
 
   if (/\b(weather|forecast|rain|raining|temperature|temp|umbrella|how hot|how cold|sunny|storms?)\b/.test(t)) {
     // Questions only ("what's the weather…", "will it rain…", "weather tomorrow"), not statements about the weather.
@@ -86,7 +112,9 @@ export function quickFollowUp(text: string, prev: Quick | null | undefined): Qui
   const dayRe = `(?:on |for |this )?(${DAY})`;
   let m: RegExpMatchArray | null;
   let next: { day?: string; place?: string; guess?: boolean } | null = null;
-  if ((m = rest.match(new RegExp(`^${dayRe}$`)))) next = { day: day(m[1]) };
+  const calDay = prev.kind === "calendar" ? rest.match(new RegExp(`^(?:on |for )?(${CAL_DAY})$`)) : null;
+  if (calDay) next = { day: day(calDay[1]) };
+  else if ((m = rest.match(new RegExp(`^${dayRe}$`)))) next = { day: day(m[1]) };
   else if ((m = rest.match(new RegExp(`^(?:in|at|for|around|near) (${PLACE}?)(?: ${dayRe})?$`)))) next = { place: m[1], ...(m[2] ? { day: day(m[2]) } : {}) };
   else if ((m = rest.match(new RegExp(`^${dayRe} (?:in|at|for|around|near) (${PLACE})$`)))) next = { day: day(m[1]), place: m[2] };
   // A bare name ("what about Parramatta?") only after "what about" / "how about" / "and", only for the weather, and
@@ -97,7 +125,7 @@ export function quickFollowUp(text: string, prev: Quick | null | undefined): Qui
     new RegExp(`\\b(?:${DAY}|home|here)\\b|^(?:the|my)$`).test(next.place))) return null;
 
   if (prev.kind === "calendar") {
-    if (next.place || (next.day !== "today" && next.day !== "tomorrow")) return null; // the calendar quick answer knows today and tomorrow only
+    if (next.place || !next.day) return null;
     return { kind: "calendar", day: next.day };
   }
   const place = next.place ?? prev.place;
@@ -116,4 +144,58 @@ export function routineRequest(text: string, routines: { id: string; title: stri
   const want = name(m[1]);
   const hits = routines.filter((r) => name(r.title) === want || name(r.title).replace(/ routine$/, "") === want);
   return hits.length === 1 ? { kind: "routine", id: hits[0].id, title: hits[0].title } : null;
+}
+
+/**
+ * The dates a calendar day phrase means, from today's date (YYYY-MM-DD) and weekday (0 = Sunday): the first date,
+ * how many days, and a label. Plain date maths; null if the phrase isn't a day this understands.
+ */
+export function calendarDays(phrase: string, todayYmd: string, todayWd: number): { from: string; days: number; label: string } | null {
+  const p = phrase.toLowerCase().trim();
+  const add = (n: number) => {
+    const d = new Date(`${todayYmd}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  const nice = (ymd: string) => {
+    const d = new Date(`${ymd}T12:00:00Z`);
+    return `${WEEKDAYS[d.getUTCDay()][0].toUpperCase()}${WEEKDAYS[d.getUTCDay()].slice(1)} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()][0].toUpperCase()}${MONTHS[d.getUTCMonth()].slice(1)}`;
+  };
+  const one = (n: number, label?: string) => ({ from: add(n), days: 1, label: label ?? nice(add(n)) });
+  if (/^\d{4}-\d{2}-\d{2}$/.test(p)) return { from: p, days: 1, label: p === add(0) ? "Today" : p === add(1) ? "Tomorrow" : nice(p) };
+  if (p === "today" || p === "tonight") return one(0, "Today");
+  if (p === "tomorrow") return one(1, "Tomorrow");
+  if (p === "this week" || p === "the week") return { from: add(0), days: 7, label: "The next 7 days" };
+  if (p === "the rest of the week") return { from: add(0), days: Math.max(1, 7 - todayWd), label: "The rest of this week" };
+  if (p === "next week") {
+    const toMonday = ((1 - todayWd + 7) % 7) || 7;
+    return { from: add(toMonday), days: 7, label: `Next week (from ${nice(add(toMonday))})` };
+  }
+  if (/^(?:the |this |next )?weekend$/.test(p)) {
+    const toSat = p.startsWith("next") ? ((6 - todayWd + 7) % 7) + 7 : todayWd === 0 ? -1 : (6 - todayWd + 7) % 7;
+    return { from: add(toSat), days: 2, label: `The weekend (${nice(add(toSat))})` };
+  }
+  const wd = p.match(/^(this |next )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/);
+  if (wd) {
+    let n = (WEEKDAYS.indexOf(wd[2]) - todayWd + 7) % 7;
+    if (wd[1] === "next " && n === 0) n = 7;
+    return one(n, n === 0 ? "Today" : n === 1 ? "Tomorrow" : undefined);
+  }
+  const monthNo = (w: string) => MONTHS.findIndex((m) => m.startsWith(w.slice(0, 3)));
+  const dm = p.match(new RegExp(`^(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)?(?: (${MONTH}))?$`)) ?? null;
+  const md = p.match(new RegExp(`^(${MONTH}) (\\d{1,2})(?:st|nd|rd|th)?$`));
+  const dayNo = dm ? Number(dm[1]) : md ? Number(md[2]) : 0;
+  if (!dayNo || dayNo > 31) return null;
+  const [y, mo] = todayYmd.split("-").map(Number);
+  let month = dm ? (dm[2] ? monthNo(dm[2]) + 1 : mo) : monthNo(md![1]) + 1;
+  let year = y;
+  // No month: this month, or next month if that day has passed. A month before this one means next year.
+  if (dm && !dm[2] && dayNo < Number(todayYmd.slice(8))) month += 1;
+  if (month > 12) { month -= 12; year += 1; }
+  if ((dm?.[2] || md) && month < mo) year += 1;
+  const ymd = `${year}-${String(month).padStart(2, "0")}-${String(dayNo).padStart(2, "0")}`;
+  const check = new Date(`${ymd}T12:00:00Z`);
+  if (Number.isNaN(check.getTime()) || check.getUTCDate() !== dayNo) return null; // e.g. 31 November
+  const label = ymd === add(0) ? "Today" : ymd === add(1) ? "Tomorrow" : nice(ymd);
+  return { from: ymd, days: 1, label };
 }

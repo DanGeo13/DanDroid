@@ -13,6 +13,18 @@ Also answered by plain code (engine 0.17.85):
 - **Checks**: "check the weather warnings", "show my upcoming bills", "find duplicate calendar events today" (exact phrases).
 - **"Run my <routine>"** for one of the bot's routines that already runs by saved code (its exact name). The script runs and its result is the reply; if the script fails, the AI does that run as before.
 
+Also answered by plain code (engine 0.17.86):
+
+- **Calendar for any day**: "What do I have on for Thursday?", "next Monday", "the 15th", "15 December", "this week", "next week", "the weekend", and follow-ups like "And Friday?".
+- **Your day**: "What's my day look like?" / "brief me": today's calendar, weather and tasks together.
+- **Waiting on you**: "Who's waiting on me?" / "what needs a reply?" (the Reply Desk).
+- **Missed calls**: "Any missed calls?" (the phone's notifications, last 24 hours).
+- **Routines**: "Show my routines" (each one says whether it runs by saved code or AI).
+- **What DanDroid did**: "What have you done today?"
+- **Journeys**: "When do I need to leave?" / "what are my journeys today?" (no traffic checks used).
+
+Codes, keys and passwords are hidden in these answers, so they never reach the chat history an AI reads later.
+
 None of these choose, check or start an AI model first. "Local AI only" never blocks them: it only stops online AI from thinking, never the internet (weather, web search, web pages).
 
 ## Why
@@ -29,7 +41,8 @@ The result is faster, cheaper and the same every time.
 | Catch up after an update | Once, a few minutes after start-up: every routine the AI has *already* done well gets its code, one at a time (`catchUpScripts`). |
 | Fix broken code | When the code fails, the AI does that run instead. Its next good run rewrites the code (`rewrite`). |
 | Give up on code | After 3 code failures in a row, the routine goes back to the AI for good (`scriptFailed`). |
-| Never | Built-in routines, alert routines, routines with a judgement condition, and jobs about new text (summarise, draft, reply, review…) stay on AI (`neverScripted`). |
+| Routines that react to alerts | Also get code (engine 0.17.86). The code reads the alert with `alert()`. |
+| Never | Built-in routines, routines with a judgement condition, and jobs about new text (summarise, draft, reply, review…) stay on AI (`neverScripted`). |
 
 Every saved script, skipped routine and failure is written to the **What I did** log (`engine/src/process-log.ts`),
 so nothing happens silently.
@@ -66,6 +79,7 @@ helper returns a Promise, so always `await` it.
 | `emailSearch(query, max?)` | A read-only Gmail search using Gmail's own search words (at most 5 a run, 20 results each). Nothing is marked read or moved. |
 | `calendarEvents(fromISO, toISO, calendarName?)` | Events in a window of up to 31 days, from every calendar or the ones whose name contains `calendarName`. |
 | `suggestTask(title, why)` | Put a suggestion in Tasks → Suggested; Dan accepts or dismisses it (at most 3 a run). |
+| `alert()` | For routines that run when an alert arrives: the alert's text (type, from, priority, title, body), or `null`. |
 
 **Codes and keys never reach code.** Any text that looks like a one-time code, PIN, key or password arrives as
 `[hidden: looks like a code, key or password]` (`looksLikeCode` and `looksSecret` in `engine/src/audit.ts`). Phone
