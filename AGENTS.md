@@ -155,6 +155,14 @@ his phone.
 
 ### Current status
 
+- Indexers (engine 0.17.88): More → Indexers. Your own Torznab list (`engine/src/indexers.ts`, routes
+  `/api/indexers*`): address + API key (key in encrypted secrets, never returned, logged or given to an AI); Test only
+  asks `t=caps`. Prowlarr (`prowlarr.ts`, routes `/api/prowlarr*`): a Prowlarr on another device (address + key) or
+  "Prowlarr inside DanDroid" (`prowlarr-builtin.ts`, switch `prowlarr.builtin`, off by default), which downloads the
+  official linux-musl-core-arm64 build plus Alpine libraries and runs it on 127.0.0.1 only. Indexers that sign in with
+  a password, cookie or code are refused (`LOGIN_FIELD`): they're set up in Prowlarr's own page. Test:
+  `engine/test/indexers.test.mjs` (stand-in Prowlarr). The real Prowlarr has NOT been run on a phone; it may not start.
+  Guide: `docs/INDEXERS.md`.
 - Released 7 Dec 2026: run 47750187778 (engine 0.17.49: work list, Compare options) and run 47755964581 (engine 0.17.51:
   handoffs, repeating tasks). App 0.19.4.
 - Work list (PR #102, merged; engine 0.17.48, rebuilt after the first attempt was never pushed): give a bot a
