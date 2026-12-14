@@ -25,7 +25,8 @@ export const ROUTES = {
 } as const satisfies Record<string, { label: string; level: number; families: readonly Family[] }>;
 export type Intent = keyof typeof ROUTES;
 
-export const EXTERNAL_REQUEST = /^\s*(?:please\s+)?(?:ask|use|switch to)\s+(codex|claude(?: code)?|chatgpt)\b/i;
+/** "Ask ChatGPT …" (or its program's name, Codex): sends the text to your ChatGPT subscription. Claude Code was removed in 0.17.87. */
+export const EXTERNAL_REQUEST = /^\s*(?:please\s+)?(?:ask|use|switch to)\s+(chatgpt|codex)\b/i;
 
 export function classifyExpert(text: string, images: boolean): Intent {
   if (images) return "image";

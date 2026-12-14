@@ -10,7 +10,7 @@ import { clip, errorText } from "./util.ts";
 import { cliPermission } from "./providers/cli.ts";
 
 /**
- * DanDroid as an MCP server, so Claude Code and Codex (on the phone or on
+ * DanDroid as an MCP server, so ChatGPT (its official program, on the phone or on
  * a paired computer) can use the phone's tools and ask you for approval.
  */
 let key: string | undefined;

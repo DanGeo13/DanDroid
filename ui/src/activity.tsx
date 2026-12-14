@@ -30,7 +30,7 @@ export const CAPABILITY: Record<Capability, [() => JSX.Element, string]> = {
   "local-model": [IconChip, "On-phone AI"], memory: [IconMemory, "Memory"], graph: [IconGraph, "Knowledge links"], database: [IconDb, "Saved chats"],
   email: [IconMail, "Email"], calendar: [IconCalendar, "Calendar"], finance: [IconCoin, "Money"], transport: [IconBus, "Transport"],
   weather: [IconCloudRain, "Weather"], documents: [IconDoc, "Documents"], files: [IconClip, "Files"], maps: [IconPin, "Maps"], shopping: [IconBag, "Shopping"],
-  skill: [IconWrench, "Skill"], rules: [IconRules, "Rules"], decision: [IconScale, "Comparing"], verify: [IconCheck, "Checking"], codex: [IconCode, "Codex"],
+  skill: [IconWrench, "Skill"], rules: [IconRules, "Rules"], decision: [IconScale, "Comparing"], verify: [IconCheck, "Checking"], codex: [IconCode, "ChatGPT"],
   "claude-code": [IconCode, "Claude Code"], security: [IconShield, "Security"], notifications: [IconBell, "Notifications"], approval: [IconHand, "Your approval"],
   "remote-ai": [IconBot, "Online AI"],
 };
@@ -133,8 +133,8 @@ export function LiveActivity({ task }: { task: Task }) {
 
 const PROVIDER_WORD: Record<string, string> = {
   native: "built-in functions", typescript: "local TypeScript", "local-model": "local AI", "external-api": "information services",
-  browser: "the browser", "codex-dev": "Codex (building)", "claude-dev": "Claude Code (building)", "codex-review": "Codex (reviewing)",
-  "claude-review": "Claude Code (reviewing)", "remote-ai": "an online AI",
+  browser: "the browser", "codex-dev": "ChatGPT (building)", "claude-dev": "Claude Code (building, before 0.17.87)", "codex-review": "ChatGPT (reviewing)",
+  "claude-review": "Claude Code (reviewing, before 0.17.87)", "remote-ai": "an online AI",
 };
 
 /** Under a finished reply: how it was done, collapsed until tapped. */

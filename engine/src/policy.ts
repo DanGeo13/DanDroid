@@ -5,8 +5,8 @@
  *  - operational: everyday help (chat, routines, drafts, calls, summaries). With "Local AI only" on, only the phone's
  *    own AI or plain code may do this. An online AI is refused here, at the point the call would be made, so no path
  *    can quietly fall back to one.
- *  - development: building or reviewing DanDroid's own code (improvements, skill reviews). Claude Code and Codex
- *    belong here and stay allowed.
+ *  - development: building or reviewing DanDroid's own code (improvements, skill reviews). ChatGPT (your
+ *    subscription) belongs here and stays allowed.
  *  "setup" is the connection check in Settings → AI, which only proves a sign-in works.
  *
  * Information services (web search, transport, weather) are not AI and are never limited by this.
@@ -48,7 +48,7 @@ export function isLocalProvider(p: ProviderConfig): boolean {
 /** The provider class recorded for a model call in a domain. */
 export function providerClass(p: ProviderConfig, domain: Domain): ExecProvider {
   if (isLocalProvider(p)) return "local-model";
-  if (domain === "development" && p.kind === "subscription") return p.subId === "chatgpt" ? "codex-dev" : "claude-dev";
+  if (domain === "development" && p.kind === "subscription") return "codex-dev";
   return "remote-ai";
 }
 

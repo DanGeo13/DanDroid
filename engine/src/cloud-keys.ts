@@ -5,7 +5,7 @@ import nacl from "tweetnacl";
 import { blake2b } from "blakejs";
 import { emit } from "./events.ts";
 import { getSecret } from "./secrets.ts";
-import { findClaudeKey, install, programCommand, programEnv, workDir } from "./subscriptions.ts";
+import { install, programCommand, programEnv, workDir } from "./subscriptions.ts";
 import { CODE_REPO } from "./selfupdate.ts";
 import { terminalText } from "./util.ts";
 import { dataPath } from "./store.ts";
@@ -13,10 +13,10 @@ export { terminalText };
 
 /**
  * Setting up cloud builds from the phone (nothing to install on a computer):
- *  - "Connect": the official Claude program on the phone makes a separate,
- *    long-lived key for cloud builds (`claude setup-token`, sign in on
- *    Claude's own page), and DanDroid saves it straight into the GitHub
- *    repository's secrets — it's never shown or copied by hand.
+ *  - "Connect with ChatGPT": ChatGPT's official program on the phone signs in
+ *    to a separate login for cloud builds, and DanDroid saves it straight into
+ *    the GitHub repository's secrets — it's never shown or copied by hand.
+ *    (Claude Code cloud builds were removed in 0.17.87.)
  *  - A checklist of what cloud builds need.
  */
 const GH = process.env.MAUSDROID_GITHUB_API ?? "https://api.github.com";
@@ -55,7 +55,7 @@ export async function saveRepoSecret(name: string, value: string) {
   if (!r.ok) throw new Error(`GitHub said HTTP ${r.status} saving ${name}.`);
 }
 
-export const NEEDED = ["CLAUDE_CODE_OAUTH_TOKEN", "CODEX_AUTH_JSON", "OPENAI_API_KEY", "MAUSDROID_UPDATE_KEY_PEM"] as const;
+export const NEEDED = ["CODEX_AUTH_JSON", "OPENAI_API_KEY", "MAUSDROID_UPDATE_KEY_PEM"] as const;
 
 /** What cloud builds need, and what's there (secret names only — values can't be read). */
 export async function checklist() {
@@ -73,162 +73,16 @@ export async function checklist() {
   return out;
 }
 
-// ---------------- Connect: a Claude key for cloud builds ----------------
-
-export interface ConnectState {
-  stage: "idle" | "signing-in" | "saving" | "done" | "error";
-  message?: string;
-  loginUrl?: string;
-  needsCode?: boolean;
-}
-let state: ConnectState = { stage: "idle" };
-let child: ChildProcess | null = null;
-let inTerminal = false;
-/** What Claude's program printed after the code was sent (to spot its answer). */
-let afterCode = "";
-let codeSent = false;
-let lastLog = "";
-const hideKeys = (t: string) => t.replace(/sk-ant-[0-9A-Za-z_-]{6,}/g, "sk-ant-…(hidden)");
-const lastLines = (t: string, n = 5) =>
-  hideKeys(t)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => /[A-Za-z]{3}/.test(l) && !/^[╭╰│─\s]+$/.test(l))
-    .slice(-n)
-    .join(" · ")
-    .slice(0, 400);
-let noLinkTimer: NodeJS.Timeout | null = null;
-let watchdog: NodeJS.Timeout | null = null;
-export const connectState = () => state;
-const set = (p: Partial<ConnectState>) => {
-  state = { ...state, ...p };
-  emit("improve.changed", {});
-};
-const stripAnsi = terminalText;
-
-export async function startConnect(openUrl: (url: string) => Promise<void>) {
-  if (!getSecret("github")) throw new Error("Save a GitHub token first (Settings → Memory → GitHub token).");
-  child?.kill();
-  set({ stage: "signing-in", message: "Opening Claude's sign-in page…", loginUrl: undefined, needsCode: false });
-  try {
-    await install("claude");
-  } catch (e) {
-    return set({ stage: "error", message: `The Claude program couldn't be set up on this phone: ${(e as Error).message}` });
-  }
-  const [cmd, args] = programCommand("claude", ["setup-token"]);
-  // `claude setup-token` only shows its sign-in link in a terminal: run it inside DanDroid's terminal helper.
-  const helper = process.env.MAUSDROID_NATIVE_DIR ? path.join(process.env.MAUSDROID_NATIVE_DIR, "libtsbridge.so") : process.env.MAUSDROID_PTY_HELPER;
-  inTerminal = Boolean(helper && fs.existsSync(helper));
-  const c = inTerminal ? spawn(helper!, ["pty", cmd, ...args], { cwd: workDir(), env: { ...programEnv("claude"), TERM: "xterm-256color" } }) : spawn(cmd, args, { cwd: workDir(), env: programEnv("claude") });
-  // A fresh Claude install shows welcome screens (theme, notes) first: press Enter until the link appears.
-  if (inTerminal) {
-    let nudges = 0;
-    const nudge = setInterval(() => {
-      if (state.stage !== "signing-in" || state.loginUrl || child !== c || ++nudges > 8) return clearInterval(nudge);
-      c.stdin?.write("\r");
-    }, Number(process.env.MAUSDROID_CONNECT_NUDGE_MS ?? 3000));
-  }
-  // Never wait silently: if no link shows up, say what the program printed.
-  if (noLinkTimer) clearTimeout(noLinkTimer);
-  noLinkTimer = setTimeout(() => {
-    if (state.stage !== "signing-in" || state.loginUrl) return;
-    const said = log.split("\n").map((l) => l.trim()).filter((l) => /[A-Za-z]{3}/.test(l)).slice(-4).join(" · ");
-    c.kill();
-    set({ stage: "error", message: `Claude's program didn't show a sign-in link${said ? ` (it said: ${said.slice(0, 300)})` : " (it printed nothing)"}. Tap Connect to try again, and send this message to your developer session if it keeps happening.` });
-  }, Number(process.env.MAUSDROID_CONNECT_LINK_MS ?? 25_000));
-  child = c;
-  let log = "";
-  let opened = false;
-  let saved = false;
-  afterCode = "";
-  codeSent = false;
-  const onData = (d: Buffer) => {
-    const text = stripAnsi(d.toString("utf8"));
-    log = (log + text).slice(-8000);
-    lastLog = log;
-    if (codeSent) afterCode = (afterCode + text).slice(-8000);
-    const compact = log.replace(/\n(?=\S)/g, (m, off) => (/[A-Za-z0-9%&=._~:/?#-]$/.test(log.slice(0, off)) ? "" : m));
-    const tok = findClaudeKey(log);
-    if (tok && !saved) {
-      saved = true;
-      if (watchdog) clearTimeout(watchdog);
-      set({ stage: "saving", message: "Saving the key to GitHub…", needsCode: false, loginUrl: undefined });
-      void saveRepoSecret("CLAUDE_CODE_OAUTH_TOKEN", tok)
-        .then(() => set({ stage: "done", message: "Connected ✓ — cloud builds can use your Claude subscription." }))
-        .catch((e) => set({ stage: "error", message: (e as Error).message }))
-        .finally(() => c.kill());
-      return;
-    }
-    // Claude's answer to the code: in a terminal the program stays open after an error, so read it here.
-    if (codeSent && !saved && state.stage === "signing-in") {
-      const err = afterCode.split("\n").map((l) => l.trim()).find((l) => /✘|OAuth error|error:|wasn't accepted|expired|invalid code|denied/i.test(l));
-      if (err) {
-        if (watchdog) clearTimeout(watchdog);
-        set({ stage: "error", message: `${hideKeys(err).replace(/^✘\s*/, "")} Tap Connect to try again (each code works once).`, loginUrl: undefined, needsCode: false });
-        c.kill();
-        return;
-      }
-    }
-    const url = compact.match(/https:\/\/[^\s"'<>]+(oauth|authorize)[^\s"'<>]*/)?.[0];
-    const needsCode = /paste|authorization code|enter.*code/i.test(log);
-    if (url) set({ loginUrl: url, needsCode });
-    if (url && !opened) {
-      opened = true;
-      set({ message: "Sign in on Claude's page that opened, then paste the code here." });
-      void openUrl(url).catch(() => {});
-    }
-  };
-  c.stdout?.on("data", onData);
-  c.stderr?.on("data", onData);
-  c.on("error", (e) => set({ stage: "error", message: `The Claude program couldn't start on this phone (${e.message}).` }));
-  c.on("close", (code) => {
-    if (child === c) child = null;
-    if (state.stage === "signing-in") {
-      const reason = log.split("\n").map((l) => l.trim()).filter(Boolean).reverse().find((l) => /error|couldn't|failed|invalid|expired|denied|not accepted|wasn't/i.test(l));
-      set({ stage: "error", message: `${reason ?? `It didn't finish (exit ${code}).`} Tap Connect to try again.`, loginUrl: undefined, needsCode: false });
-    }
-  });
-}
-
-export function connectCode(code: string) {
-  if (!child?.stdin) throw new Error("Nothing is waiting for a code. Tap Connect again.");
-  const c = child;
-  afterCode = "";
-  codeSent = true;
-  // A terminal expects Enter as "\r"; a plain pipe a newline.
-  c.stdin!.write(`${code.trim()}${inTerminal ? "\r" : "\n"}`);
-  set({ message: "Checking the code…", needsCode: false });
-  if (watchdog) clearTimeout(watchdog);
-  // If Claude shows one more screen (e.g. "press Enter"), nudge once.
-  const nudge = setTimeout(() => {
-    if (state.stage === "signing-in" && child === c && inTerminal) c.stdin?.write("\r");
-  }, Number(process.env.MAUSDROID_CONNECT_AFTER_NUDGE_MS ?? 40_000));
-  watchdog = setTimeout(() => {
-    clearTimeout(nudge);
-    if (state.stage !== "signing-in") return;
-    const said = lastLines(afterCode || lastLog);
-    console.log(`[connect-claude] no key after the code; Claude's screen said: ${said}`);
-    child?.kill();
-    set({ stage: "error", message: `Claude didn't finish within 2 minutes${said ? ` — its screen said: “${said}”` : " and printed nothing after the code"}. Tap Connect to try again with a new code, and send this message to your developer session if it happens again.` });
-  }, Number(process.env.MAUSDROID_CONNECT_CODE_MS ?? 120_000));
-}
-
-export function cancelConnect() {
-  child?.kill();
-  child = null;
-  set({ stage: "idle", message: undefined, loginUrl: undefined, needsCode: false });
-}
-
 /** Keys you add from a file or by pasting (e.g. the update signing key); only these names. */
 export async function addSecret(name: string, value: string) {
-  if (!(NEEDED as readonly string[]).includes(name) || name === "CLAUDE_CODE_OAUTH_TOKEN") throw new Error("That key can't be added here.");
+  if (!(NEEDED as readonly string[]).includes(name)) throw new Error("That key can't be added here.");
   const v = value.trim();
   if (name === "MAUSDROID_UPDATE_KEY_PEM" && !/^-----BEGIN (EC )?PRIVATE KEY-----[\s\S]+-----END (EC )?PRIVATE KEY-----$/.test(v)) throw new Error("That isn't the update signing key file (update-signing-key.pem).");
   if (name === "CODEX_AUTH_JSON") {
     try {
       JSON.parse(v);
     } catch {
-      throw new Error("That isn't a Codex auth.json file.");
+      throw new Error("That isn't a ChatGPT login file (auth.json).");
     }
   }
   if (name === "OPENAI_API_KEY" && !/^sk-[A-Za-z0-9_-]{20,}$/.test(v)) throw new Error("That doesn't look like an OpenAI API key (they start with sk-).");
@@ -236,7 +90,22 @@ export async function addSecret(name: string, value: string) {
   await saveRepoSecret(name, `${v}\n`);
 }
 
-// ---------------- Connect: a ChatGPT (Codex) login for cloud builds ----------------
+// ---------------- Connect: a ChatGPT login for cloud builds ----------------
+
+export interface ConnectState {
+  stage: "idle" | "signing-in" | "saving" | "done" | "error";
+  message?: string;
+  loginUrl?: string;
+  needsCode?: boolean;
+}
+const lastLines = (t: string, n = 5) =>
+  t
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => /[A-Za-z]{3}/.test(l) && !/^[╭╰│─\s]+$/.test(l))
+    .slice(-n)
+    .join(" · ")
+    .slice(0, 400);
 
 let codexState: ConnectState = { stage: "idle" };
 let codexChild: ChildProcess | null = null;
@@ -246,10 +115,10 @@ const setCodex = (p: Partial<ConnectState>) => {
   emit("improve.changed", {});
 };
 
-/** A separate Codex login just for cloud builds (the phone's own ChatGPT sign-in isn't touched). */
+/** A separate ChatGPT login just for cloud builds (the phone's own ChatGPT sign-in isn't touched). */
 export const codexCloudHome = () => path.dirname(dataPath("subs", "codex-cloud", ".keep"));
 
-/** Signs in to ChatGPT with the official Codex program (its own folder), then saves the login to GitHub as CODEX_AUTH_JSON. */
+/** Signs in to ChatGPT with its official program (its own folder), then saves the login to GitHub as CODEX_AUTH_JSON. */
 export async function startCodexConnect(openUrl: (url: string) => Promise<void>) {
   if (!getSecret("github")) throw new Error("Save a GitHub token first (Settings → Memory → GitHub token).");
   codexChild?.kill();
@@ -257,7 +126,7 @@ export async function startCodexConnect(openUrl: (url: string) => Promise<void>)
   try {
     await install("chatgpt");
   } catch (e) {
-    return setCodex({ stage: "error", message: `The Codex program couldn't be set up on this phone: ${(e as Error).message}` });
+    return setCodex({ stage: "error", message: `ChatGPT's program couldn't be set up on this phone: ${(e as Error).message}` });
   }
   const home = codexCloudHome();
   fs.mkdirSync(home, { recursive: true });
@@ -270,7 +139,7 @@ export async function startCodexConnect(openUrl: (url: string) => Promise<void>)
   const giveUp = setTimeout(() => {
     if (codexState.stage !== "signing-in") return;
     c.kill();
-    setCodex({ stage: "error", message: `The ChatGPT sign-in didn't finish within 5 minutes${lastLines(log) ? ` (Codex said: “${lastLines(log)}”)` : ""}. Tap Connect with ChatGPT to try again.`, loginUrl: undefined });
+    setCodex({ stage: "error", message: `The ChatGPT sign-in didn't finish within 5 minutes${lastLines(log) ? ` (it said: “${lastLines(log)}”)` : ""}. Tap Connect with ChatGPT to try again.`, loginUrl: undefined });
   }, Number(process.env.MAUSDROID_CODEX_CONNECT_MS ?? 300_000));
   const onData = (d: Buffer) => {
     log = (log + terminalText(d.toString("utf8"))).slice(-8000);
@@ -283,7 +152,7 @@ export async function startCodexConnect(openUrl: (url: string) => Promise<void>)
   };
   c.stdout?.on("data", onData);
   c.stderr?.on("data", onData);
-  c.on("error", (e) => setCodex({ stage: "error", message: `The Codex program couldn't start on this phone (${e.message}).` }));
+  c.on("error", (e) => setCodex({ stage: "error", message: `ChatGPT's program couldn't start on this phone (${e.message}).` }));
   c.on("close", (code) => {
     clearTimeout(giveUp);
     if (codexChild === c) codexChild = null;
@@ -292,9 +161,9 @@ export async function startCodexConnect(openUrl: (url: string) => Promise<void>)
     if (code === 0 && fs.existsSync(auth)) {
       setCodex({ stage: "saving", message: "Saving the ChatGPT login to GitHub…", loginUrl: undefined });
       void saveRepoSecret("CODEX_AUTH_JSON", fs.readFileSync(auth, "utf8"))
-        .then(() => setCodex({ stage: "done", message: "Connected ✓ — cloud builds can use Codex with your ChatGPT subscription." }))
+        .then(() => setCodex({ stage: "done", message: "Connected ✓ — cloud builds can use your ChatGPT subscription." }))
         .catch((e) => setCodex({ stage: "error", message: (e as Error).message }));
-    } else setCodex({ stage: "error", message: `The ChatGPT sign-in didn't finish${lastLines(log) ? ` (Codex said: “${lastLines(log)}”)` : ` (exit ${code})`}. Tap Connect with ChatGPT to try again.`, loginUrl: undefined });
+    } else setCodex({ stage: "error", message: `The ChatGPT sign-in didn't finish${lastLines(log) ? ` (it said: “${lastLines(log)}”)` : ` (exit ${code})`}. Tap Connect with ChatGPT to try again.`, loginUrl: undefined });
   });
 }
 

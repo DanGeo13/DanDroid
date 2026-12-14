@@ -29,9 +29,9 @@ Steps are created only by the code doing the work:
 | Where | Step |
 |---|---|
 | `modelTurn`, `runCliTurn` (agent.ts) | "Understanding your request · Claude", then "Working out the reply · …" for later calls |
-| `runTool` and Claude Code / Codex tool events | the tool in plain words with its real source (`describeTool`): "Reading transportnsw.info", "Checking upcoming calendar events" |
+| `runTool` and ChatGPT tool events | the tool in plain words with its real source (`describeTool`): "Reading transportnsw.info", "Checking upcoming calendar events" |
 | approval cards (approvals.ts) | "Waiting for your OK: …" until you answer |
-| a switch to a backup AI | "Claude didn't answer, so trying ChatGPT" (retrying) |
+| a switch to a backup AI | "ChatGPT didn't answer, so trying OpenRouter" (retrying) |
 | on-phone specialists (intelligence/assistant.ts) | each progress line becomes a step |
 | Local AI only refusing | "Needs you: …" (input), task blocked |
 
@@ -44,14 +44,14 @@ API: `GET /api/live-activity?botId=`, `GET /api/live-activity/task/:id`; live ch
 ## Who did the work (requirement 45)
 
 Every step records its provider: built-in function, local TypeScript, local AI, information service, browser,
-Codex or Claude Code building, Codex or Claude Code reviewing, or online AI. Usage is counted per provider per
+ChatGPT building, ChatGPT reviewing, or online AI (Claude Code building/reviewing only appears in history from before 0.17.87). Usage is counted per provider per
 day (`GET /api/policy` → `usage`), plus calls refused by Local AI only. Settings → AI shows the last 7 days.
 
 ## Local AI only (`engine/src/policy.ts`)
 
 Two domains. **Operational** (chat, routines, drafts, calls, summaries): with Local AI only on, only an AI on your own
 devices (this phone, or your computer over Tailscale or your home network) or plain code may do it. **Development**
-(applying a DanDroid improvement, reviewing a workflow run, drafting a repair): Claude Code and Codex stay allowed.
+(applying a DanDroid improvement, reviewing a workflow run, drafting a repair): ChatGPT stays allowed.
 Information services (web search, transport, weather) aren't AI and aren't limited.
 
 The check (`checkInference`) runs at every point an AI is called: `modelTurn`, `runCliTurn`, `writeDraft` and

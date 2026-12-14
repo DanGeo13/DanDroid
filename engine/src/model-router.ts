@@ -8,7 +8,8 @@ import type { ProviderConfig } from "./settings.ts";
  *  - light: short, simple requests, and routines that have already run successfully (repeat jobs)
  *  - standard: everything else
  *  - heavy: coding/building, research and long reports, or a long request
- * Claude: Haiku → Sonnet → Opus 5.5 at medium effort (the maximum). Every other AI (ChatGPT, OpenRouter, Groq, local…):
+ * ChatGPT: how hard it thinks follows the request (low → medium → high effort), on the models Dan sets for quick,
+ * everyday and hardest jobs (or its default model until he sets any). Every other AI (OpenRouter, Groq, local…):
  * the models Dan sets (cheapest → best), optionally free models for quick and everyday requests (with a paid fallback
  * when a free model is busy). Until he sets any, that AI keeps its default model.
  */
@@ -20,21 +21,25 @@ export interface Ladder { light?: string; standard?: string; heavy?: string; pre
 /** Free models in an AI's model list (OpenRouter marks them ":free"). Never invented: only what the service listed. */
 export const freeModels = (p: { models?: string[]; customModels?: string[] }) => [...(p.models ?? []), ...(p.customModels ?? [])].filter((m) => /:free$/i.test(m));
 
-export const CLAUDE_LADDER: Record<Tier, { model: string; effort?: string; label: string }> = {
-  light: { model: "haiku", label: "Haiku" },
-  standard: { model: "sonnet", label: "Sonnet" },
-  heavy: { model: "opus", effort: "medium", label: "Opus 5.5 (medium effort)" },
+/** ChatGPT's thinking effort for each size of job (no model names are guessed: its default model, or Dan's ladder). */
+export const CHATGPT_EFFORT: Record<Tier, { effort: string; label: string }> = {
+  light: { effort: "low", label: "Low effort (fast)" },
+  standard: { effort: "medium", label: "Medium effort" },
+  heavy: { effort: "high", label: "High effort (most careful)" },
 };
 
-const store = collection<{ chatgpt?: Ladder; ladders: Record<string, Ladder>; log: { at: string; botId: string; provider: string; tier: Tier; model: string; reason: string }[]; effortUnsupported?: boolean }>("smart-models", { ladders: {}, log: [] });
+const store = collection<{ chatgpt?: Ladder; ladders: Record<string, Ladder>; log: { at: string; botId: string; provider: string; tier: Tier; model: string; effort?: string; reason: string }[]; effortUnsupported?: boolean; chatgptEffortOff?: boolean }>("smart-models", { ladders: {}, log: [] });
 store.update((s) => {
+  // The old flag was about Claude Code (removed in 0.17.87); ChatGPT's effort setting is tracked on its own.
+  delete s.effortUnsupported;
+  delete s.ladders.claude;
   s.ladders ??= {};
   if (s.chatgpt && !s.ladders.chatgpt) s.ladders.chatgpt = s.chatgpt;
   delete s.chatgpt;
   s.log ??= [];
 });
 
-export const smartModelSettings = () => ({ ladders: store.get().ladders, chatgpt: store.get().ladders.chatgpt ?? {}, claude: CLAUDE_LADDER, recent: store.get().log.slice(-20).reverse() });
+export const smartModelSettings = () => ({ ladders: store.get().ladders, chatgpt: store.get().ladders.chatgpt ?? {}, chatgptEffort: CHATGPT_EFFORT, recent: store.get().log.slice(-20).reverse() });
 
 export const saveChatgptLadder = (input: any) => saveLadder("chatgpt", input);
 
@@ -86,9 +91,12 @@ export function classify(text: string, ctx: { routineId?: string; attachments?: 
 export function pickModel(p: ProviderConfig, text: string, ctx: { routineId?: string; attachments?: number; botId?: string } = {}): ModelChoice | null {
   const c = classify(text, ctx);
   let choice: ModelChoice | null = null;
-  if (p.subId === "claude") {
-    const l = CLAUDE_LADDER[c.tier];
-    choice = { model: l.model, effort: store.get().effortUnsupported ? undefined : l.effort, tier: c.tier, reason: c.reason };
+  if (p.subId === "chatgpt") {
+    // ChatGPT: thinking effort by the size of the job, on Dan's model for that size if he set one.
+    const l = store.get().ladders[p.id] ?? {};
+    const order: Tier[] = c.tier === "heavy" ? ["heavy", "standard", "light"] : c.tier === "standard" ? ["standard", "light", "heavy"] : ["light", "standard", "heavy"];
+    const m = order.map((t) => l[t]).find(Boolean) ?? p.defaultModel;
+    choice = { model: m, effort: store.get().chatgptEffortOff ? undefined : CHATGPT_EFFORT[c.tier].effort, tier: c.tier, reason: c.reason };
   } else {
     const l = store.get().ladders[p.id] ?? {};
     const free = l.preferFree ? freeModels(p) : [];
@@ -105,14 +113,14 @@ export function pickModel(p: ProviderConfig, text: string, ctx: { routineId?: st
   }
   if (choice) {
     store.update((s) => {
-      s.log.push({ at: new Date().toISOString(), botId: ctx.botId ?? "", provider: p.id, tier: choice!.tier, model: choice!.model, reason: choice!.reason });
+      s.log.push({ at: new Date().toISOString(), botId: ctx.botId ?? "", provider: p.id, tier: choice!.tier, model: choice!.model, ...(choice!.effort ? { effort: choice!.effort } : {}), reason: choice!.reason });
       if (s.log.length > 100) s.log.splice(0, s.log.length - 100);
     });
   }
   return choice;
 }
 
-/** This phone's Claude Code doesn't know --effort: stop passing it. */
+/** ChatGPT refused the thinking-effort setting (older program or model): stop passing it. */
 export function markEffortUnsupported() {
-  store.update((s) => void (s.effortUnsupported = true));
+  store.update((s) => void (s.chatgptEffortOff = true));
 }

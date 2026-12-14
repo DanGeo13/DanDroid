@@ -18,8 +18,8 @@ export const LOCAL_ID = "local";
 /** The phone model writes exactly this (and nothing else) when the bot's own AI should answer instead. */
 export const ESCALATE = "ESCALATE";
 
-/** "That's wrong", "ask Claude", "are you sure?": the bot's own AI should look at it. */
-const WANTS_BETTER = /\b(that'?s (?:not right|wrong|incorrect)|(?:that|this) is (?:not right|wrong|incorrect)|not correct|you'?re wrong|are you sure|double.?check|check (?:that|it) (?:again|properly)|ask (?:claude|chatgpt|gpt)|use (?:claude|chatgpt|gpt)|(?:better|proper|smarter) (?:answer|model|ai))\b/i;
+/** "That's wrong", "ask ChatGPT", "are you sure?": the bot's own AI should look at it. */
+const WANTS_BETTER = /\b(that'?s (?:not right|wrong|incorrect)|(?:that|this) is (?:not right|wrong|incorrect)|not correct|you'?re wrong|are you sure|double.?check|check (?:that|it) (?:again|properly)|ask (?:chatgpt|gpt|online ai)|use (?:chatgpt|gpt|online ai)|(?:better|proper|smarter) (?:answer|model|ai))\b/i;
 
 export interface Route {
   local: boolean;

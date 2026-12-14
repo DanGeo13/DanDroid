@@ -1,5 +1,5 @@
 // Smart access: reading never asks (one approval layer, whole-word write
-// detection); only real changes ask; Claude Code doesn't double-ask.
+// detection); only real changes ask; ChatGPT runs in ChatGPT mode (no commands, no file changes).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./_load.mjs";
@@ -12,22 +12,14 @@ test("reading never asks; only real changes do", async () => {
     assert.equal(tools.isWriteAction(write), true, write);
 });
 
-test("Claude Code: DanDroid's tools pre-approved, read-only allowed, commands ask once", async () => {
+test("ChatGPT mode: DanDroid's tools allowed; its own commands and file changes are off", async () => {
   const cli = await load("src/providers/cli.ts");
-  const args = cli.cliArgs({ engine: "claude", prompt: "x", systemPrompt: "s", mcpUrl: "u", mcpToken: "t" });
-  const i = args.indexOf("--allowedTools");
-  assert.ok(i > 0);
-  assert.deepEqual(args.slice(i + 1, i + 1 + cli.CLI_ALLOWED_TOOLS.length), cli.CLI_ALLOWED_TOOLS);
-  assert.ok(cli.CLI_ALLOWED_TOOLS.includes("mcp__mausdroid"));
-  // Claude Code doesn't ask (DanDroid's own gate is the only approval layer); its risky tools are off.
-  assert.equal(args[args.indexOf("--permission-mode") + 1], "bypassPermissions");
-  const d = args.indexOf("--disallowedTools");
-  for (const t of ["Bash", "Edit", "Write"]) assert.ok(args.slice(d + 1, d + 1 + cli.CLI_DISALLOWED_TOOLS.length).includes(t), t);
-  assert.ok(!args.includes("--permission-prompt-tool"));
-  assert.ok(!cli.CLI_ALLOWED_TOOLS.some((t) => /^(Bash|Edit|Write)$/.test(t)), "commands and file changes aren't pre-approved");
+  const args = cli.cliArgs({ engine: "codex", prompt: "x", systemPrompt: "s", mcpUrl: "u", mcpToken: "t" });
+  for (const [flag, value] of [["--disable", "shell_tool"], ["--disable", "apps"]]) assert.ok(args.some((a, i) => a === flag && args[i + 1] === value), `${flag} ${value}`);
+  assert.ok(args.includes('sandbox_mode="read-only"'), "no file changes");
+  assert.ok(args.includes('mcp_servers.mausdroid.default_tools_approval_mode="approve"'), "DanDroid gates its own tools when they run");
+  assert.deepEqual(cli.CLI_ALLOWED_TOOLS, ["mcp__mausdroid"]);
   assert.equal(cli.cliPermission("mcp__mausdroid__composio__COMPOSIO_MULTI_EXECUTE_TOOL"), "allow", "DanDroid gates its own tools when they run");
-  assert.equal(cli.cliPermission("WebFetch"), "allow");
-  assert.equal(cli.cliPermission("Read"), "allow");
   assert.equal(cli.cliPermission("Bash"), "ask");
   assert.equal(cli.cliPermission("Write"), "ask");
   assert.equal(cli.cliPermission("mcp__other__thing"), "ask");
@@ -46,7 +38,8 @@ test("existing chats catch up on access changes once; new bots start up to date"
     await e.until(async () => (await e.call(`/api/bots/${maus.id}/messages`)).data.some((x) => x.role === "assistant" && x.text === "ok"), "reply");
     const firstAsk = JSON.stringify(m.seen.at(-1).messages.at(-1));
     assert.match(firstAsk, /DanDroid update since earlier in this chat: Reading no longer needs approval/);
-    assert.match(firstAsk, /Claude Code's own approval step is switched off/);
+    assert.match(firstAsk, /Claude Code was removed: online answers and tasks use ChatGPT/);
+    assert.match(firstAsk, /doesn't run commands or edit files/);
     assert.match(firstAsk, /read my email/);
     const msgs = (await e.call(`/api/bots/${maus.id}/messages`)).data;
     assert.ok(msgs.some((x) => x.role === "note" && /access was updated/.test(x.text)), "the person sees it too");
@@ -67,14 +60,14 @@ test("existing chats catch up on access changes once; new bots start up to date"
   }
 });
 
-test("Claude tool results show what really happened", async () => {
+test("ChatGPT tool results show what really happened", async () => {
   const cli = await load("src/providers/cli.ts");
-  const use = cli.parseCliLine("claude", JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "tu1", name: "mcp__mausdroid__browser_open", input: { url: "x" } }] } }), { text: "" });
-  assert.deepEqual(use, [{ kind: "tool", name: "mcp__mausdroid__browser_open", input: { url: "x" }, toolId: "tu1" }]);
-  const res = cli.parseCliLine("claude", JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu1", is_error: true, content: [{ type: "text", text: "Claude requested permissions to use mcp__mausdroid__browser_open, but you haven't granted it yet." }] }] } }), { text: "" });
+  const use = cli.parseCliLine("codex", JSON.stringify({ type: "item.started", item: { id: "tu1", type: "mcp_tool_call", tool: "browser_open", arguments: { url: "x" } } }), { text: "" });
+  assert.deepEqual(use, [{ kind: "tool", name: "browser_open", input: { url: "x" }, toolId: "tu1" }]);
+  const res = cli.parseCliLine("codex", JSON.stringify({ type: "item.completed", item: { id: "tu1", type: "mcp_tool_call", tool: "browser_open", status: "failed", error: { message: "The person declined this action." } } }), { text: "" });
   assert.equal(res[0].toolId, "tu1");
   assert.equal(res[0].isError, true);
-  assert.match(res[0].text, /haven't granted it yet/);
+  assert.match(res[0].text, /declined/);
 });
 
 test("Codex delegates DanDroid approvals on fresh and resumed conversations", async () => {

@@ -53,10 +53,10 @@ export function showActivity(id: string, text: string | null) {
   if (failed || stopped || /Completed$|Reply ready$|Retrieving information/.test(text)) return void lastStep.delete(id);
   const [who, what] = text.includes(" · ") ? text.split(" · ") : [undefined, text];
   const typescript = who === "TypeScript";
-  const external = who === "Codex" || who === "Claude Code";
+  const external = who === "ChatGPT";
   lastStep.set(id, activityStep(id, {
     stage: /verif|review/i.test(text) ? "verify" : typescript ? "typescript" : /Retrieving information/.test(text) ? "sources" : /Checking available/.test(text) ? "capabilities" : /Trying another/.test(text) ? "recover" : "understand",
-    capability: typescript ? "skill" : external ? (who === "Codex" ? "codex" : "claude-code") : /verif|review/i.test(text) ? "verify" : "local-model",
+    capability: typescript ? "skill" : external ? "codex" : /verif|review/i.test(text) ? "verify" : "local-model",
     provider: typescript ? "typescript" : external ? "remote-ai" : who ? "local-model" : undefined,
     source: who, summary: what ?? text,
   }));

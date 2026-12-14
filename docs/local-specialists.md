@@ -27,7 +27,7 @@ These are starting points. Each piece of role work is recorded (accepted or not,
 | 3 | Plan, do, check, write up | Planning requests: planner → builder → inspector → communicator. |
 | 3 | Two independent analyses | Money and logic: two builders from different families answer separately from the same evidence. The inspector compares them and treats disagreements as problems (agreement alone isn't proof). On one phone the second runs after the first. |
 | 4 | Proposal and critic | "Double-check" requests: the builder proposes, and an inspector from another family works out what the evidence supports and looks for flaws. |
-| 5 | Coding agent | Claude Code or Codex, only when asked by name. |
+| 5 | ChatGPT | Your ChatGPT subscription, only when asked by name ("ask ChatGPT …"). Claude Code was removed in 0.17.87. |
 
 **Fix and recheck.** When the inspector fails the work, or plain code finds figures that aren't in the evidence, the builder gets the specific problems and corrects its work, and the inspector checks again. A second failure changes approach: a builder from another family tries. After 2 corrections the answer is given with "Not fully verified" and the open problems, never as checked.
 

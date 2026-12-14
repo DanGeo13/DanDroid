@@ -6,7 +6,7 @@ import { clip } from "./util.ts";
 
 /**
  * Self-improvement of DanDroid's own program:
- *  - builds: Improver asks a Claude Code session in the cloud (GitHub
+ *  - builds: Improver asks ChatGPT in the cloud (GitHub
  *    Actions, .github/workflows/improver.yml) to make a change; it edits the
  *    source, runs every test and opens a pull request. Installing it (merging)
  *    publishes a signed engine update that the phone installs by itself.
@@ -94,11 +94,16 @@ async function ghJson(p: string, init: RequestInit = {}) {
   return j;
 }
 
-/** Starts the cloud Claude Code build for a change (again with answers, if it asked questions). */
+/**
+ * Starts the cloud build for a change (again with answers, if it asked questions): ChatGPT (with your ChatGPT
+ * login, the "codex" platform of the workflow) makes the change. "claude" is only kept to show builds made before
+ * 0.17.87, when Claude Code was removed; a new build never uses it.
+ */
 export type Agent = "claude" | "codex";
-export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
+export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "ChatGPT" };
 
-export async function startBuild(id: string, request: string, answers = "", attempt = 1, agent: Agent = "claude", automerge = true) {
+export async function startBuild(id: string, request: string, answers = "", attempt = 1, agent: Agent = "codex", automerge = true) {
+  if (agent === "claude") agent = "codex";
   await ghJson(`/repos/${CODE_REPO}/actions/workflows/${WORKFLOW}/dispatches`, {
     method: "POST",
     body: JSON.stringify({ ref: "main", inputs: { id, request: clip(request, 6000), answers: clip(answers, 4000), attempt: String(attempt), platform: agent, automerge: String(automerge) } }),
@@ -135,7 +140,7 @@ export interface BuildState {
 
 const STEP_WORDS: [RegExp, string][] = [
   [/Claude Code makes the change/, "Claude Code is making the change"],
-  [/Codex makes the change/, "Codex is making the change"],
+  [/Codex makes the change/, "ChatGPT is making the change"],
   [/Write the instructions/, "Writing up the job"],
   [/Questions for the person/, "Checking whether it needs anything from you"],
   [/Only the engine/, "Checking only allowed parts changed"],

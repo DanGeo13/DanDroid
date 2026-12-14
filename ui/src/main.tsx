@@ -652,13 +652,13 @@ function Onboarding({ onDone }: { onDone: (chooseAi: boolean) => void }) {
     },
     {
       title: "1. Give your bots a brain",
-      body: "Next you'll choose an AI. Free options: a Gemini key from aistudio.google.com, or OpenRouter's free models. You can also use Claude, ChatGPT, your Claude Code / Codex subscriptions, or local models.",
+      body: "Next you'll choose an AI. Free options: a Gemini key from aistudio.google.com, or OpenRouter's free models. You can also sign in with your ChatGPT subscription, or use local models.",
     },
     {
       title: "2. Let them work in the background",
       body: "So tasks keep running while you use other apps or the screen is off, allow notifications, turn off battery restrictions and allow Autostart (HyperOS). You'll find these in Settings → Phone.",
     },
-    { title: "Last step: choose an AI", body: "Your bots need an AI before they can answer. Settings → AI opens next: sign in with Claude or ChatGPT, or pick a free option. Extras like connected apps, the website and skills are in More." },
+    { title: "Last step: choose an AI", body: "Your bots need an AI before they can answer. Settings → AI opens next: sign in with ChatGPT, or pick a free option. Extras like connected apps, the website and skills are in More." },
   ];
   const s = steps[step];
   return (

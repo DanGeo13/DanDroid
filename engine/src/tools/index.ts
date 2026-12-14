@@ -319,7 +319,7 @@ const builtins: Tool[] = [
       }
       if (a.kind === "image" && a.size < 5_000_000 && /png|jpe?g|gif|webp/.test(a.mime))
         return { text: describeFile(a), images: [{ mediaType: a.mime, data: fs.readFileSync(filePath(a)).toString("base64") }] };
-      return `${describeFile(a)}. This type can't be read as text here. Claude Code and ChatGPT (Codex) bots can open it directly; you can also upload it to a connected app (e.g. Google Drive) or describe what to do with it.`;
+      return `${describeFile(a)}. This type can't be read as text here. ChatGPT bots can open it directly; you can also upload it to a connected app (e.g. Google Drive) or describe what to do with it.`;
     },
   },
   {
@@ -1762,7 +1762,7 @@ function adminTools(): Tool[] {
       admin: true,
       spec: {
         name: "improve_build",
-        description: "Change DanDroid's own program (screens, features, fixes): the chosen coding platform (GitHub + Claude Code or GitHub + Codex) makes the change in the cloud from your spec, runs every test, and if they pass it's installed and DanDroid restarts with it (usually 5–20 minutes; the person gets a notification). Write a complete, specific spec.",
+        description: "Change DanDroid's own program (screens, features, fixes): ChatGPT on GitHub makes the change in the cloud from your spec, runs every test, and if they pass it's installed and DanDroid restarts with it (usually 5–20 minutes; the person gets a notification). Write a complete, specific spec.",
         inputSchema: obj({ title: str("Short title"), spec: str("What to change, in detail: behaviour, screens, edge cases") }, ["title", "spec"]),
       },
       run: async (_c, i) => {
@@ -1864,7 +1864,7 @@ export function permissionFor(tool: Tool, input: any): { key: string; label: str
 /**
  * Decides whether a call may go ahead: allowed types pass, risky calls ask
  * (Allow once / Always allow this type / Deny). Used for every bot and for
- * Claude Code / Codex through the MCP server.
+ * ChatGPT through the MCP server.
  */
 export async function gate(bot: Bot, tool: Tool, input: any, signal?: AbortSignal): Promise<{ allow: boolean; reason?: string; concern?: string }> {
   // Routines with a research cutoff (the weekly audit): research tools stop when it passes.

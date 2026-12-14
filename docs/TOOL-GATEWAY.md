@@ -48,7 +48,7 @@ Setting `tool_gateway` (say "set tool gateway to …" in chat, or use `settings_
 - `all`: every bot on an API model gets only the gateway instead of its full tool list. This is off by default, so existing bots keep working exactly as before until you choose it.
 - `off`: the phone's AI goes back to no tools.
 
-Claude Code and Codex subscription bots use DanDroid's MCP server as before. They are unchanged.
+ChatGPT subscription bots use DanDroid's MCP server as before. They are unchanged.
 
 ## Measurements (engine, simulated phone)
 

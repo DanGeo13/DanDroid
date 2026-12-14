@@ -14,10 +14,13 @@ import { listItems, searchEmail } from "./reply-desk.ts";
 import { recent as recentNotifications } from "./phone-notifications.ts";
 import { suggestTodo } from "./todos.ts";
 import { looksLikeCode, looksSecret } from "./audit.ts";
+import { toJavaScript } from "./task-code/typescript.ts";
 
 /**
  * Script routines: a repeating job that the AI has done well once is turned
- * into a short saved JavaScript script, so later runs need no AI at all.
+ * into a short saved TypeScript script, so later runs need no AI at all.
+ * Before each run the types are removed (task-code/typescript.ts) and the
+ * plain JavaScript runs; scripts saved as JavaScript by earlier versions run as they are.
  *
  * The script runs in a locked-down Node `vm` context: no require, process,
  * fs or network of its own, no eval, a 20-second limit, and only the helpers
@@ -283,7 +286,7 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
 }
 
 /** Runs a routine's saved script. `alertText`: the alert that started it, for routines that react to alerts. */
-export const runScript = (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS, alertText?: string) => runSandboxed(asBody(r.script ?? ""), makeHelpers(r, alertText), limitMs);
+export const runScript = async (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS, alertText?: string) => runSandboxed(asBody(toJavaScript(r.script ?? "")), makeHelpers(r, alertText), limitMs);
 
 // ---------------- Choosing and learning ----------------
 
@@ -299,7 +302,7 @@ export function usesScript(r: Routine, trigger: Run["trigger"]): boolean {
   return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && trigger !== "retry" && trigger !== "decision" && trigger !== "context";
 }
 
-const HELPER_DOCS = `Helpers (every one returns a Promise: always await it):
+const HELPER_DOCS = `Helpers (type: Helpers; every one returns a Promise: always await it):
 - fetchText(url) -> page text (GET only, at most 10 a run; throws on a network error or a non-2xx answer)
 - fetchJson(url) -> parsed JSON (GET only)
 - calendarList() -> { calendars, problems }
@@ -321,7 +324,7 @@ Text that looks like a one-time code, key or password arrives as "${HIDDEN}".`;
  * agents; these lines are the same rules, word for word (engine/test/task-code.test.mjs checks they match).
  */
 export const TASK_CODE_RULES = [
-  "Write ONE async arrow function that takes the helpers it uses as its argument, e.g. async ({ fetchText, notify }) => { ... }, in plain JavaScript (no imports, no require, no types).",
+  "Write ONE async arrow function in TypeScript that takes the helpers it uses as its argument, e.g. async ({ fetchText, notify }: Helpers): Promise<string> => { ... } (no imports, no require; types are removed before it runs).",
   "Use only the helpers listed: there is no require, process, fs, fetch, setTimeout or eval.",
   "Read, then check the data looks right; if it doesn't, throw new Error with a plain reason (the run then falls back to the AI and the script gets fixed).",
   "Decide with plain code (numbers, dates, text matching), never by guessing; if the job needs judgement about new text, reply NOT SCRIPTABLE instead.",
@@ -334,7 +337,7 @@ export const TASK_CODE_RULES = [
 
 function examplesFor(r: Pick<Routine, "title" | "prompt">) {
   return pickExamples(`${r.title} ${r.prompt}`)
-    .map((e) => `Worked example "${e.title}":\n\`\`\`js\n${exampleSource(e)}\n\`\`\``)
+    .map((e) => `Worked example "${e.title}":\n\`\`\`ts\n${exampleSource(e)}\n\`\`\``)
     .join("\n\n");
 }
 
@@ -350,7 +353,7 @@ const isNotScriptable = (text: string) => /not\s+scriptable/i.test(text.slice(0,
 
 /** Pulls the code out of an AI reply. */
 export function extractCode(text: string): string {
-  const m = text.match(/```(?:javascript|js|node)?\s*\n([\s\S]*?)```/i);
+  const m = text.match(/```(?:typescript|ts|javascript|js|node)?\s*\n([\s\S]*?)```/i);
   return (m ? m[1] : text).trim();
 }
 
@@ -359,9 +362,10 @@ function save(rid: string, code: string): string | null {
   const problem = scriptProblem(code);
   if (problem) return problem;
   try {
-    new vm.Script(`(async () => {\n${asBody(code)}\n})`);
+    // Saved as TypeScript (what the AI wrote); checked as the JavaScript that will run.
+    new vm.Script(`(async () => {\n${asBody(toJavaScript(code))}\n})`);
   } catch (e) {
-    return `The script isn't valid JavaScript (${clip(errorText(e), 80)}).`;
+    return `The script isn't valid TypeScript (${clip(errorText(e), 80)}).`;
   }
   changeScript(rid, (r) => {
     const keepAi = r.forceAi || r.scriptInfo?.locked;
@@ -387,7 +391,7 @@ const inFlight = new Set<string>();
 async function learn(r: Routine) {
   const result = r.lastResult?.summary ? `\nWhat the last AI run reported: ${clip(r.lastResult.summary, 400)}` : "";
   const onAlert = r.schedule.kind === "alert" ? "\n\nThis routine runs each time a matching alert arrives: read it with await alert() and decide with plain code." : "";
-  const prompt = `A repeating routine called "${r.title}" has worked with AI. Write a small JavaScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}${onAlert}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
+  const prompt = `A repeating routine called "${r.title}" has worked with AI. Write a small TypeScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}${onAlert}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
   const reply = await writeDraft(r.botId, prompt);
   if (isNotScriptable(reply)) {
     changeScript(r.id, (x) => void (x.scriptInfo = { ...x.scriptInfo!, notScriptable: true, note: "Stays on AI: this job needs judgement." }));
@@ -399,7 +403,7 @@ async function learn(r: Routine) {
 
 async function rewrite(r: Routine) {
   const why = r.scriptInfo?.needsRewrite ?? "it failed";
-  const prompt = `The saved script for the routine "${r.title}" stopped working (${why}), but the AI just did the job fine.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}\n\nThe old script:\n${clip(r.script ?? "", 3000)}\n\nWhat the AI did this time: ${clip(r.lastResult?.summary ?? "", 400)}\n\nWrite a fixed script. If this job can't be done reliably as a script, reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
+  const prompt = `The saved script for the routine "${r.title}" stopped working (${why}), but the AI just did the job fine.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}\n\nThe old script:\n${clip(r.script ?? "", 3000)}\n\nWhat the AI did this time: ${clip(r.lastResult?.summary ?? "", 400)}\n\nWrite a fixed script in TypeScript. If this job can't be done reliably as a script, reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
   const reply = await writeDraft(r.botId, prompt);
   if (isNotScriptable(reply)) {
     changeScript(r.id, (x) => {

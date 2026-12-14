@@ -44,6 +44,15 @@ The result is faster, cheaper and the same every time.
 | Routines that react to alerts | Also get code (engine 0.17.86). The code reads the alert with `alert()`. |
 | Never | Built-in routines, routines with a judgement condition, and jobs about new text (summarise, draft, reply, review…) stay on AI (`neverScripted`). |
 
+## TypeScript (engine 0.17.87)
+
+Task code is written in **TypeScript**. DanDroid saves exactly what the AI wrote, and just before each run it removes
+the types (`engine/src/task-code/typescript.ts`, using the small pure-JavaScript converter sucrase that is built into
+the engine). The plain JavaScript that is left runs in the same locked-down sandbox as before. Scripts saved as
+JavaScript by earlier versions still run unchanged (JavaScript is valid TypeScript). If the TypeScript can't be read,
+the script is not saved; if a saved one can't be read at run time, the AI does that run and the code is rewritten.
+The helpers' types are in `engine/src/task-code/helpers.ts` (`Helpers`).
+
 Every saved script, skipped routine and failure is written to the **What I did** log (`engine/src/process-log.ts`),
 so nothing happens silently.
 
@@ -51,7 +60,7 @@ so nothing happens silently.
 
 These are the same lines as `TASK_CODE_RULES` in `engine/src/routine-scripts.ts`. A test checks that they match.
 
-- Write ONE async arrow function that takes the helpers it uses as its argument, e.g. async ({ fetchText, notify }) => { ... }, in plain JavaScript (no imports, no require, no types).
+- Write ONE async arrow function in TypeScript that takes the helpers it uses as its argument, e.g. async ({ fetchText, notify }: Helpers): Promise<string> => { ... } (no imports, no require; types are removed before it runs).
 - Use only the helpers listed: there is no require, process, fs, fetch, setTimeout or eval.
 - Read, then check the data looks right; if it doesn't, throw new Error with a plain reason (the run then falls back to the AI and the script gets fixed).
 - Decide with plain code (numbers, dates, text matching), never by guessing; if the job needs judgement about new text, reply NOT SCRIPTABLE instead.

@@ -9,26 +9,29 @@ import { describe, exportTo, filePath, type Attachment } from "../files.ts";
 import { isSignedIn, programCommand, programEnv, workDir, SUBS, type SubId } from "../subscriptions.ts";
 
 /**
- * Subscription engines: the official Claude Code and Codex programs, signed in with your own account. They run their own agent loop;
- * DanDroid gives them its tools (browser, connected apps, alerts…) over MCP
- * and turns their permission prompts into approval cards.
+ * The ChatGPT subscription: OpenAI's official program (Codex), signed in with
+ * your own ChatGPT account — the only way to use a ChatGPT plan on a phone.
+ * DanDroid runs it in ChatGPT mode: it answers and uses DanDroid's tools
+ * (browser, connected apps, alerts…, over MCP, each checked by DanDroid's
+ * approvals). Its own command-running (shell) and file-editing are switched
+ * off: it is not used as a coding agent. (Claude Code was removed in 0.17.87.)
  *
  * Where: on this phone first; if that isn't possible, on your computer
  * through the DanDroid companion (when one is set up).
  */
 export interface CliRun {
-  engine: "claude" | "codex";
+  engine: "codex";
   prompt: string;
   model?: string;
-  /** Claude Code effort level (only sent when set). */
+  /** How hard ChatGPT thinks: low, medium or high (smart model choice; only sent when set). */
   effort?: string;
   resume?: string;
   mcpUrl: string;
   mcpToken: string;
   systemPrompt: string;
-  /** Supervision uses a fresh session with CLI tools and DanDroid connectors disabled. */
+  /** Supervision uses a fresh session with DanDroid's tools also switched off. */
   advisoryOnly?: boolean;
-  /** Relative paths (in the work folder) of pictures, given to Codex as images. */
+  /** Relative paths (in the work folder) of pictures, given to ChatGPT as images. */
   images?: string[];
   /** For a computer: the attached files themselves (the companion saves them). */
   files?: { path: string; b64: string }[];
@@ -47,62 +50,40 @@ export interface CliEvent {
   usage?: { used?: number; resetsAt?: number; window?: string; limited?: boolean; warning?: boolean };
 }
 
-const engineFor = (sub: SubId): CliRun["engine"] => (sub === "chatgpt" ? "codex" : "claude");
-
-/** Tools Claude Code may use without asking: all of DanDroid's (it gates them itself) and its own read-only ones. */
-export const CLI_ALLOWED_TOOLS = ["mcp__mausdroid", "Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "TodoWrite", "NotebookRead"];
-/** Claude Code's own tools that could change things outside DanDroid's approvals: off. */
-export const CLI_DISALLOWED_TOOLS = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "KillShell", "BashOutput"];
-const CLI_READ_ONLY = new Set(CLI_ALLOWED_TOOLS.filter((t) => t !== "mcp__mausdroid"));
+/** Tools a program may use without asking: DanDroid's own (it gates them itself). */
+export const CLI_ALLOWED_TOOLS = ["mcp__mausdroid"];
 
 /**
- * When Claude Code asks permission for a tool anyway: DanDroid's tools and
- * read-only tools are allowed (DanDroid's own gate still checks its tools);
+ * When a program asks permission for a tool through DanDroid's approval
+ * tool: DanDroid's tools are allowed (DanDroid's own gate still checks them);
  * anything else (running commands, editing files) asks the person once.
  */
 export function cliPermission(toolName: string): "allow" | "ask" {
-  const t = String(toolName);
-  if (t.startsWith("mcp__mausdroid__")) return "allow";
-  if (CLI_READ_ONLY.has(t)) return "allow";
-  return "ask";
+  return String(toolName).startsWith("mcp__mausdroid__") ? "allow" : "ask";
 }
 
+/** ChatGPT mode: no command-running, no file changes, no connected apps outside DanDroid's approvals. */
+export const CHATGPT_MODE = ["--disable", "apps", "--disable", "shell_tool", "-c", 'sandbox_mode="read-only"'];
+const EFFORTS = new Set(["minimal", "low", "medium", "high"]);
+
 export function cliArgs(run: CliRun): string[] {
+  const effort = run.effort && EFFORTS.has(run.effort) ? ["-c", `model_reasoning_effort="${run.effort}"`] : [];
   if (run.advisoryOnly) {
-    if (run.engine === "claude") {
-      const args = ["-p", run.prompt, "--output-format", "stream-json", "--verbose", "--tools", "",
-        "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--append-system-prompt", run.systemPrompt];
-      if (run.model && run.model !== "default") args.push("--model", run.model);
-      return args;
-    }
     const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
-      "--disable", "apps", "--disable", "shell_tool", "-c", "mcp_servers={}", "-c", 'web_search="disabled"'];
+      "--disable", "apps", "--disable", "shell_tool", "-c", "mcp_servers={}", "-c", 'web_search="disabled"', ...effort];
     if (run.model && run.model !== "default") args.push("-m", run.model);
     args.push(`${run.systemPrompt}\n\n${run.prompt}`);
     return args;
   }
-  if (run.engine === "claude") {
-    const mcp = JSON.stringify({ mcpServers: { mausdroid: { type: "http", url: run.mcpUrl, headers: { authorization: `Bearer ${run.mcpToken}` } } } });
-    const args = ["-p", run.prompt, "--output-format", "stream-json", "--verbose", "--mcp-config", mcp,
-      "--append-system-prompt", run.systemPrompt, "--include-partial-messages",
-      // One approval layer: Claude Code doesn't ask (its own prompts got in the way of simple reads);
-      // DanDroid's tools ask you themselves when something would be sent, changed, deleted, bought or posted.
-      // Claude Code's own command-running and file-writing tools are switched off entirely.
-      "--permission-mode", "bypassPermissions", "--disallowedTools", ...CLI_DISALLOWED_TOOLS,
-      "--allowedTools", ...CLI_ALLOWED_TOOLS];
-    if (run.model && run.model !== "default") args.push("--model", run.model);
-    if (run.effort) args.push("--effort", run.effort);
-    if (run.resume) args.push("--resume", run.resume);
-    return args;
-  }
   const args = ["exec", ...(run.resume ? ["resume", run.resume] : []), "--json", "--skip-git-repo-check",
-    // Connected apps for DanDroid bots must go through the phone's approval layer.
-    "--disable", "apps",
+    // Answers and DanDroid's tools only: connected apps go through the phone's approval layer,
+    // and ChatGPT's own shell and file editing are off.
+    ...CHATGPT_MODE,
     "-c", `mcp_servers.mausdroid.url=${JSON.stringify(run.mcpUrl)}`,
     "-c", 'mcp_servers.mausdroid.bearer_token_env_var="MAUSDROID_MCP_TOKEN"',
-    // DanDroid checks the bot's current permissions on each call. Codex exec can't show approval prompts.
+    // DanDroid checks the bot's current permissions on each call. The program can't show approval prompts.
     "-c", 'mcp_servers.mausdroid.default_tools_approval_mode="approve"',
-    "-c", "mcp_servers.mausdroid.tool_timeout_sec=600"];
+    "-c", "mcp_servers.mausdroid.tool_timeout_sec=600", ...effort];
   if (run.model && run.model !== "default") args.push("-m", run.model);
   for (const img of run.images ?? []) args.push("-i", img);
   args.push(run.resume ? run.prompt : `${run.systemPrompt}\n\n${run.prompt}`);
@@ -110,7 +91,7 @@ export function cliArgs(run: CliRun): string[] {
 }
 
 /** Turns one line of the program's JSON output into DanDroid events. */
-export function parseCliLine(engine: CliRun["engine"], line: string, acc: { text: string }): CliEvent[] {
+export function parseCliLine(_engine: CliRun["engine"], line: string, acc: { text: string }): CliEvent[] {
   let ev: any;
   try {
     ev = JSON.parse(line);
@@ -118,30 +99,7 @@ export function parseCliLine(engine: CliRun["engine"], line: string, acc: { text
     return [];
   }
   const out: CliEvent[] = [];
-  if (engine === "claude") {
-    if (ev.type === "system" && ev.session_id) out.push({ kind: "session", sessionId: ev.session_id });
-    // Word-by-word text as Claude writes it (the whole text still follows in an "assistant" event).
-    if (ev.type === "stream_event" && ev.event?.type === "content_block_delta" && ev.event.delta?.type === "text_delta" && ev.event.delta.text) out.push({ kind: "delta", text: ev.event.delta.text });
-    if (ev.type === "assistant")
-      for (const b of ev.message?.content ?? []) {
-        if (b.type === "text") out.push({ kind: "text", text: b.text });
-        if (b.type === "tool_use") out.push({ kind: "tool", name: b.name, input: b.input, toolId: b.id });
-      }
-    if (ev.type === "user")
-      for (const b of ev.message?.content ?? [])
-        if (b.type === "tool_result") out.push({ kind: "tool_result", toolId: b.tool_use_id, isError: Boolean(b.is_error), text: typeof b.content === "string" ? b.content : (Array.isArray(b.content) ? b.content.map((c: any) => c.text ?? "").join("\n") : JSON.stringify(b.content)).slice(0, 2000) });
-    if (ev.type === "rate_limit_event" && ev.rate_limit_info) {
-      const i = ev.rate_limit_info;
-      const num = (v: unknown) => (typeof v === "number" && isFinite(v) ? v : undefined);
-      const u = num(i.utilization);
-      const at = num(i.resetsAt);
-      out.push({ kind: "usage", usage: { used: u === undefined ? undefined : u > 1 ? u / 100 : u, resetsAt: at === undefined ? undefined : at < 1e11 ? at * 1000 : at, window: typeof i.rateLimitType === "string" ? i.rateLimitType : undefined, limited: i.status === "rejected", warning: i.status === "allowed_warning" } });
-    }
-    if (ev.type === "result") {
-      if (ev.session_id) out.push({ kind: "session", sessionId: ev.session_id });
-      out.push(ev.is_error ? { kind: "error", text: ev.result ?? "Claude reported an error" } : { kind: "done" });
-    }
-  } else if (engine === "codex") {
+  {
     if (ev.type === "thread.started") out.push({ kind: "session", sessionId: ev.thread_id });
     const it = ev.item ?? {};
     if (it.type === "mcp_tool_call" && (ev.type === "item.started" || ev.type === "item.completed")) {
@@ -153,10 +111,11 @@ export function parseCliLine(engine: CliRun["engine"], line: string, acc: { text
     }
     if (ev.type === "item.completed") {
       if (it.type === "agent_message") out.push({ kind: "text", text: it.text });
+      // ChatGPT mode switches commands off; if an older program still ran one, show it plainly.
       else if (it.type === "command_execution") out.push({ kind: "tool", name: "shell", input: { command: it.command } }, { kind: "tool_result", text: String(it.aggregated_output ?? "").slice(0, 2000) });
     }
     if (ev.type === "turn.completed") out.push({ kind: "done" });
-    if (ev.type === "turn.failed" || ev.type === "error") out.push({ kind: "error", text: ev.error?.message ?? ev.message ?? "ChatGPT (Codex) error" });
+    if (ev.type === "turn.failed" || ev.type === "error") out.push({ kind: "error", text: ev.error?.message ?? ev.message ?? "ChatGPT reported an error" });
   }
   return out;
 }
@@ -226,7 +185,7 @@ function withFiles(run: CliRun, list: Attachment[], forComputer: boolean): CliRu
   const images = list.map((a, i) => (a.kind === "image" && rels[i] ? rels[i] : null)).filter(Boolean) as string[];
   return {
     ...run,
-    images: run.engine === "codex" ? images : undefined,
+    images,
     files,
     prompt: `${run.prompt}\n\nAttached files (open them with your tools; paths are relative to the current folder):\n${lines.join("\n")}`,
   };
@@ -235,7 +194,7 @@ function withFiles(run: CliRun, list: Attachment[], forComputer: boolean): CliRu
 export async function* runCli(p: ProviderConfig, run: Omit<CliRun, "engine"> & { attachments?: Attachment[] }, signal: AbortSignal): AsyncGenerator<CliEvent> {
   const sub = p.subId!;
   const { attachments = [], ...rest } = run;
-  const base: CliRun = { ...rest, engine: engineFor(sub) };
+  const base: CliRun = { ...rest, engine: "codex" };
   const acc = { text: "" };
   const canComputer = Boolean(p.computerUrl);
   const phoneReady = p.runOn !== "computer" && isSignedIn(sub);

@@ -23,7 +23,7 @@ export interface Bot {
   createdAt: string;
   lastMessageAt?: string;
   unread: number;
-  /** Claude Code / Codex conversation to resume (for the program in `cliSessionSub`; unset = the bot's own AI). */
+  /** ChatGPT conversation to resume (for the program in `cliSessionSub`; unset = the bot's own AI). */
   cliSession?: string;
   cliSessionSub?: string;
   /** Conversations with the other program (e.g. ChatGPT taking over from Claude), by subscription id. */
@@ -71,6 +71,25 @@ const botsFile = collection<Bot[]>("bots", []);
 /** One-time changes to saved bots (so a later rename by the person is never undone). */
 const botMigrations = collection<{ mainRenamed?: boolean }>("bot-migrations", {});
 export const MAIN_PERSONA = "You are Main, the user's main personal assistant in DanDroid. You are warm, brief and practical. You plan, use tools, start short-lived helpers for separate jobs, and check in before anything risky.";
+/** Claude model names a bot could have saved (Claude Code was removed in 0.17.87). */
+export const CLAUDE_MODEL = /^(default|opus|sonnet|haiku|fable|claude[-\w.]*)$/i;
+/**
+ * Claude Code was removed in 0.17.87: bots set to it use ChatGPT, with Smart
+ * model choice instead of a Claude model name (which ChatGPT wouldn't know).
+ * Runs on every start, so a restored backup is moved too.
+ */
+botsFile.update((all) => {
+  for (const b of all) {
+    // A bot on the default AI with a Claude model name (the default was Claude): Smart choice instead.
+    if (!b.providerId && b.model && b.model !== "default" && CLAUDE_MODEL.test(b.model)) b.model = "auto";
+    if (b.providerId !== "claude" && b.providerId !== "claude-code" && b.providerId !== "anthropic") continue;
+    b.providerId = "chatgpt";
+    if (b.model && CLAUDE_MODEL.test(b.model) && b.model !== "default") b.model = "auto";
+    b.cliSession = b.cliSessionSub === "chatgpt" ? b.cliSession : undefined;
+    if (!b.cliSession) b.cliSessionSub = undefined;
+    if (b.cliSessions) delete b.cliSessions.claude;
+  }
+});
 const OLD_MAIN_PERSONA = "You are Maus, the user's main personal assistant. You are warm, brief and practical. You plan, delegate to tools, and check in before anything risky.";
 const DEFAULT_TOOLS: Bot["tools"] = { web: true, browser: true, apps: true, phone: false };
 const toolGroups = Object.keys(DEFAULT_TOOLS) as (keyof Bot["tools"])[];

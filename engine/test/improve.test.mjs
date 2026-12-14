@@ -47,8 +47,8 @@ test("improver: setup, max 5, refusals, approve / not now / dismiss, code hand-o
     const st = (await e.call("/api/state")).data;
     const imp = st.bots.find((b) => b.name === "Improver");
     assert.ok(imp, "Improver bot created");
-    assert.equal(imp.providerId, "claude");
-    assert.equal(imp.model, "claude-opus-5-5");
+    assert.equal(imp.providerId, "chatgpt", "Improver uses ChatGPT (Claude Code was removed)");
+    assert.equal(imp.model, "auto", "with Smart model choice");
     const routine = (await e.call("/api/routines")).data.find((r) => r.system === "self-improve");
     assert.equal(routine.botId, imp.id);
     assert.equal(routine.timeoutMinutes, 10);

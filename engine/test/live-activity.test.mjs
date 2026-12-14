@@ -133,11 +133,9 @@ test("policy: online AI is refused for everyday work only, and own devices count
   const p = await load("src/policy.ts");
   for (const u of ["http://127.0.0.1:8080/v1", "http://localhost:11434/v1", "http://100.101.2.3:11434/v1", "http://pc.tail1234.ts.net/v1", "http://192.168.1.20/v1"]) assert.ok(p.isOwnDevice(u), u);
   for (const u of ["https://api.openai.com/v1", "https://openrouter.ai/api/v1", "http://100.200.1.1/v1", undefined, "not a url"]) assert.ok(!p.isOwnDevice(u), String(u));
-  const claude = { id: "claude", label: "Claude", kind: "subscription", subId: "claude", enabled: true };
-  const codex = { ...claude, id: "chatgpt", subId: "chatgpt" };
-  assert.equal(p.providerClass(claude, "operational"), "remote-ai");
-  assert.equal(p.providerClass(claude, "development"), "claude-dev");
-  assert.equal(p.providerClass(codex, "development"), "codex-dev");
+  const chatgpt = { id: "chatgpt", label: "ChatGPT", kind: "subscription", subId: "chatgpt", enabled: true };
+  assert.equal(p.providerClass(chatgpt, "operational"), "remote-ai");
+  assert.equal(p.providerClass(chatgpt, "development"), "codex-dev", "building DanDroid uses ChatGPT");
   assert.equal(p.domainForSource("improvement"), "development");
   for (const src of ["you", "routine", "call", undefined]) assert.equal(p.domainForSource(src), "operational");
 });

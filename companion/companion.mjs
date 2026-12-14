@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// DanDroid computer companion: lets bots on your phone use Claude Code,
-// Codex and Gemini CLI (with your subscriptions) installed on this computer.
+// DanDroid computer companion: lets bots on your phone use ChatGPT (OpenAI's
+// official program, Codex, in ChatGPT mode) and Gemini CLI (with your
+// subscriptions) installed on this computer. Claude Code was removed in 0.17.87.
 // Reach it over Tailscale. Start:  node companion.mjs
 // It prints a pairing token; paste it in the phone under Settings → AI.
 import http from "node:http";
@@ -21,13 +22,6 @@ const WORK = process.env.MAUSDROID_WORKDIR ?? path.join(dir, "work");
 fs.mkdirSync(WORK, { recursive: true });
 
 function args(run) {
-  if (run.engine === "claude") {
-    const mcp = JSON.stringify({ mcpServers: { mausdroid: { type: "http", url: run.mcpUrl, headers: { authorization: `Bearer ${run.mcpToken}` } } } });
-    const a = ["-p", run.prompt, "--output-format", "stream-json", "--verbose", "--mcp-config", mcp, "--permission-prompt-tool", "mcp__mausdroid__approval_prompt", "--append-system-prompt", run.systemPrompt];
-    if (run.model && run.model !== "default") a.push("--model", run.model);
-    if (run.resume) a.push("--resume", run.resume);
-    return ["claude", a];
-  }
   if (run.engine === "gemini") {
     // Project settings in the work folder give Gemini CLI the phone's tools (MCP).
     const g = path.join(WORK, ".gemini");
@@ -38,12 +32,14 @@ function args(run) {
     return ["gemini", a];
   }
   const a = ["exec", ...(run.resume ? ["resume", run.resume] : []), "--json", "--skip-git-repo-check",
-    "--disable", "apps",
+    // ChatGPT mode: answers and the phone's tools only; no commands, no file changes.
+    "--disable", "apps", "--disable", "shell_tool", "-c", 'sandbox_mode="read-only"',
     "-c", `mcp_servers.mausdroid.url=${JSON.stringify(run.mcpUrl)}`,
     "-c", 'mcp_servers.mausdroid.bearer_token_env_var="MAUSDROID_MCP_TOKEN"',
     // The phone checks the bot's permissions, including while resuming an existing session.
     "-c", 'mcp_servers.mausdroid.default_tools_approval_mode="approve"',
     "-c", "mcp_servers.mausdroid.tool_timeout_sec=600"];
+  if (["minimal", "low", "medium", "high"].includes(run.effort)) a.push("-c", `model_reasoning_effort="${run.effort}"`);
   if (run.model && run.model !== "default") a.push("-m", run.model);
   for (const img of run.images ?? []) a.push("-i", img);
   a.push(run.resume ? run.prompt : `${run.systemPrompt}\n\n${run.prompt}`);
@@ -67,7 +63,7 @@ http
       } catch {
         return res.writeHead(400).end("bad json");
       }
-      if (!["claude", "codex", "gemini"].includes(run.engine)) return res.writeHead(400).end("unknown engine");
+      if (!["codex", "gemini"].includes(run.engine)) return res.writeHead(400).end("unknown engine");
       // Files attached on the phone arrive with the request; save them in the work folder.
       for (const f of run.files ?? []) {
         const dest = path.resolve(WORK, f.path);
@@ -84,7 +80,7 @@ http
       child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
       child.on("error", (e) => res.end(JSON.stringify({ type: "result", is_error: true, result: `${cmd} not found on this computer: ${e.message}` }) + "\n"));
       child.on("close", (code) => {
-        if (code && !res.writableEnded) res.write(JSON.stringify(run.engine === "claude" ? { type: "result", is_error: true, result: err || `exit ${code}` } : run.engine === "gemini" ? { type: "result", status: "error", error: { message: err || `exit ${code}` } } : { type: "error", message: err || `exit ${code}` }) + "\n");
+        if (code && !res.writableEnded) res.write(JSON.stringify(run.engine === "gemini" ? { type: "result", status: "error", error: { message: err || `exit ${code}` } } : { type: "error", message: err || `exit ${code}` }) + "\n");
         res.end();
       });
       res.on("close", () => {

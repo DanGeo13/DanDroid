@@ -16,7 +16,7 @@ export const LEVELS: Record<Level, { name: string; help: string }> = {
   2: { name: "One specialist", help: "The best specialist for the job answers." },
   3: { name: "Team", help: "A lead specialist drafts; a second, different one checks and corrects it; plain code compares the figures with the evidence." },
   4: { name: "Independent check", help: "A specialist from another family assesses the evidence on its own before seeing the first answer." },
-  5: { name: "Coding agent", help: "Claude Code or Codex: only for building or repairing DanDroid's code, or when you ask for them." },
+  5: { name: "ChatGPT", help: "Your ChatGPT subscription: for building or repairing DanDroid's code, or when you ask for it." },
 };
 
 /** Facts plain code fetches before any model answers (tools with no required inputs). */
@@ -58,7 +58,7 @@ export function planTask(input: {
   const acts = ACTS.test(text);
   const prefetch = PREFETCH[intent]?.(text) ?? [];
   const name = (f?: Family) => (f ? FAMILIES[f].split(" ")[0] : "");
-  if (EXTERNAL_REQUEST.test(text)) return { level: 5, intent, lead, prefetch: [], acts, reason: "You asked for Claude Code or Codex" };
+  if (EXTERNAL_REQUEST.test(text)) return { level: 5, intent, lead, prefetch: [], acts, reason: "You asked for ChatGPT" };
   if (input.deterministic) return { level: 0, intent, lead, prefetch: [], acts: false, reason: "Plain code can answer this from your data" };
   // Consequential or a check you asked for: an independent reviewer from another family.
   if (intent === "verify" || reviewRequired(text, intent) && acts) {

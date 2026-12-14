@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "blakejs": "1.2.1",
+    "sucrase": "3.35.1",
     "tweetnacl": "1.0.3"
   }
 }

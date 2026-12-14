@@ -13,8 +13,8 @@ export interface ProviderConfig {
   baseUrl?: string;
   defaultModel: string;
   models: string[];
-  /** Subscription providers: which sign-in (Claude or ChatGPT). */
-  subId?: "claude" | "chatgpt";
+  /** Subscription providers: which sign-in (ChatGPT; Claude Code was removed in 0.17.87). */
+  subId?: "chatgpt";
   /** Where the official program runs: this phone (computer as backup), or always the computer. */
   runOn?: "phone" | "computer";
   computerUrl?: string;
@@ -31,16 +31,18 @@ export interface ProviderConfig {
 /** Ready-made presets. Free options are marked so new people can start without paying. */
 export const PROVIDER_PRESETS: ProviderConfig[] = [
   // Your subscriptions: sign in with your account (no API keys). Each runs the company's official program.
-  { id: "claude", label: "Claude", kind: "subscription", subId: "claude", defaultModel: "default", models: ["default", "opus", "sonnet", "haiku", "fable"], runOn: "phone", enabled: false, needsKey: false, note: "Sign in with your Claude account (Pro or Max). Uses Anthropic's official Claude Code." },
-  { id: "chatgpt", label: "ChatGPT", kind: "subscription", subId: "chatgpt", defaultModel: "default", models: ["default"], runOn: "phone", enabled: false, needsKey: false, note: "Sign in with your ChatGPT account (Plus, Pro, Business or Edu). Uses OpenAI's official Codex." },
+  { id: "chatgpt", label: "ChatGPT", kind: "subscription", subId: "chatgpt", defaultModel: "default", models: ["default"], runOn: "phone", enabled: false, needsKey: false, note: "Sign in with your ChatGPT account (Plus, Pro, Business or Edu). ChatGPT answers and uses DanDroid's tools with your approvals; it doesn't run commands or edit files." },
   // Other models: API keys, free services, and local models.
   { id: "openrouter", label: "OpenRouter (many models, some free)", kind: "openai", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "openrouter/auto", models: ["openrouter/auto"], enabled: false, needsKey: true, free: true, note: "Models ending in :free cost nothing." },
   { id: "groq", label: "Groq (free tier)", kind: "openai", baseUrl: "https://api.groq.com/openai/v1", defaultModel: "llama-3.3-70b-versatile", models: ["llama-3.3-70b-versatile"], enabled: false, needsKey: true, free: true },
   { id: "local", label: "Local / custom model (phone, PC or any device)", kind: "openai", baseUrl: "http://127.0.0.1:11434/v1", defaultModel: "llama3.2", models: [], enabled: false, needsKey: false, free: true, note: "Any OpenAI-compatible server: on this phone, your PC over Tailscale, or another device." },
 ];
 
-/** Old provider ids from earlier versions and what replaced them. */
-const RENAMED: Record<string, string> = { anthropic: "claude", openai: "chatgpt", "claude-code": "claude", codex: "chatgpt" };
+/**
+ * Old provider ids from earlier versions and what replaced them. Claude
+ * (Claude Code) was removed in 0.17.87: bots and settings that used it move to ChatGPT.
+ */
+const RENAMED: Record<string, string> = { anthropic: "chatgpt", openai: "chatgpt", "claude-code": "chatgpt", codex: "chatgpt", claude: "chatgpt" };
 
 export interface Settings {
   providers: ProviderConfig[];
@@ -133,7 +135,7 @@ settingsFile.update((s) => {
 // Keep providers in step with this version: subscriptions are sign-in only,
 // old API-key entries for Claude/ChatGPT and Gemini are removed, new presets appear.
 settingsFile.update((s) => {
-  // Gemini (API key or sign-in) was removed: Claude and ChatGPT are the subscriptions.
+  // Gemini (API key or sign-in) and Claude Code were removed: ChatGPT is the subscription.
   s.providers = s.providers.filter((p) => !RENAMED[p.id] && p.id !== "gemini");
   for (const p of PROVIDER_PRESETS) {
     const have = s.providers.find((x) => x.id === p.id);
@@ -149,6 +151,7 @@ settingsFile.update((s) => {
   if (s.defaultProvider && RENAMED[s.defaultProvider]) s.defaultProvider = RENAMED[s.defaultProvider];
   if (s.defaultProvider === "gemini") s.defaultProvider = null;
   if (s.defaultProvider && !s.providers.find((p) => p.id === s.defaultProvider)) s.defaultProvider = null;
+  s.providerOrder = [...new Set((s.providerOrder ?? []).map((id) => RENAMED[id] ?? id))];
 });
 
 export const renamedProvider = (id: string | null) => (id && RENAMED[id]) || id;

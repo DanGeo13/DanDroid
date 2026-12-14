@@ -82,11 +82,11 @@ function WorkflowSupervision({ workflow, reload }: { workflow: Wf; reload: () =>
         <p class="help">{state.suspended ? "Automatic runs are paused until a repair is approved and reviewed." : "Run the workflow with supervision and review five successful runs to enable automatic execution."}</p>
         <label class="field">Reviewer
           <select value={reviewer} disabled={busy} onChange={(e) => setReviewer(e.currentTarget.value as "claude" | "chatgpt")}>
-            <option value="chatgpt">Codex</option><option value="claude">Claude Code</option>
+            <option value="chatgpt">ChatGPT</option>
           </select>
         </label>
         <p class="help">A review sends tool names, data types and step outcomes to your chosen subscription.</p>
-        {state.latest ? <p class="help">{state.latest.provider === "claude" ? "Claude Code" : "Codex"} · Last review {state.latest.status === "passed" ? "passed" : "needs attention"}</p> : null}
+        {state.latest ? <p class="help">{state.latest.provider === "claude" ? "Claude Code" : "ChatGPT"} · Last review {state.latest.status === "passed" ? "passed" : "needs attention"}</p> : null}
         {state.reviewRun && !state.suspended ? <button class="btn" disabled={busy} onClick={() => task("review", { run: state.reviewRun, provider: reviewer })}>
           {busy ? "Reviewing…" : "Review successful run"}
         </button> : null}

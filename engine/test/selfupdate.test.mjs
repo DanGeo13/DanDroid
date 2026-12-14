@@ -1,5 +1,5 @@
 // Improver changing DanDroid's own program: a cloud build (GitHub Actions +
-// Claude Code) → pull request → installed (merged) automatically for direct
+// ChatGPT; Claude Code was removed in 0.17.87) → pull request → installed (merged) automatically for direct
 // requests, or by tapping Install for nightly suggestions; failed builds are
 // reported; rollback to an earlier version kept on the phone.
 import { test } from "node:test";
@@ -93,7 +93,7 @@ test("cloud builds: direct request installs itself; nightly code card builds the
     await e.until(async () => gh.st.dispatches.length === 1, "build started");
     const d = gh.st.dispatches[0];
     assert.equal(d.ref, "main");
-    assert.equal(d.inputs.platform, "claude", "GitHub + Claude Code is the default platform");
+    assert.equal(d.inputs.platform, "codex", "GitHub + ChatGPT is the default platform");
     assert.match(d.inputs.id, /^imp_[a-z0-9]+$/);
     assert.match(d.inputs.request, /Settings → Tools lists every tool/);
     let o = (await e.call("/api/improve")).data;
@@ -172,16 +172,17 @@ test("cloud builds: progress lines, a question comes back, answers carry it on; 
     await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake" });
     const msgs = async () => (await e.call(`/api/bots/${imp.id}/messages`)).data;
 
-    // GitHub + Codex chosen as the coding platform.
-    await e.call("/api/improve/settings", "PUT", { codingPlatform: "github-codex" });
+    // An old "GitHub + Claude Code" choice is saved as GitHub + ChatGPT.
+    await e.call("/api/improve/settings", "PUT", { codingPlatform: "github-claude" });
+    assert.equal((await e.call("/api/improve")).data.settings.codingPlatform, "github-codex");
     const p = (await e.call("/api/improve/build", "POST", { title: "Dark mode toggle", spec: "Add a dark mode toggle to Appearance." })).data;
     assert.equal(p.status, "building");
     assert.equal(gh.st.dispatches[0].inputs.platform, "codex");
-    assert.ok((await msgs()).some((x) => x.role === "note" && /Dark mode toggle: Started in the cloud with Codex on GitHub/.test(x.text)));
+    assert.ok((await msgs()).some((x) => x.role === "note" && /Dark mode toggle: Started in the cloud with ChatGPT on GitHub/.test(x.text)));
 
     // Progress in plain words, in Improver's chat (no AI turn needed).
     gh.st.step = "Codex makes the change";
-    await e.until(async () => (await msgs()).some((x) => x.role === "note" && /Codex is making the change/.test(x.text)), "progress line");
+    await e.until(async () => (await msgs()).some((x) => x.role === "note" && /ChatGPT is making the change/.test(x.text)), "progress line");
     gh.st.step = "Build and test like the phone (Node 18, no Intl/WebAssembly/TextDecoder)";
     await e.until(async () => (await msgs()).some((x) => x.role === "note" && /Running every test/.test(x.text)), "tests progress");
 

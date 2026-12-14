@@ -147,12 +147,12 @@ export function ExpertSettings() {
         </label>
         <label class="field">External inference for specialist chat
           <select value={prefs.external} disabled={busy} onChange={(e) => save({ external: capture(e) as Settings["external"] })}>
-            <option value="explicit">Only when I ask for Claude or Codex</option><option value="blocked">Blocked</option>
+            <option value="explicit">Only when I ask for ChatGPT</option><option value="blocked">Blocked</option>
           </select>
         </label>
         <label class="field">Automatic workflow reviewer
           <select value={prefs.workflowReviewer ?? ""} disabled={busy || prefs.external === "blocked"} onChange={(e) => save({ workflowReviewer: (capture(e) || null) as Settings["workflowReviewer"] })}>
-            <option value="">Ask me before each review</option><option value="chatgpt">Use Codex</option><option value="claude">Use Claude Code</option>
+            <option value="">Ask me before each review</option><option value="chatgpt">Use ChatGPT</option>
           </select>
           <span class="help">Selecting a reviewer allows DanDroid to send redacted step outcomes to your subscription after supervised runs or a failure report.</span>
         </label>
