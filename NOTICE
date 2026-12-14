@@ -16,6 +16,7 @@ Bundled third-party components:
 - ONNX Runtime (MIT, © Microsoft Corporation) — libonnxruntime.so, shipped inside the sherpa-onnx release
 - Apache Commons Compress (Apache-2.0) — unpacks the voice model downloads
 - Voice models (downloaded on request, not shipped): Moonshine (MIT, Useful Sensors), Silero VAD (MIT), Piper voices (MIT; Amy voice per its model card), Kokoro (Apache-2.0), KittenTTS (Apache-2.0); espeak-ng data inside the voice downloads (GPL-3.0, used as separate data files)
+- Prowlarr (GPL-3.0, © Team Prowlarr, https://github.com/Prowlarr/Prowlarr) — downloaded on request from its official GitHub releases, not shipped, and run as a separate program when "Prowlarr inside DanDroid" is switched on; with Alpine Linux system libraries it needs (musl MIT, libgcc/libstdc++ GPL-3.0 with the GCC Runtime Library Exception, zlib Zlib, OpenSSL Apache-2.0), also downloaded on request
 - sucrase 3.35.1 (MIT, © Sucrase contributors, https://github.com/alangpierce/sucrase) — removes TypeScript types from task code before it runs, bundled into the engine
 - Preact (MIT), qrcode-generator (MIT), NanoHTTPD (BSD-3-Clause), AndroidX (Apache-2.0)
 - Sonic (Bill Cox, Apache-2.0, https://github.com/waywardgeek/sonic, commit b93885d) — per-phrase speed and pitch
