@@ -1,5 +1,5 @@
-// Smart model choice: right-sized model per request, repeat routines step down, a failed repeat steps back up,
-// Opus at medium effort is the Claude maximum, ChatGPT uses only the models Dan set.
+// Smart model choice: right-sized thinking per request, repeat routines step down, a failed repeat steps back up;
+// ChatGPT thinks low/medium/high on its default model (or the models Dan set). Claude Code was removed in 0.17.87.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -17,56 +17,69 @@ fs.writeFileSync(path.join(dir, "routine-runs.json"), JSON.stringify([
 ]));
 const r = await load("src/model-router.ts");
 const cli = await load("src/providers/cli.ts");
-const claude = { id: "claude", subId: "claude", kind: "subscription", defaultModel: "default" };
 const chatgpt = { id: "chatgpt", subId: "chatgpt", kind: "subscription", defaultModel: "default" };
 const api = { id: "openrouter", kind: "openai", defaultModel: "some/model" };
 
-test("smart models: Claude ladder by request size; Opus (medium) is the maximum", () => {
-  assert.deepEqual(r.pickModel(claude, "thanks!"), { model: "haiku", tier: "light", reason: "quick request", effort: undefined });
-  assert.equal(r.pickModel(claude, "remind me to call mum at 5").model, "haiku");
-  assert.equal(r.pickModel(claude, "Can you look through my emails from this week and tell me which parents I still need to reply to, and draft short replies?").model, "sonnet");
-  const heavy = r.pickModel(claude, "Write a script that imports the Frollo CSV and fix the bug in the date parsing");
-  assert.equal(heavy.model, "opus");
-  assert.equal(heavy.effort, "medium");
-  assert.equal(r.pickModel(claude, "x ".repeat(900)).model, "opus", "a long request");
-  assert.equal(r.pickModel(claude, "Check the school website for new notices this week and list anything I need to act on").model, "sonnet", "mentioning a website isn't coding");
-  assert.equal(r.pickModel(claude, "Build me a small app that tracks yard duty swaps").model, "opus");
-  assert.equal(r.pickModel(claude, "Draft a detailed report on Term 4 attendance").model, "opus");
-  for (const t of ["hi", "plan out next term's PD", "debug this"]) assert.ok(["haiku", "sonnet", "opus"].includes(r.pickModel(claude, t).model), "never anything above Opus");
-  assert.equal(r.pickModel(claude, "ok", { attachments: 2 }).model, "sonnet", "attachments aren't a quick request");
+const eff = (text, ctx) => r.pickModel(chatgpt, text, ctx).effort;
+
+test("smart models: ChatGPT thinks low, medium or high by request size (its default model, no names guessed)", () => {
+  assert.deepEqual(r.pickModel(chatgpt, "thanks!"), { model: "default", tier: "light", reason: "quick request", effort: "low" });
+  assert.equal(eff("remind me to call mum at 5"), "low");
+  assert.equal(eff("Can you look through my emails from this week and tell me which parents I still need to reply to, and draft short replies?"), "medium");
+  const heavy = r.pickModel(chatgpt, "Write a script that imports the Frollo CSV and fix the bug in the date parsing");
+  assert.equal(heavy.effort, "high");
+  assert.equal(heavy.model, "default", "no model set: ChatGPT's default");
+  assert.equal(eff("x ".repeat(900)), "high", "a long request");
+  assert.equal(eff("Check the school website for new notices this week and list anything I need to act on"), "medium", "mentioning a website isn't coding");
+  assert.equal(eff("Build me a small app that tracks yard duty swaps"), "high");
+  assert.equal(eff("Draft a detailed report on Term 4 attendance"), "high");
+  assert.equal(eff("ok", { attachments: 2 }), "medium", "attachments aren't a quick request");
+  assert.equal(r.pickModel({ id: "claude", subId: "claude", kind: "subscription", defaultModel: "default" }, "hi"), null, "Claude Code is gone: no Claude ladder");
 });
 
-test("smart models: routines that worked before use Haiku; a failed repeat steps up", () => {
-  const rep = r.pickModel(claude, "Write the weekly report on the Staff Update", { routineId: "rt_repeat" });
-  assert.equal(rep.model, "haiku");
+test("smart models: routines that worked before think less; a failed repeat steps up", () => {
+  const rep = r.pickModel(chatgpt, "Write the weekly report on the Staff Update", { routineId: "rt_repeat" });
+  assert.equal(rep.effort, "low");
   assert.match(rep.reason, /worked before/);
   const ask = "Check the school website for new notices this week and list anything I need to act on";
-  const broke = r.pickModel(claude, ask, { routineId: "rt_broke" });
-  assert.equal(broke.model, "opus", "standard steps up to heavy after a failure");
+  const broke = r.pickModel(chatgpt, ask, { routineId: "rt_broke" });
+  assert.equal(broke.effort, "high", "standard steps up to heavy after a failure");
   assert.match(broke.reason, /didn't work/);
-  assert.equal(r.pickModel(claude, ask, { routineId: "rt_new" }).model, "sonnet", "a new routine isn't stepped down");
-  assert.equal(r.pickModel(claude, "Check the school site", { routineId: "rt_broke" }).model, "sonnet", "a quick job that failed steps up one level");
+  assert.equal(eff(ask, { routineId: "rt_new" }), "medium", "a new routine isn't stepped down");
+  assert.equal(eff("Check the school site", { routineId: "rt_broke" }), "medium", "a quick job that failed steps up one level");
 });
 
-test("smart models: ChatGPT uses only Dan's models; other AIs keep their default", () => {
-  assert.equal(r.pickModel(chatgpt, "hi"), null, "nothing set: keep ChatGPT's default");
+test("smart models: ChatGPT uses Dan's models when set; other AIs keep their default", () => {
   r.saveChatgptLadder({ light: "cheap-model", heavy: "gpt-6.1" });
-  assert.equal(r.pickModel(chatgpt, "hi").model, "cheap-model");
-  assert.equal(r.pickModel(chatgpt, "write code for a timetable app").model, "gpt-6.1");
+  assert.deepEqual([r.pickModel(chatgpt, "hi").model, eff("hi")], ["cheap-model", "low"]);
+  assert.deepEqual([r.pickModel(chatgpt, "write code for a timetable app").model, eff("write code for a timetable app")], ["gpt-6.1", "high"]);
   assert.equal(r.pickModel(chatgpt, "Can you look through my emails from this week and tell me which ones need replies?").model, "cheap-model", "no everyday model set: the nearest cheaper one");
   assert.throws(() => r.saveChatgptLadder({ light: "rm -rf /" }), /doesn't look like a model name/);
   assert.equal(r.pickModel(api, "hi"), null);
   assert.ok(r.smartModelSettings().recent.length > 0, "choices are logged (no message text)");
+  assert.ok(r.smartModelSettings().recent.some((x) => x.effort === "high"), "the effort is logged too");
   assert.ok(!JSON.stringify(r.smartModelSettings().recent).includes("timetable"), "the log keeps no request text");
+  assert.equal(r.smartModelSettings().chatgptEffort.heavy.effort, "high");
+  assert.equal(r.smartModelSettings().claude, undefined, "no Claude ladder shown");
+  r.saveChatgptLadder({});
 });
 
-test("smart models: Claude Code gets --effort only when set, and it can be switched off", () => {
-  const base = { engine: "claude", prompt: "p", mcpUrl: "u", mcpToken: "t", systemPrompt: "s" };
-  const a = cli.cliArgs({ ...base, model: "opus", effort: "medium" });
-  assert.deepEqual(a.slice(a.indexOf("--effort"), a.indexOf("--effort") + 2), ["--effort", "medium"]);
-  assert.ok(!cli.cliArgs({ ...base, model: "haiku" }).includes("--effort"));
+test("smart models: ChatGPT gets its thinking effort only when set, in ChatGPT mode, and it can be switched off", () => {
+  const base = { engine: "codex", prompt: "p", mcpUrl: "u", mcpToken: "t", systemPrompt: "s" };
+  const a = cli.cliArgs({ ...base, effort: "high" });
+  assert.ok(a.includes('model_reasoning_effort="high"'));
+  assert.ok(!cli.cliArgs(base).some((x) => /reasoning_effort/.test(x)));
+  assert.ok(!cli.cliArgs({ ...base, effort: "max; rm -rf" }).some((x) => /reasoning_effort/.test(x)), "only known effort words");
+  for (const run of [base, { ...base, resume: "t1" }, { ...base, advisoryOnly: true }]) {
+    const args = cli.cliArgs(run).join(" ");
+    assert.match(args, /--disable shell_tool/, "no command-running");
+    assert.match(args, /read-only/, "no file changes");
+    assert.match(args, /--disable apps/, "connected apps only through DanDroid's approvals");
+  }
+  assert.equal(cli.cliPermission("mcp__mausdroid__calendar_day"), "allow");
+  assert.equal(cli.cliPermission("Bash"), "ask");
   r.markEffortUnsupported();
-  assert.equal(r.pickModel(claude, "write code for an app").effort, undefined, "older Claude Code: no effort flag");
+  assert.equal(eff("write code for an app"), undefined, "ChatGPT refused the setting: not sent again");
 });
 
 test("smart models: OpenRouter-style free models for quick and everyday requests, paid for the hardest", () => {

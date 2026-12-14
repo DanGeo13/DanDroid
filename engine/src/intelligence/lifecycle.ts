@@ -29,10 +29,12 @@ export interface ExpertPrefs {
   /** A sample of your own writing, pasted in Settings: the skills benchmark checks models write like it. */
   styleSample?: string;
 }
-export const prefs = (): ExpertPrefs => ({
-  enabled: true, routing: "auto", external: "explicit", maxMemoryMiB: 4608, disabled: [], responsibilities: {},
-  ...settings().experts,
-});
+export const prefs = (): ExpertPrefs => {
+  const p: ExpertPrefs = { enabled: true, routing: "auto", external: "explicit", maxMemoryMiB: 4608, disabled: [], responsibilities: {}, ...settings().experts };
+  // Claude Code was removed in 0.17.87: a saved "claude" reviewer is ChatGPT now.
+  if (p.workflowReviewer) p.workflowReviewer = "chatgpt";
+  return p;
+};
 
 const isId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 export function savePrefs(input: Omit<Partial<ExpertPrefs>, "workflowReviewer"> & { workflowReviewer?: ExpertPrefs["workflowReviewer"] | null }) {
@@ -42,7 +44,8 @@ export function savePrefs(input: Omit<Partial<ExpertPrefs>, "workflowReviewer"> 
   if (input.routing === "auto" || input.routing === "manual") current.routing = input.routing;
   if (isId(input.manual) || input.manual === "") current.manual = input.manual || undefined;
   if (input.external === "explicit" || input.external === "blocked") current.external = input.external;
-  if (input.workflowReviewer === "claude" || input.workflowReviewer === "chatgpt") current.workflowReviewer = input.workflowReviewer;
+  // Claude Code was removed in 0.17.87: ChatGPT is the reviewer.
+  if (input.workflowReviewer === "claude" || input.workflowReviewer === "chatgpt") current.workflowReviewer = "chatgpt";
   if (input.workflowReviewer === null) delete current.workflowReviewer;
   if (Number.isFinite(input.maxMemoryMiB)) current.maxMemoryMiB = Math.round(Math.max(1024, Math.min(8192, input.maxMemoryMiB!)));
   if (Array.isArray(input.disabled)) current.disabled = [...new Set(input.disabled.filter(isId))].slice(0, 250);

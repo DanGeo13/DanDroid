@@ -8,9 +8,7 @@ import { errorText } from "./util.ts";
 
 /**
  * Which models each AI offers, for choosing a model per bot.
- *  - Claude (your subscription, through Claude Code): the short names
- *    (opus/sonnet/haiku/fable = newest of each) and full numbered ids.
- *  - ChatGPT (Codex): its default, plus any model you type.
+ *  - ChatGPT (your subscription): its default, plus any model you type.
  *  - API / local / custom endpoints: the list the service reports
  *    (Refresh), plus any model you type.
  * Whether a model works depends on your plan or server: use Check.
@@ -20,44 +18,10 @@ export interface ModelGroup {
   models: { id: string; label: string }[];
 }
 
-export const CLAUDE_MODELS: ModelGroup[] = [
-  {
-    label: "Newest of each (short names)",
-    models: [
-      { id: "opus", label: "Opus — most capable" },
-      { id: "sonnet", label: "Sonnet — balanced" },
-      { id: "haiku", label: "Haiku — fastest" },
-      { id: "fable", label: "Fable" },
-    ],
-  },
-  {
-    label: "Claude 5 (numbered)",
-    models: [
-      { id: "claude-fable-5-2", label: "Fable 5.2" },
-      { id: "claude-opus-5-5", label: "Opus 5.5" },
-      { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
-      { id: "claude-haiku-5-5", label: "Haiku 5.5" },
-    ],
-  },
-  {
-    label: "Earlier (numbered)",
-    models: [
-      { id: "claude-opus-4-1-20250805", label: "Opus 4.1" },
-      { id: "claude-opus-4-20250514", label: "Opus 4" },
-      { id: "claude-sonnet-4-5-20250929", label: "Sonnet 4.5" },
-      { id: "claude-sonnet-4-20250514", label: "Sonnet 4" },
-      { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5" },
-      { id: "claude-3-7-sonnet-20250219", label: "Sonnet 3.7" },
-      { id: "claude-3-5-haiku-20241022", label: "Haiku 3.5" },
-    ],
-  },
-];
-
 export function modelGroups(p: ProviderConfig): ModelGroup[] {
   const yours = (p.customModels ?? []).map((id) => ({ id, label: id }));
   const groups: ModelGroup[] = [];
-  if (p.subId === "claude") groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: Haiku, Sonnet or Opus 5.5 (medium) for each request" }] }, ...CLAUDE_MODELS);
-  else if (p.subId === "chatgpt") groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: your cheapest to best ChatGPT models, per request (set in Settings → AI)" }] }, { label: "ChatGPT", models: [{ id: "default", label: "Codex default (best for your plan)" }] });
+  if (p.subId === "chatgpt") groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: ChatGPT thinks less for quick requests and more for hard ones (your models, if set in Settings → AI)" }] }, { label: "ChatGPT", models: [{ id: "default", label: "ChatGPT default (best for your plan)" }] });
   else {
     groups.push({ label: "Smart", models: [{ id: "auto", label: "Smart: your cheapest to best models (free ones too, if you like), per request" }] });
     if (p.models.length) groups.push({ label: p.kind === "openai" ? "Offered by this service" : "Models", models: p.models.map((id) => ({ id, label: id })) });

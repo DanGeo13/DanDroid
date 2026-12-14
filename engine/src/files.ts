@@ -10,8 +10,8 @@ import type { Block } from "./types.ts";
  * best form they can use:
  *  - pictures are shown to the AI (when the model can see images),
  *  - text-like files (txt, md, json, html, csv, xml, code…) are read in,
- *  - anything else (PDF, Word, audio, video…) is saved where Claude Code /
- *    Codex can open it, and other bots get its details and the file_read tool.
+ *  - anything else (PDF, Word, audio, video…) is saved where ChatGPT
+ *    can open it, and other bots get its details and the file_read tool.
  */
 export interface Attachment {
   id: string;

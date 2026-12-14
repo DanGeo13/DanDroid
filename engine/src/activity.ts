@@ -39,8 +39,8 @@ export type ExecProvider =
 
 export const PROVIDER_LABEL: Record<ExecProvider, string> = {
   native: "Built-in function", typescript: "Local TypeScript", "local-model": "On-phone AI", "external-api": "Information service",
-  browser: "Browser", "codex-dev": "Codex (building)", "claude-dev": "Claude Code (building)", "codex-review": "Codex (reviewing)",
-  "claude-review": "Claude Code (reviewing)", "remote-ai": "Online AI",
+  browser: "Browser", "codex-dev": "ChatGPT (building)", "claude-dev": "Claude Code (building, before 0.17.87)", "codex-review": "ChatGPT (reviewing)",
+  "claude-review": "Claude Code (reviewing, before 0.17.87)", "remote-ai": "Online AI",
 };
 
 export interface Step {

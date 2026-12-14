@@ -54,7 +54,7 @@ export function ModelPicker({ providerId, value, onChange }: { providerId: strin
         </select>
       ) : (
         <div class="inline">
-          <input value={value ?? ""} onInput={(e) => (onChange((e.target as HTMLInputElement).value.trim() || null), setCheck(null))} placeholder="e.g. claude-sonnet-5-5, gpt-5.1-codex, llama3.2:3b" />
+          <input value={value ?? ""} onInput={(e) => (onChange((e.target as HTMLInputElement).value.trim() || null), setCheck(null))} placeholder="e.g. gpt-5.1, llama3.2:3b" />
           <button class="btn secondary small" onClick={() => setTyping(false)}>
             List
           </button>

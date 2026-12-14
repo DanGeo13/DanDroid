@@ -164,7 +164,7 @@ function SuggestionCard({ p, onDone, openJobs }: { p: any; onDone: () => void; o
           Built in the cloud and every test passed. <a href={p.build.prUrl} target="_blank" rel="noopener">See the changes</a>. Approve installs it; DanDroid restarts with it in a few minutes, and you can roll back below.
         </p>
       ) : p.area === "code" ? (
-        <p class="help">Approving builds it in the cloud (Claude Code makes the change and runs every test), then asks you to install it.</p>
+        <p class="help">Approving builds it in the cloud (ChatGPT makes the change and runs every test), then asks you to install it.</p>
       ) : p.area === "other" ? (
         <p class="help">Approving hands this to Improver. Anything it needs to do that's risky still asks you first.</p>
       ) : null}
@@ -207,22 +207,20 @@ function FileSecret({ name, onDone }: { name: string; onDone: () => void }) {
   );
 }
 
-/** Cloud builds set-up: a checklist and "Connect with Claude" (all from the phone). */
+/** Cloud builds set-up: a checklist and "Connect with ChatGPT" (all from the phone). */
 function CloudSetup() {
   const [d, setD] = useState<any | null>(null);
-  const [code, setCode] = useState("");
   const [apiKey, setApiKey] = useState("");
   const load = () => api("improve/cloud").then(setD).catch((e) => setD({ error: (e as Error).message }));
   useEffect(() => {
     void load();
   }, []);
-  const busy = d?.connect?.stage === "signing-in" || d?.connect?.stage === "saving";
   const codexBusy = d?.codex?.stage === "signing-in" || d?.codex?.stage === "saving";
   useEffect(() => {
-    if (!busy && !codexBusy) return;
+    if (!codexBusy) return;
     const t = setInterval(load, 2000);
     return () => clearInterval(t);
-  }, [busy, codexBusy]);
+  }, [codexBusy]);
   if (!d) return <p class="muted">Checking cloud build set-up…</p>;
   if (d.error) return <p class="help">⚠️ {d.error}</p>;
   const c = d.checklist;
@@ -234,7 +232,7 @@ function CloudSetup() {
   );
   const act = async (path: string, body: object = {}) => {
     try {
-      setD({ ...d, connect: await api(path, { body }) });
+      setD({ ...d, codex: await api(path, { body }) });
     } catch (e) {
       toast(`⚠️ ${(e as Error).message}`);
     }
@@ -246,35 +244,6 @@ function CloudSetup() {
       <p class="help">What program changes built in the cloud need, in your GitHub repository {c.repo}. Keys are stored as GitHub secrets — they can't be read back, only replaced.</p>
       <Row ok={c.githubToken}>GitHub token on this phone</Row>
       {c.problem ? <p class="help">⚠️ {c.problem}</p> : null}
-      <Row ok={has("CLAUDE_CODE_OAUTH_TOKEN")}>
-        Claude key for cloud builds{" "}
-        {!busy ? (
-          <button class="btn small" disabled={!c.githubToken} onClick={() => act("improve/cloud/connect")}>
-            {has("CLAUDE_CODE_OAUTH_TOKEN") ? "Reconnect" : "Connect with Claude"}
-          </button>
-        ) : null}
-      </Row>
-      {d.connect?.stage !== "idle" && d.connect?.message ? <p class="help">{d.connect.message}</p> : null}
-      {d.connect?.loginUrl && busy ? (
-        <p class="help">
-          <a href={d.connect.loginUrl} target="_blank" rel="noopener">
-            Open Claude's sign-in page
-          </a>
-        </p>
-      ) : null}
-      {d.connect?.needsCode ? (
-        <div class="inline">
-          <input value={code} onInput={(e) => setCode((e.target as HTMLInputElement).value)} placeholder="Paste the code from Claude's page" />
-          <button class="btn small" disabled={!code.trim()} onClick={() => (act("improve/cloud/code", { code }), setCode(""))}>
-            Send
-          </button>
-        </div>
-      ) : null}
-      {busy ? (
-        <button class="btn secondary small" onClick={() => act("improve/cloud/cancel")}>
-          Cancel
-        </button>
-      ) : null}
       <Row ok={has("MAUSDROID_UPDATE_KEY_PEM")}>Update signing key (lets GitHub publish updates)</Row>
       {has("MAUSDROID_UPDATE_KEY_PEM") === false ? (
         <p class="help">
@@ -282,7 +251,7 @@ function CloudSetup() {
         </p>
       ) : null}
       <Row ok={has("CODEX_AUTH_JSON") || has("OPENAI_API_KEY")}>
-        Codex key (only if you choose GitHub + Codex){" "}
+        ChatGPT login for cloud builds{" "}
         {d.codex?.stage !== "signing-in" && d.codex?.stage !== "saving" ? (
           <button class="btn small" disabled={!c.githubToken} onClick={() => act("improve/cloud/codex/connect")}>
             {has("CODEX_AUTH_JSON") ? "Reconnect ChatGPT" : "Connect with ChatGPT"}
@@ -356,12 +325,11 @@ function Settings({ o, onDone }: { o: any; onDone: () => void }) {
       </div>
       <div class="field">
         <label>Coding platform for program changes</label>
-        <select value={s.codingPlatform ?? "github-claude"} onChange={(e) => setS({ ...s, codingPlatform: (e.target as HTMLSelectElement).value })}>
-          <option value="github-claude">GitHub + Claude Code (your Claude subscription)</option>
-          <option value="github-codex">GitHub + Codex (your ChatGPT subscription or an OpenAI key)</option>
+        <select value={s.codingPlatform === "off" ? "off" : "github-codex"} onChange={(e) => setS({ ...s, codingPlatform: (e.target as HTMLSelectElement).value })}>
+          <option value="github-codex">GitHub + ChatGPT (your ChatGPT subscription or an OpenAI key)</option>
           <option value="off">Off — only keep them as suggestions</option>
         </select>
-        <p class="help">Changes are built in the cloud, in the background; you get progress updates and any questions. Each platform needs its key added on GitHub once (see the DanDroid repo: .github/workflows/improver.yml).</p>
+        <p class="help">Changes are built in the cloud, in the background; you get progress updates and any questions. It needs its key added on GitHub once (see the DanDroid repo: .github/workflows/improver.yml).</p>
       </div>
       <label class="inline">
         <input type="checkbox" checked={s.autoApplySafe !== false} onChange={() => setS({ ...s, autoApplySafe: s.autoApplySafe === false })} /> Apply safe changes automatically

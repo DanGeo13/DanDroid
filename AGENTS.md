@@ -26,8 +26,11 @@ names still say "MausDroid" / `au.mausdroid`: that's the same project, so don't 
 
 AI providers a bot can use:
 
-- **Subscriptions:** Claude Code and Codex CLIs run on the phone (`engine/src/providers/cli.ts`,
-  `subscriptions.ts`). Each keeps its own conversation (session id).
+- **Subscription:** ChatGPT, through OpenAI's official program (Codex) on the phone (`engine/src/providers/cli.ts`,
+  `subscriptions.ts`), in ChatGPT mode: it answers and uses DanDroid's tools over MCP, but its own shell and
+  file editing are off (`CHATGPT_MODE`). Smart model choice sets its thinking effort per request
+  (`model-router.ts`). It keeps its own conversation (session id). Claude Code was removed in 0.17.87: bots and
+  settings that used it move to ChatGPT on start-up; don't add it back.
 - **API-key / OpenAI-compatible endpoints** (OpenRouter etc.), in `providers/openai.ts` and `providers/anthropic.ts`.
 - **The on-phone model:** the "local" provider, which calls llama-server at `http://127.0.0.1:8740-8760/v1`.
   "Phone model first" (`local-first.ts`, off by default since 0.17.86) lets it answer simple messages first. It escalates
@@ -59,8 +62,8 @@ cd engine && node build.mjs && ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phon
   - `test/_engine.mjs` (`startEngine`, `fakeModel`, `useModel`) starts the real engine with an OpenAI-compatible
     stand-in model.
   - `test/_load.mjs` (`load("src/x.ts")`) bundles one module for unit tests.
-  - `test/subscriptions.test.mjs` and `test/shared-context.test.mjs` show how to fake the Claude Code and Codex
-    CLIs and the phone bridge.
+  - `test/subscriptions.test.mjs` and `test/shared-context.test.mjs` show how to fake ChatGPT's program (Codex)
+    and the phone bridge.
 
 **UI type check:**
 

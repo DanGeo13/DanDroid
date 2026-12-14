@@ -137,7 +137,7 @@ export function resolveProvider(bot: Bot): ProviderConfig {
   const s = settings();
   const id = renamedProvider(bot.providerId) ?? s.defaultProvider ?? s.providers.find((p) => p.enabled)?.id;
   const p = id ? provider(id) : undefined;
-  if (!p || !p.enabled) throw new Error("No AI is set up for this bot yet. Open Settings → AI and sign in to Claude or ChatGPT.");
+  if (!p || !p.enabled) throw new Error("No AI is set up for this bot yet. Open Settings → AI and sign in to ChatGPT.");
   return p;
 }
 
@@ -215,7 +215,7 @@ function modelStep(botId: string | undefined, p: ProviderConfig, domain: Domain)
   const first = !seenModel.has(currentTask(botId)!);
   seenModel.add(currentTask(botId)!);
   return activityStep(botId, {
-    stage: first ? "understand" : "respond", capability: cls === "local-model" ? "local-model" : cls === "claude-dev" ? "claude-code" : cls === "codex-dev" ? "codex" : "remote-ai",
+    stage: first ? "understand" : "respond", capability: cls === "local-model" ? "local-model" : cls === "codex-dev" ? "codex" : "remote-ai",
     provider: cls, source: name, summary: first ? `Understanding your request · ${name}` : `Working out the reply · ${name}`,
   });
 }
@@ -1005,10 +1005,10 @@ function noteDone(botId: string, name: string, result: string) {
 /** A free model that can't take the request right now (busy, rate-limited, gone or needing credit). */
 const FREE_BUSY = /\b(429|402|404|503)\b|rate.?limit|too many requests|overloaded|unavailable|no endpoints|temporarily|capacity|quota/i;
 
-/** Errors meaning a saved Claude Code / Codex conversation no longer exists. */
+/** Errors meaning a saved ChatGPT conversation no longer exists. */
 export const STALE_SESSION = /no rollout found|thread\/resume failed|no conversation found|conversation .{0,40}not found|session .{0,40}not found|could not find (the )?(session|conversation)/i;
 
-/** Model (and Claude effort) for a Claude Code / Codex turn; "auto" picks per request. */
+/** Model and thinking effort for a ChatGPT turn; "auto" (Smart) picks both from the request. */
 function cliModel(bot: Bot, p: ProviderConfig, text: string, attachments: number): { model?: string; effort?: string } {
   if (bot.model !== AUTO) return { model: bot.model ?? p.defaultModel };
   const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
@@ -1027,7 +1027,7 @@ function saveSession(botId: string, subId: string, primary: boolean, session: st
   if (!b) return;
   const others = { ...(b.cliSessions ?? {}) };
   if (primary) {
-    // Switched program (e.g. Claude → ChatGPT): the old conversation is kept for its own program.
+    // Switched program: the old conversation is kept for its own program.
     if (b.cliSession && b.cliSessionSub && b.cliSessionSub !== subId) others[b.cliSessionSub] = b.cliSession;
     delete others[subId];
     updateBot(botId, { cliSession: session, cliSessionSub: session ? subId : undefined, cliSessions: others });
@@ -1060,7 +1060,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
   const consumer = `cli:${p.subId}` as const;
   const resume = sessionFor(bot, p.subId!, primary);
   // One conversation whoever answers: what this program hasn't seen goes first (all of it when it has no
-  // conversation for this chat yet, e.g. after switching from Claude to ChatGPT or a key AI).
+  // conversation for this chat yet, e.g. after switching from a key AI to ChatGPT).
   const legacy = takeCatchUp(bot.id); // phone-model turns noted before seen-marks existed
   const withCatchUp = (fresh: boolean) => {
     const c = fresh ? catchUp(bot.id, consumer, { fresh: true, exclude: o.exclude }) : hasMark(bot.id, consumer) ? catchUp(bot.id, consumer, { fresh: false, exclude: o.exclude }) : legacy;
@@ -1073,7 +1073,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       ? `[Current DanDroid tool access: ${cliToolContext} ${approvalContext(bot)} Use the current tools even if older turns reported an approval failure.]\n\n${prompt}`
       : prompt,
     ...cliModel(bot, p, text, attachments.length),
-    // Each program resumes only its own conversation (Claude's and ChatGPT's are kept separately).
+    // Each program resumes only its own conversation.
     resume,
     mcpUrl: `${mcpBase}/mcp/${bot.id}`,
     mcpToken: mcpTokenFor(bot.id),
@@ -1140,14 +1140,14 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       try {
         await pass();
       } catch (e) {
-        // An older Claude Code without --effort: drop it (and remember) and try once more.
-        if (!(run as { effort?: string }).effort || produced || signal.aborted || !/unknown option|unrecognized option|--effort/i.test(errorText(e))) throw e;
+        // A model or program that won't take the thinking-effort setting: drop it (and remember) and try once more.
+        if (!(run as { effort?: string }).effort || produced || signal.aborted || !/unknown option|unrecognized option|--effort|reasoning.?effort|unsupported value/i.test(errorText(e))) throw e;
         markEffortUnsupported();
         (run as { effort?: string }).effort = undefined;
         await pass();
       }
     } catch (e) {
-      // The earlier conversation can't be continued (Codex / Claude no longer has it): start a fresh one once.
+      // The earlier conversation can't be continued (ChatGPT no longer has it): start a fresh one once.
       if (!run.resume || produced || signal.aborted || !STALE_SESSION.test(errorText(e))) throw e;
       saveSession(bot.id, p.subId!, primary, undefined);
       run.resume = undefined;
@@ -1178,13 +1178,13 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
 }
 
 /** A new external session accepts only the supplied task. */
-export async function isolatedSubscription(subId: "claude" | "chatgpt", prompt: string, system: string, signal: AbortSignal, advisoryOnly = true, purpose: "review" | "development" | "operational" = "review") {
+export async function isolatedSubscription(subId: "chatgpt", prompt: string, system: string, signal: AbortSignal, advisoryOnly = true, purpose: "review" | "development" | "operational" = "review") {
   const p = settings().providers.find((candidate) => candidate.kind === "subscription" && candidate.subId === subId && candidate.enabled);
   if (!p || advisoryOnly && (p.runOn === "computer" || !isSignedIn(subId)) || !advisoryOnly && !isSignedIn(subId) && !p.computerUrl) {
     throw new Error(advisoryOnly ? "Sign in to the reviewer on this phone in Settings → AI first." : "Sign in to the selected subscription in Settings → AI first.");
   }
   checkInference(p, purpose === "operational" ? "operational" : "development");
-  countUsage(purpose === "operational" ? "remote-ai" : purpose === "review" ? (subId === "chatgpt" ? "codex-review" : "claude-review") : (subId === "chatgpt" ? "codex-dev" : "claude-dev"));
+  countUsage(purpose === "operational" ? "remote-ai" : purpose === "review" ? "codex-review" : "codex-dev");
   const provider = advisoryOnly ? { ...p, computerUrl: undefined } : p;
   let text = "";
   for await (const event of runCli(provider, { prompt, model: p.defaultModel, mcpUrl: "http://127.0.0.1:1/none", mcpToken: "-", systemPrompt: system, advisoryOnly }, signal)) {
@@ -1219,7 +1219,7 @@ async function runSpecialistTurn(bot: Bot, batch: Queued[], signal: AbortSignal)
       if (attachments.length) throw new Error("Send a text-only request to the external expert.");
       const request = raw.slice(explicit[0].length).replace(/^\s*(?:to\b[: ]*|[:,-]\s*)?/i, "").trim();
       if (!request) throw new Error("Include the task you want to send to the external expert.");
-      const name = explicit[1].toLowerCase().startsWith("claude") ? "Claude Code" : "Codex";
+      const name = "ChatGPT";
       externalLabel = name;
       showActivity(bot.id, `${name} · Sending the requested text to your subscription`);
       const timeout = AbortSignal.timeout(120_000);
@@ -1229,7 +1229,7 @@ async function runSpecialistTurn(bot: Bot, batch: Queued[], signal: AbortSignal)
       signal.addEventListener("abort", stop, { once: true });
       try {
         signal.throwIfAborted();
-        const result = await isolatedSubscription(name === "Claude Code" ? "claude" : "chatgpt", request,
+        const result = await isolatedSubscription("chatgpt", request,
           "Respond to the person's supplied request. Do not retrieve DanDroid data or execute actions on the person's behalf.", ctl.signal, false, "operational");
         ({ text, provider: p, model } = result);
       } finally {

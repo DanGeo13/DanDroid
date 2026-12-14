@@ -116,7 +116,7 @@ export function Usage({ onBack }: { onBack: () => void }) {
           </div>
           {v && (v.turns || v.interrupts) ? <VoiceTimes v={v} /> : null}
           {!d ? <p class="muted" role="status">Loading…</p> : !d.calls ? (
-            <p class="muted">No AI calls with an API key in this period. Calls through a Claude or ChatGPT subscription don't report tokens, so they aren't counted here.</p>
+            <p class="muted">No AI calls with an API key in this period. Calls through your ChatGPT subscription don't report tokens, so they aren't counted here.</p>
           ) : (
             <>
               <div class="stat-row">

@@ -472,7 +472,7 @@ route("PUT", "/api/settings/github", async (req) => {
   return json(publicSettings());
 });
 
-// Subscriptions: sign in with your Claude / ChatGPT / Gemini account (no API keys)
+// Subscriptions: sign in with your ChatGPT account (no API keys). Claude Code was removed in 0.17.87.
 const subId = (id: string): subs.SubId => {
   if (!(id in subs.SUBS)) throw new HttpError(404, "Unknown subscription");
   return id as subs.SubId;
@@ -1102,7 +1102,7 @@ route("POST", "/api/improve/run", () => {
 });
 route("POST", "/api/improve/reveal", async () => json(await improve.revealDue(new Date(), true)));
 // Setting up cloud builds from the phone.
-route("GET", "/api/improve/cloud", async () => json({ checklist: await cloudKeys.checklist(), connect: cloudKeys.connectState(), codex: cloudKeys.codexConnectState() }));
+route("GET", "/api/improve/cloud", async () => json({ checklist: await cloudKeys.checklist(), codex: cloudKeys.codexConnectState() }));
 route("POST", "/api/improve/cloud/codex/connect", async (req) => {
   const opener = async (url: string) => {
     if (req.via === "local" && bridgeAvailable()) await bridge("/open-url", { url });
@@ -1112,22 +1112,6 @@ route("POST", "/api/improve/cloud/codex/connect", async (req) => {
   return json(cloudKeys.codexConnectState());
 });
 route("POST", "/api/improve/cloud/codex/cancel", () => (cloudKeys.cancelCodexConnect(), json(cloudKeys.codexConnectState())));
-route("POST", "/api/improve/cloud/connect", async (req) => {
-  const opener = async (url: string) => {
-    if (req.via === "local" && bridgeAvailable()) await bridge("/open-url", { url });
-  };
-  if (!getSecret("github")) throw new HttpError(400, "Save a GitHub token first (Settings → Memory → GitHub token).");
-  void cloudKeys.startConnect(opener).catch(() => {});
-  return json(cloudKeys.connectState());
-});
-route("POST", "/api/improve/cloud/code", (req) => {
-  try {
-    cloudKeys.connectCode(String(req.body?.code ?? ""));
-  } catch (e) {
-    throw new HttpError(400, (e as Error).message);
-  }
-  return json(cloudKeys.connectState());
-});
 route("POST", "/api/improve/cloud/secret", async (req) => {
   try {
     await cloudKeys.addSecret(String(req.body?.name ?? ""), String(req.body?.value ?? ""));
@@ -1136,7 +1120,6 @@ route("POST", "/api/improve/cloud/secret", async (req) => {
   }
   return json({ checklist: await cloudKeys.checklist() });
 });
-route("POST", "/api/improve/cloud/cancel", () => (cloudKeys.cancelConnect(), json(cloudKeys.connectState())));
 route("POST", "/api/improve/rollback", (req) => json(badRequest(() => {
   const r = selfupdate.rollBack(req.body?.version ? String(req.body.version) : undefined);
   improve.recordApplied(`Rolled back ${r.from} → ${r.to}`, `Went back from ${r.from} to ${r.to}.`, "code");

@@ -2,7 +2,7 @@ import http from "node:http";
 import net from "node:net";
 
 /**
- * A local HTTP/CONNECT proxy for Claude Code / Codex running on the phone:
+ * A local HTTP/CONNECT proxy for ChatGPT's program running on the phone:
  * those Linux programs can't read Android's DNS settings, so they send
  * traffic here and Node (which can resolve names) connects for them.
  * Listens on 127.0.0.1 only.

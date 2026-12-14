@@ -31,11 +31,12 @@ import { isWriteAction } from "./write-actions.ts";
  * or code. Suggestions wait until midday, then appear as cards. NOTHING
  * changes until you tap Approve: routine and skill fixes are applied exactly
  * as shown on the card; code and other fixes are handed to the Improver
- * (Claude Code, Opus 5.5 by default), whose actions still ask as usual.
+ * (ChatGPT, Smart model choice), whose actions still ask as usual.
  */
 export const IMPROVE_SYSTEM = "self-improve";
 export const MAX_PER_NIGHT = 5;
-export const IMPROVER_MODEL = "claude-opus-5-5";
+/** The Improver bot uses ChatGPT with Smart model choice (hard jobs get high effort). */
+export const IMPROVER_MODEL = "auto";
 
 export type Area = "routine" | "skill" | "code" | "voice" | "other";
 export type Status = "waiting" | "shown" | "building" | "applying" | "applied" | "failed" | "declined" | "expired";
@@ -56,7 +57,7 @@ export interface Proposal {
   skill?: { name: string; before: string | null; after: string };
   /** A voice setting change (engine, voice, speed), from the phone's own voice checks. */
   voicePatch?: { before: { engine: string; voice: string; rate: number }; after: { engine?: string; voice?: string; rate?: number; pronunciations?: { from: string; to: string }[] } };
-  /** A program change built in the cloud (Claude Code on GitHub): its pull request when ready. */
+  /** A program change built in the cloud (ChatGPT on GitHub): its pull request when ready. */
   build?: { prNumber?: number; prUrl?: string; runUrl?: string; startedAt: string; direct: boolean; attempt?: number; progress?: string; questions?: string; answers?: string[]; agent?: selfupdate.Agent };
   status: Status;
   decidedAt?: string;
@@ -113,8 +114,8 @@ export interface ImproveSettings {
   autoApplySafe?: boolean;
   /** Day (YYYY-MM-DD) the last "Improver applied…" note went out. */
   lastAutoNoteDate?: string;
-  /** Where program changes are built: GitHub + Claude Code (default), GitHub + Codex, or off (only record them). */
-  codingPlatform?: "github-claude" | "github-codex" | "off";
+  /** Where program changes are built: GitHub + ChatGPT (default), or off (only record them). Claude Code was removed in 0.17.87. */
+  codingPlatform?: "github-codex" | "off";
 }
 
 const settingsFile = collection<ImproveSettings>("improve-settings", { enabled: true, botId: null, nightTime: "02:30", showTime: "12:00" });
@@ -122,7 +123,8 @@ const proposals = collection<Proposal[]>("improvements", []);
 const nights = collection<Night[]>("improve-nights", []);
 
 settingsFile.update((s) => {
-  if ((s.codingPlatform as string) === "github") s.codingPlatform = "github-claude";
+  // Claude Code was removed in 0.17.87: its builds move to ChatGPT.
+  if ((s.codingPlatform as string) === "github" || (s.codingPlatform as string) === "github-claude") s.codingPlatform = "github-codex";
 });
 export const improveSettings = () => settingsFile.get();
 export const autoApplyOn = () => settingsFile.get().autoApplySafe !== false;
@@ -160,10 +162,20 @@ const PREVIOUS_IMPROVER_PERSONA = `You are Improver, DanDroid's self-improvement
 - If something is wrong after an update, or they ask to go back: improve_versions shows the versions kept on the phone, improve_rollback switches back at once (DanDroid restarts).
 - In the nightly check (a routine), only suggest (improve_propose, at most 5); nothing changes until approved.
 Be brief and concrete.`;
-export const IMPROVER_PERSONA = `You are Improver, DanDroid's self-improvement bot, with admin rights over DanDroid's set-up.
+/** The Improver instructions before 0.17.87 (when program changes could also be built with Claude Code). */
+const IMPROVER_PERSONA_0_17_86 = `You are Improver, DanDroid's self-improvement bot, with admin rights over DanDroid's set-up.
 - When the person asks you directly for a change, do it now — don't make a suggestion card. You can change any bot (bot_list, bot_edit: instructions, AI and model, tool switches, single tools, skills, approvals of other bots), any routine (routine_admin_list, routine_admin_update), skills (skill_save) and see every tool (tool_list). After changing something, call improve_record so it shows in Improvements history, and say briefly what you changed (bot changes can be undone in Settings → Tools).
 - If they ask to remove or cancel a suggestion, call improve_withdraw.
 - Changes to DanDroid's own program (new screens, features, fixes in its code): call improve_build with a short title and a clear, complete spec. The coding agent of the chosen platform (GitHub + Claude Code or GitHub + Codex, in Improvements → Settings) makes the change in the cloud, runs every test, and — if they pass — it installs by itself; DanDroid restarts with it. Tell them it usually takes 5–20 minutes and they'll get a notification.
+- While it builds you'll get progress lines; if the developer asks questions, you'll be told — ask the person and pass their answers on with improve_build_answer.
+- If something is wrong after an update, or they ask to go back: improve_versions shows the versions kept on the phone, improve_rollback switches back at once (DanDroid restarts).
+- Testing new features: improve_features lists DanDroid's feature switches (all off by default); switch one on to try it with the person, and off again (or all_off) if anything misbehaves. To get merged changes onto the phone, improve_release starts the gated release (channel "test" to check the build without touching the phone, "live" for the real update) — the person still taps Approve twice on GitHub, so give them the link. The on-phone AI model is local_model (download, start, stop) for trying it out.
+- In the nightly check (a routine), only suggest (improve_propose, at most 5); nothing changes until approved.
+Be brief and concrete.`;
+export const IMPROVER_PERSONA = `You are Improver, DanDroid's self-improvement bot, with admin rights over DanDroid's set-up.
+- When the person asks you directly for a change, do it now — don't make a suggestion card. You can change any bot (bot_list, bot_edit: instructions, AI and model, tool switches, single tools, skills, approvals of other bots), any routine (routine_admin_list, routine_admin_update), skills (skill_save) and see every tool (tool_list). After changing something, call improve_record so it shows in Improvements history, and say briefly what you changed (bot changes can be undone in Settings → Tools).
+- If they ask to remove or cancel a suggestion, call improve_withdraw.
+- Changes to DanDroid's own program (new screens, features, fixes in its code): call improve_build with a short title and a clear, complete spec. ChatGPT on GitHub (Improvements → Settings) makes the change in the cloud, runs every test, and — if they pass — it installs by itself; DanDroid restarts with it. Tell them it usually takes 5–20 minutes and they'll get a notification.
 - While it builds you'll get progress lines; if the developer asks questions, you'll be told — ask the person and pass their answers on with improve_build_answer.
 - If something is wrong after an update, or they ask to go back: improve_versions shows the versions kept on the phone, improve_rollback switches back at once (DanDroid restarts).
 - Testing new features: improve_features lists DanDroid's feature switches (all off by default); switch one on to try it with the person, and off again (or all_off) if anything misbehaves. To get merged changes onto the phone, improve_release starts the gated release (channel "test" to check the build without touching the phone, "live" for the real update) — the person still taps Approve twice on GitHub, so give them the link. The on-phone AI model is local_model (download, start, stop) for trying it out.
@@ -188,10 +200,10 @@ export function ensureImprover() {
   let s = settingsFile.get();
   let bot = s.botId ? getBot(s.botId) : undefined;
   // Bring an Improver made by an older version up to date (only if its instructions were never edited).
-  if (bot && (bot.persona === OLD_IMPROVER_PERSONA || bot.persona === PREVIOUS_IMPROVER_PERSONA)) updateBot(bot.id, { persona: IMPROVER_PERSONA });
+  if (bot && (bot.persona === OLD_IMPROVER_PERSONA || bot.persona === PREVIOUS_IMPROVER_PERSONA || bot.persona === IMPROVER_PERSONA_0_17_86)) updateBot(bot.id, { persona: IMPROVER_PERSONA });
   if (!bot) {
     bot = listBots().find((b) => b.name === "Improver") ??
-      createBot({ name: "Improver", emoji: "🛠️", color: "#8e44ad", persona: IMPROVER_PERSONA, providerId: "claude", model: IMPROVER_MODEL, tools: { web: true, browser: false, apps: false, phone: false } });
+      createBot({ name: "Improver", emoji: "🛠️", color: "#8e44ad", persona: IMPROVER_PERSONA, providerId: "chatgpt", model: IMPROVER_MODEL, tools: { web: true, browser: false, apps: false, phone: false } });
     settingsFile.update((x) => void (x.botId = bot!.id));
     s = settingsFile.get();
   }
@@ -220,6 +232,8 @@ export function saveImproveSettings(input: Partial<ImproveSettings>): ImproveSet
   if (input.botId !== undefined && input.botId !== null && !getBot(input.botId)) throw new Error("No such bot.");
   settingsFile.update((s) => {
     for (const k of ["enabled", "nightTime", "showTime", "botId", "askBeforeInstall", "autoApplySafe", "codingPlatform"] as const) if (input[k] !== undefined) (s as any)[k] = input[k];
+    if ((s.codingPlatform as string) === "github-claude") s.codingPlatform = "github-codex";
+    if (s.codingPlatform !== undefined && s.codingPlatform !== "github-codex" && s.codingPlatform !== "off") delete s.codingPlatform;
   });
   const s = settingsFile.get();
   const r = improveRoutine();
@@ -862,7 +876,7 @@ function expireStaleCompletionRequests(pid: string) {
 
 // ---------------- Program changes built in the cloud ----------------
 
-/** Improver (asked directly) or an approved card: a Claude Code session on GitHub makes the change and runs every test. */
+/** Improver (asked directly) or an approved card: ChatGPT on GitHub makes the change and runs every test. */
 export async function requestBuild(title: string, request: string): Promise<Proposal> {
   const p: Proposal = { id: id("imp"), runId: "direct", createdAt: now(), showFrom: localParts(new Date()).ymd, title: clip(title, 120), problem: "Asked for directly.", change: clip(request, 6000), area: "code", risk: "medium", status: "shown" };
   if (looksSecret(request)) throw new Error("That request looks like it contains a credential — leave secrets out.");
@@ -874,8 +888,7 @@ const requestText = (p: Proposal) => `${p.title}\n\n${p.problem}\n\n${p.change}`
 
 /** The coding agent of the chosen platform. */
 export function codingAgent(): selfupdate.Agent | null {
-  const c = settingsFile.get().codingPlatform ?? "github-claude";
-  return c === "off" ? null : c === "github-codex" ? "codex" : "claude";
+  return settingsFile.get().codingPlatform === "off" ? null : "codex";
 }
 
 async function startCodeBuild(p: Proposal, direct: boolean): Promise<Proposal> {
@@ -911,13 +924,13 @@ export async function answerBuild(pid: string, answers: string): Promise<Proposa
   const all = [...(p.build.answers ?? []), `Questions:\n${p.build.questions}\n\nAnswers:\n${answers.trim()}`];
   const attempt = (p.build.attempt ?? 1) + 1;
   try {
-    await selfupdate.startBuild(p.id, requestText(p), all.join("\n\n---\n\n"), attempt, p.build.agent ?? codingAgent() ?? "claude", !settingsFile.get().askBeforeInstall);
+    await selfupdate.startBuild(p.id, requestText(p), all.join("\n\n---\n\n"), attempt, p.build.agent ?? codingAgent() ?? "codex", !settingsFile.get().askBeforeInstall);
   } catch (e) {
     throw new Error(`Couldn't send the answers: ${(e as Error).message}`);
   }
   jobLog.endAttempt(pid, p.build.attempt ?? 1, "needed-answers", `Asked for answers; carried on as round ${attempt}.`);
   const out = patch(pid, { build: { ...p.build, attempt, questions: undefined, answers: all, progress: "Carrying on with your answers", startedAt: now() } })!;
-  jobLog.startAttempt(pid, attempt, out.build!.startedAt, p.build.agent ?? codingAgent() ?? "claude");
+  jobLog.startAttempt(pid, attempt, out.build!.startedAt, p.build.agent ?? codingAgent() ?? "codex");
   progressNote(out, "Got your answers — carrying on.");
   watchBuilds();
   return out;

@@ -26,6 +26,10 @@ export const ACCESS_UPDATES: { id: string; note: string }[] = [
     id: "2026-11-27-downloads-audio",
     note: "New: save_to_downloads saves a file (a link, a DanDroid file, or a Google Drive file — Docs become PDF) to the phone's Downloads › DanDroid folder and checks it arrived, so Gemini and other apps can pick it. Don't open PDFs in the browser to save them. Also new: audio_overview_record records a two-host audio overview (under 10 minutes) with the phone's voices; it runs automatically when a new Staff Update is shared. Earlier messages saying these tools don't exist are out of date.",
   },
+  {
+    id: "2026-12-14-chatgpt-mode",
+    note: "Claude Code was removed: online answers and tasks use ChatGPT. ChatGPT runs in ChatGPT mode: it answers and uses DanDroid's tools (each checked by this bot's approvals), but doesn't run commands or edit files itself. Use DanDroid's tools for any action.",
+  },
 ];
 export const LATEST_ACCESS_UPDATE = ACCESS_UPDATES[ACCESS_UPDATES.length - 1].id;
 

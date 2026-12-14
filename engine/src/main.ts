@@ -87,6 +87,8 @@ async function main() {
   );
   const { ensureAudioRoutine } = await import("./audio-setup.ts");
   await step("audio-overview", () => ensureAudioRoutine());
+  // Claude Code was removed in 0.17.87: free its download and sign-in from the phone (once; nothing else is touched).
+  await step("remove Claude Code", async () => void (await (await import("./subscriptions.ts")).removeClaudeCode()));
   const { ensureImprover, startImprover } = await import("./improve.ts");
   await step("improver", () => ensureImprover());
   await step("scheduler", () => startScheduler());

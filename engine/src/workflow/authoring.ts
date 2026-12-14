@@ -161,7 +161,8 @@ export async function draftRepair(wfId: string, description: string, provider: "
   const structure = json.steps.map((step, index) => ({
     index, tool: step.tool, fields: Object.keys(step.inputs), conditional: Boolean(step.runIf), approval: step.needsApproval === true,
   }));
-  const result = await isolatedSubscription(provider, JSON.stringify({ description, structure, evidence }),
+  void provider; // Always ChatGPT now (Claude Code was removed in 0.17.87).
+  const result = await isolatedSubscription("chatgpt", JSON.stringify({ description, structure, evidence }),
     "Independently investigate this DanDroid workflow. Propose only safe changes to the existing structure. Return JSON with a diagnosis string, optional stepOrder listing each step index exactly once, and optional extraApprovals listing step indexes. Do not request tools or invent inputs. Leave stepOrder absent unless the order is the root problem.",
     AbortSignal.timeout(75_000));
   const start = result.text.indexOf("{");

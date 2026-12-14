@@ -14,13 +14,14 @@ const oc = await load("src/output-cap.ts");
 
 const P = (id, o = {}) => ({ id, label: id.toUpperCase(), enabled: true, needsKey: false, ...o });
 
-test("order: the bot's AI, then the saved order, then Claude/ChatGPT by default; only ready AIs, nothing switched on", () => {
-  const all = [P("claude"), P("chatgpt"), P("openrouter", { needsKey: true }), P("groq", { needsKey: true }), P("local", { enabled: false }), P("mine")];
+test("order: the bot's AI, then the saved order, then ChatGPT by default; only ready AIs, nothing switched on", () => {
+  const all = [P("chatgpt"), P("openrouter", { needsKey: true }), P("groq", { needsKey: true }), P("local", { enabled: false }), P("mine")];
   const has = (id) => id === "groq";
-  assert.deepEqual(fb.fallbackOrder(all[3], all, undefined, has).map((p) => p.id), ["groq", "claude", "chatgpt", "mine"], "no key = skipped, switched-off = skipped");
-  assert.deepEqual(fb.fallbackOrder(all[1], all, ["mine", "groq"], has).map((p) => p.id), ["chatgpt", "mine", "groq"], "an AI left out of the saved order is not tried");
+  assert.deepEqual(fb.fallbackOrder(all[2], all, undefined, has).map((p) => p.id), ["groq", "chatgpt", "mine"], "no key = skipped, switched-off = skipped");
+  assert.deepEqual(fb.fallbackOrder(all[0], all, ["mine", "groq"], has).map((p) => p.id), ["chatgpt", "mine", "groq"], "an AI left out of the saved order is not tried");
   assert.equal(all.find((p) => p.id === "local").enabled, false, "never turns anything on");
-  assert.deepEqual(fb.DEFAULT_PROVIDER_ORDER.slice(0, 2), ["claude", "chatgpt"]);
+  assert.equal(fb.DEFAULT_PROVIDER_ORDER[0], "chatgpt");
+  assert.ok(!fb.DEFAULT_PROVIDER_ORDER.includes("claude"), "Claude Code removed");
 });
 
 test("failures are classified; the line is short and has no keys, links, emails or long IDs", () => {
@@ -231,27 +232,27 @@ test("every AI fails: one plain message naming them, no keys or links anywhere, 
   }
 });
 
-test("Claude 'reported an error' moves to the next AI; the status-less error and its sanitised message are recorded; the saved AI stays", async () => {
+test("ChatGPT 'reported an error' moves to the next AI; the status-less error and its sanitised message are recorded; the saved AI stays", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "md-fb-"));
   const bin = path.join(dir, "subs", "bin");
   fs.mkdirSync(bin, { recursive: true });
   fs.mkdirSync(path.join(dir, "subs", "lib"), { recursive: true });
   fs.writeFileSync(path.join(dir, "subs", "lib", "ld-musl-aarch64.so.1"), "");
-  fs.mkdirSync(path.join(dir, "subs", "home", "claude", ".claude"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "subs", "home", "claude", ".claude", ".credentials.json"), "{}");
-  fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\necho '{"type":"result","is_error":true,"result":"Claude reported an error"}'\n`, { mode: 0o755 });
+  fs.mkdirSync(path.join(dir, "subs", "home", "chatgpt", ".codex"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "subs", "home", "chatgpt", ".codex", "auth.json"), "{}");
+  fs.writeFileSync(path.join(bin, "codex"), `#!/bin/sh\necho '{"type":"turn.failed","error":{"message":"ChatGPT reported an error"}}'\n`, { mode: 0o755 });
   const r = await rig([() => ({ text: "B answered" })], { dir });
   try {
-    await r.e.call("/api/settings/providers/claude", "PUT", { enabled: true });
+    await r.e.call("/api/settings/providers/chatgpt", "PUT", { enabled: true });
     const b = r.bots[0];
-    await r.e.call(`/api/bots/${b.id}`, "PATCH", { providerId: "claude", model: "haiku" });
+    await r.e.call(`/api/bots/${b.id}`, "PATCH", { providerId: "chatgpt", model: "default" });
     await ask(r, b);
     const msgs = await r.e.until(async () => { const m = await r.chat(b); return m.some((x) => x.text === "B answered") && m; }, "backup answers", 15000);
-    assert.ok(texts(msgs).includes("Switched to FakeA for this reply because Claude returned an error."));
+    assert.ok(texts(msgs).includes("Switched to FakeA for this reply because ChatGPT returned an error."));
     const rec = (await r.e.call("/api/settings")).data.lastProvider[b.id];
-    assert.deepEqual([rec.provider, rec.fallback, rec.failed[0].provider, rec.failed[0].status, rec.failed[0].error], [r.ids[0], true, "claude", undefined, "Claude reported an error"]);
+    assert.deepEqual([rec.provider, rec.fallback, rec.failed[0].provider, rec.failed[0].status, rec.failed[0].error], [r.ids[0], true, "chatgpt", undefined, "ChatGPT reported an error"]);
     const saved = (await r.e.call("/api/state")).data.bots.find((x) => x.id === b.id);
-    assert.deepEqual([saved.providerId, saved.model], ["claude", "haiku"], "the bot's saved AI and model are unchanged");
+    assert.deepEqual([saved.providerId, saved.model], ["chatgpt", "default"], "the bot's saved AI and model are unchanged");
   } finally {
     await r.done();
   }

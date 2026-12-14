@@ -13,6 +13,8 @@ await build({
   format: "cjs",
   outfile: "dist/engine.cjs",
   define: { "process.env.MAUSDROID_ENGINE_VERSION": JSON.stringify(version) },
+  // The TypeScript converter's source-map part is never used and needs TextDecoder (not on the phone).
+  alias: { "@jridgewell/gen-mapping": "./src/task-code/no-source-maps.cjs" },
   logLevel: "warning",
 });
 

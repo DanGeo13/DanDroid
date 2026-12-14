@@ -1,5 +1,5 @@
-// One conversation whoever answers: a chat moves between the ChatGPT subscription, an AI with a key, the Claude
-// subscription, back to ChatGPT and the phone's model, and every one of them sees what the others said. Another bot
+// One conversation whoever answers: a chat moves between the ChatGPT subscription, an AI with a key,
+// back to ChatGPT and the phone's model, and every one of them sees what the others said. Another bot
 // sees the chat too (recent chats in its instructions, chat_search for more), unless that's switched off.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -27,13 +27,12 @@ async function fakePhone() {
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
-/** Stand-in Claude Code and Codex, signed in, that log every call's arguments. */
+/** Stand-in ChatGPT program (Codex), signed in, that logs every call's arguments. */
 function fakePrograms(dir) {
   const subs = path.join(dir, "subs");
-  for (const d of ["bin", "lib", "home/claude/.claude", "home/chatgpt/.codex"]) fs.mkdirSync(path.join(subs, d), { recursive: true });
+  for (const d of ["bin", "lib", "home/chatgpt/.codex"]) fs.mkdirSync(path.join(subs, d), { recursive: true });
   fs.writeFileSync(path.join(subs, "lib", "ld-musl-aarch64.so.1"), "");
   fs.writeFileSync(path.join(subs, "lib", "libstdc++.so.6"), "");
-  fs.writeFileSync(path.join(subs, "home/claude/.claude/.credentials.json"), "{}");
   fs.writeFileSync(path.join(subs, "home/chatgpt/.codex/auth.json"), "{}");
   const log = (name) => path.join(dir, `${name}-calls.log`);
   const record = (name) => `for a in "$@"; do printf '%s\\n' "$a"; done >> "${log(name)}"; printf '===END===\\n' >> "${log(name)}"`;
@@ -42,12 +41,6 @@ ${record("codex")}
 echo '{"type":"thread.started","thread_id":"t1"}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"ChatGPT reply number '"$(grep -c ===END=== "${log("codex")}")"'"}}'
 echo '{"type":"turn.completed"}'
-`, { mode: 0o755 });
-  fs.writeFileSync(path.join(subs, "bin", "claude"), `#!/bin/sh
-${record("claude")}
-echo '{"type":"system","subtype":"init","session_id":"c1"}'
-echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Claude reply here"}]}}'
-echo '{"type":"result","is_error":false,"session_id":"c1"}'
 `, { mode: 0o755 });
   const calls = (name) => (fs.existsSync(log(name)) ? fs.readFileSync(log(name), "utf8").split("===END===\n").filter(Boolean) : []);
   return { calls };
@@ -63,7 +56,7 @@ const until = async (f, what, ms = 20000) => {
   }
 };
 
-test("one conversation across ChatGPT, a key AI, Claude, the phone model and other bots", { timeout: 180000 }, async () => {
+test("one conversation across ChatGPT, a key AI, the phone model and other bots", { timeout: 180000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "md-shared-"));
   const progs = fakePrograms(dir);
   let phoneReply = { chunks: ["ESCAL", "ATE"] };
@@ -75,7 +68,7 @@ test("one conversation across ChatGPT, a key AI, Claude, the phone model and oth
   try {
     const id = (await e.call("/api/endpoints", "POST", { label: "Own", baseUrl: own.url.replace(/\/v1$/, ""), needsKey: false })).data.id;
     await e.call(`/api/settings/providers/${id}`, "PUT", { enabled: true, defaultModel: "fake" });
-    for (const s of ["claude", "chatgpt"]) await e.call(`/api/settings/providers/${s}`, "PUT", { enabled: true });
+    await e.call("/api/settings/providers/chatgpt", "PUT", { enabled: true });
     await e.call("/api/settings/general", "PUT", { providerOrder: [id] });
     await e.call("/api/local-model/start", "POST", { name: "Phone-Q4.gguf" });
     await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: phone.url, defaultModel: "Phone-Q4" });
@@ -108,31 +101,22 @@ test("one conversation across ChatGPT, a key AI, Claude, the phone model and oth
     assert.match(sent, /Biscuit/, "the key AI sees what was said to ChatGPT");
     assert.match(sent, /ChatGPT reply number 1/, "…and ChatGPT's reply");
 
-    // 3. Claude subscription (no conversation of its own yet): starts with the whole chat.
-    await use(maus, "claude");
-    r = await ask(maus, "And what did you say first?");
-    assert.equal(r.text, "Claude reply here");
-    let call = progs.calls("claude").at(-1);
-    assert.ok(!call.includes("--resume"), "Claude starts its own conversation");
-    for (const said of ["Biscuit", "ChatGPT reply number 1", "Key AI reply here", "And what did you say first?"]) assert.ok(call.includes(said), `Claude sees "${said}"`);
-
     // 4. Back to ChatGPT: it resumes its own conversation and is told only what happened since.
     await use(maus, "chatgpt");
     r = await ask(maus, "Back to you.");
-    call = progs.calls("codex").at(-1);
-    assert.match(call, /\nresume\nt1\n/, "ChatGPT's conversation was kept while Claude answered");
-    assert.ok(call.includes("Key AI reply here") && call.includes("Claude reply here"), "it's caught up on the other AIs' replies");
+    let call = progs.calls("codex").at(-1);
+    assert.match(call, /\nresume\nt1\n/, "ChatGPT's conversation was kept while the key AI answered");
+    assert.ok(call.includes("Key AI reply here") && call.includes("What's my dog called?"), "it's caught up on the other AI's turn");
     assert.ok(!call.includes("My dog's name is Biscuit."), "…without repeating what it already has");
     const state = (await e.call("/api/state")).data.bots.find((b) => b.id === maus.id);
     assert.equal(state.cliSession, "t1");
-    assert.equal(state.cliSessions?.claude, "c1", "Claude's conversation is kept for next time");
 
     // 5. The phone's model answers: it sees the chat, whoever answered.
     phoneReply = { text: "Biscuit, of course." };
     r = await ask(maus, "quick one: dog's name again?");
     assert.equal(r.text, "Biscuit, of course.");
     sent = JSON.stringify(phone.seen.at(-1).messages);
-    assert.ok(sent.includes("My dog's name is Biscuit.") && sent.includes("Claude reply here"), "the phone model sees the whole recent chat");
+    assert.ok(sent.includes("My dog's name is Biscuit.") && sent.includes("Key AI reply here"), "the phone model sees the whole recent chat");
 
     // 6. ChatGPT again: it hears about the phone model's turn.
     phoneReply = { chunks: ["ESCAL", "ATE"] };

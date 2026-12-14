@@ -55,7 +55,7 @@ function PhoneFirst() {
         <span>
           Phone model first
           <br />
-          <span class="help">While the on-phone model is running it answers first. Your bot's usual AI takes over for big jobs (coding, research, long writing), attachments, automations, anything that needs your apps or the web, when the phone model isn't sure, or when you say "that's wrong" or "ask Claude".</span>
+          <span class="help">While the on-phone model is running it answers first. Your bot's usual AI takes over for big jobs (coding, research, long writing), attachments, automations, anything that needs your apps or the web, when the phone model isn't sure, or when you say "that's wrong" or "ask ChatGPT".</span>
         </span>
         <input type="checkbox" checked={st.on} onChange={() => save({ on: !st.on })} />
       </label>
@@ -88,7 +88,7 @@ function LocalOnly() {
         <span>
           Local AI only
           <br />
-          <span class="help">Everyday help (chats, automations, drafts) uses only the on-phone AI and DanDroid's own code. Nothing goes to Claude, ChatGPT or another online AI, and nothing quietly falls back to one. Building and checking DanDroid's own code can still use Claude Code or Codex.</span>
+          <span class="help">Everyday help (chats, automations, drafts) uses only the on-phone AI and DanDroid's own code. Nothing goes to ChatGPT or another online AI, and nothing quietly falls back to one. Internet lookups (weather, web, your calendar) still work. Building and checking DanDroid's own code can still use ChatGPT.</span>
         </span>
         <input type="checkbox" checked={st.localOnly} onChange={() => save(!st.localOnly)} />
       </label>
@@ -107,7 +107,7 @@ function SharedContext() {
       <span>
         Bots know your other chats
         <br />
-        <span class="help">Each bot sees your recent chats with your other bots and can look up older ones, so you never have to repeat yourself. Within one chat, every AI (the phone model, Claude, ChatGPT or any other) always gets the whole conversation, whichever one answered before.</span>
+        <span class="help">Each bot sees your recent chats with your other bots and can look up older ones, so you never have to repeat yourself. Within one chat, every AI (the phone model, ChatGPT or any other) always gets the whole conversation, whichever one answered before.</span>
       </span>
       <input type="checkbox" checked={st.acrossBots} onChange={() => run(async () => (await api("shared-context", { method: "PUT", body: { acrossBots: !st.acrossBots } }), reload()))()} />
     </label>
@@ -139,7 +139,7 @@ function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
   return (
     <div class="section">
       <h2>On-phone AI model</h2>
-      <p class="help">A free, private model that runs on this phone, even offline. Nothing you ask leaves the phone. It's slower and less clever than Claude or ChatGPT, and uses a few GB of memory while it runs. Download on Wi-Fi.</p>
+      <p class="help">A free, private model that runs on this phone, even offline. Nothing you ask leaves the phone. It's slower and less clever than ChatGPT, and uses a few GB of memory while it runs. Download on Wi-Fi.</p>
       <PhoneFirst />
       <LocalOnly />
       {!st.available ? (
@@ -508,7 +508,6 @@ function ProviderRow({ p, isDefault, reload }: { p: Provider; isDefault: boolean
 }
 
 const SUB_LOOK: Record<string, { mark: () => any }> = {
-  claude: { mark: IconSpark },
   chatgpt: { mark: IconRing },
   gemini: { mark: IconSpark },
 };
@@ -797,18 +796,22 @@ function FallbackOrder({ s, bots, reload }: { s: any; bots: Bot[]; reload: () =>
   );
 }
 
-/** Smart model choice: what "Smart" means for Claude (fixed) and every other AI (Dan sets the models, free ones optional). */
+/** Smart model choice: ChatGPT thinks more or less by the request; every AI can use Dan's models (free ones optional). */
 function SmartModels({ providers }: { providers: Provider[] }) {
   const [d, reload] = useLoad<any>("models/smart");
-  const others = providers.filter((p: any) => p.subId !== "claude" && (p.enabled || p.subId === "chatgpt"));
+  const others = providers.filter((p: any) => p.enabled || p.subId === "chatgpt");
   if (!d) return null;
   return (
     <div class="section">
       <h2>Smart model choice</h2>
       <p class="help">Choose <b>Smart</b> as a bot's model and it picks a model for each request: quick requests and routines that have worked before use the cheapest; coding, research and long reports use the best. No extra AI call is made to decide.</p>
-      <div class="ov-list"><span>Claude: quick</span><strong>{d.claude.light.label}</strong></div>
-      <div class="ov-list"><span>Claude: everyday</span><strong>{d.claude.standard.label}</strong></div>
-      <div class="ov-list"><span>Claude: hardest (maximum)</span><strong>{d.claude.heavy.label}</strong></div>
+      {d.chatgptEffort ? (
+        <>
+          <div class="ov-list"><span>ChatGPT: quick</span><strong>{d.chatgptEffort.light.label}</strong></div>
+          <div class="ov-list"><span>ChatGPT: everyday</span><strong>{d.chatgptEffort.standard.label}</strong></div>
+          <div class="ov-list"><span>ChatGPT: hardest</span><strong>{d.chatgptEffort.heavy.label}</strong></div>
+        </>
+      ) : null}
       {others.map((p: any) => (
         <LadderForm key={p.id} p={p} ladder={d.ladders?.[p.id] ?? {}} free={d.free?.[p.id] ?? []} onSaved={reload} />
       ))}
@@ -817,7 +820,7 @@ function SmartModels({ providers }: { providers: Provider[] }) {
           <summary>Recent choices</summary>
           {d.recent.slice(0, 8).map((r: any) => (
             <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}>
-              {new Date(r.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}: {r.model} ({r.reason})
+              {new Date(r.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}: {r.model}{r.effort ? `, ${r.effort} effort` : ""} ({r.reason})
             </p>
           ))}
         </details>
@@ -846,7 +849,7 @@ function TokenSavings() {
       {Object.entries(u.savings ?? {}).map(([name, n]: any) => (
         <div class="ov-list"><span>Saved by {name === "layerCache" ? "prompt caching" : name === "contextGuru" ? "shrinking old tool output" : "reused answers"} (estimate)</span><strong>{k(n)} tokens</strong></div>
       ))}
-      <p class="help">Subscription programs (Claude, ChatGPT sign-in) report only how much of their limit is used, so they aren't counted here.</p>
+      <p class="help">The ChatGPT sign-in reports only how much of their limit is used, so they aren't counted here.</p>
     </>
   ) : null;
   return (
@@ -2175,7 +2178,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
           <span>Answer out loud</span>
           <input type="checkbox" checked={s.assistant?.speak ?? true} onChange={() => save({ assistantSpeak: !(s.assistant?.speak ?? true) })()} />
         </label>
-        <p class="help">The assistant bot uses its own AI (e.g. your Claude or ChatGPT sign-in), skills and connected apps. Say “use the … skill” to pick a skill.</p>
+        <p class="help">The assistant bot uses its own AI (e.g. your ChatGPT sign-in), skills and connected apps. Say “use the … skill” to pick a skill.</p>
       </div>
       <CallSettings />
       <OnPhoneVoice s={s} reloadSettings={reload} />
@@ -2396,7 +2399,7 @@ export const SETTINGS_TABS = ["Overview", "AI", "Voice & assistant", "Appearance
 
 /** Settings that need Dan's own hands: sign-ins and phone permissions. Everything else DanDroid sets when asked in chat. */
 const NEEDS_YOU = [
-  { tab: "AI", note: "Sign in to Claude or ChatGPT, or use the free on-phone AI" },
+  { tab: "AI", note: "Sign in to ChatGPT, or use the free on-phone AI" },
   { tab: "Connected apps", note: "Connect Google Calendar, Gmail and other apps" },
   { tab: "Phone", note: "Notifications, battery and autostart" },
 ];

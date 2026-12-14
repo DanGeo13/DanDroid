@@ -48,10 +48,11 @@ const evidence = (runId: string) => listAudit(2000).filter((row) => row.runId ==
   input: shape(row.input), output: shape(row.output), outcome: row.approvedBy, verification: row.verification ?? "no state change",
 }));
 
-function reviewer(value: unknown): Reviewer {
-  if (value !== "claude" && value !== "chatgpt") throw new Error("Choose your Claude Code or Codex subscription.");
+/** ChatGPT reviews (Claude Code was removed in 0.17.87: an old "claude" choice also means ChatGPT). */
+function reviewer(value: unknown): "chatgpt" {
+  if (value !== "claude" && value !== "chatgpt") throw new Error("Choose your ChatGPT subscription.");
   if (prefs().external === "blocked") throw new Error("External inference is blocked in specialist settings.");
-  return value;
+  return "chatgpt";
 }
 
 export async function superviseRun(wfId: string, runId: string, external: unknown) {

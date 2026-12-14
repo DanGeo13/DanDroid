@@ -1,5 +1,6 @@
-// Sign-in and chat through subscription programs, using stand-in programs
-// that behave like Claude Code and Codex (real logins need a phone + account).
+// Sign-in and chat through the ChatGPT subscription, using a stand-in program
+// that behaves like OpenAI's official program (real logins need a phone + account).
+// Claude Code was removed in 0.17.87: its leftovers are cleaned up and bots set to it use ChatGPT.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -9,15 +10,17 @@ import path from "node:path";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("Claude and ChatGPT: sign in by login, then chat", async () => {
+test("ChatGPT: sign in by login, then chat in ChatGPT mode; Claude Code is gone", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "md-subs-"));
   const bin = path.join(dir, "subs", "bin");
   fs.mkdirSync(bin, { recursive: true });
   fs.mkdirSync(path.join(dir, "subs", "lib"), { recursive: true });
   fs.writeFileSync(path.join(dir, "subs", "lib", "ld-musl-aarch64.so.1"), "");
   fs.writeFileSync(path.join(dir, "subs", "lib", "libstdc++.so.6"), "");
-  // Stand-in Codex: `login` prints the OpenAI sign-in link and saves auth; `exec` answers.
+  // Stand-in Codex: `login` prints the OpenAI sign-in link and saves auth; `exec` answers (and notes its arguments).
+  const argLog = path.join(dir, "codex-args.txt");
   fs.writeFileSync(path.join(bin, "codex"), `#!/bin/sh
+[ "$1" = "login" ] || printf '%s\\n' "$*" >> "${argLog}"
 if [ "$1" = "login" ]; then echo "Starting local login server on http://localhost:1455."; echo "If your browser did not open, navigate to this URL to authenticate:"; echo "https://auth.openai.com/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A1455"; sleep 1; mkdir -p "$HOME/.codex"; echo '{}' > "$HOME/.codex/auth.json"; echo "Successfully logged in"; exit 0; fi
 for a in "$@"; do [ "$a" = "stale-thread" ] && { echo "Error: thread/resume: thread/resume failed: no rollout found for thread id stale-thread (code -32600)" >&2; exit 1; }; done
 echo '{"type":"thread.started","thread_id":"t1"}'
@@ -25,14 +28,10 @@ for a in "$@"; do case "$a" in attachments/*) [ -f "$a" ] && echo '{"type":"item
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Hello from ChatGPT subscription"}}'
 echo '{"type":"turn.completed"}'
 `, { mode: 0o755 });
-  // Stand-in Claude Code: `auth login` shows the Claude page, reads the code, saves the login.
-  fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh
-if [ "$1" = "auth" ]; then echo "Opening browser to sign in…"; echo "If the browser didn't open, visit:"; echo "https://claude.ai/oauth/authorize?code=true&client_id=z&response_type=code"; printf "Paste code here if prompted > "; read code; if [ "$code" != "CLAUDECODE" ]; then echo "Couldn't log in: That code wasn't accepted." >&2; exit 1; fi; mkdir -p "$HOME/.claude"; echo '{}' > "$HOME/.claude/.credentials.json"; echo "Login successful."; exit 0; fi
-[ -f "$HOME/.claude/.credentials.json" ] || { echo '{"type":"result","is_error":true,"result":"not signed in"}'; exit 0; }
-echo '{"type":"system","subtype":"init","session_id":"c1"}'
-echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Hello from Claude subscription"}]}}'
-echo '{"type":"result","is_error":false,"session_id":"c1"}'
-`, { mode: 0o755 });
+  // Claude Code left by an earlier version: its program and sign-in are removed at start.
+  fs.writeFileSync(path.join(bin, "claude"), "#!/bin/sh\necho old\n", { mode: 0o755 });
+  fs.mkdirSync(path.join(dir, "subs", "home", "claude", ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "subs", "home", "claude", ".claude", ".credentials.json"), "{}");
 
   const port = 20000 + Math.floor(Math.random() * 1000);
   const eng = spawn(process.env.ENGINE_NODE ?? process.execPath, [...(process.env.ENGINE_NODE_ARGS ? process.env.ENGINE_NODE_ARGS.split(" ") : []), "dist/engine.cjs"], {
@@ -59,9 +58,14 @@ echo '{"type":"result","is_error":false,"session_id":"c1"}'
     const settings = await call("/api/settings");
     const ids = settings.providers.map((p) => p.id);
     for (const gone of ["anthropic", "openai", "claude-code", "codex"]) assert.ok(!ids.includes(gone), `${gone} API-key preset removed`);
-    assert.deepEqual(ids.slice(0, 2), ["claude", "chatgpt"]);
+    assert.equal(ids[0], "chatgpt", "ChatGPT is the subscription");
+    assert.ok(!ids.includes("claude"), "Claude Code removed");
     assert.ok(!ids.includes("gemini"), "Gemini removed");
-    assert.ok(settings.providers.slice(0, 2).every((p) => p.kind === "subscription" && !p.needsKey), "subscriptions need no key");
+    assert.ok(settings.providers[0].kind === "subscription" && !settings.providers[0].needsKey, "subscriptions need no key");
+    assert.deepEqual((await call("/api/subs")).map((x) => x.id), ["chatgpt"], "only ChatGPT can be signed in to");
+    assert.equal((await call("/api/subs"))[0].program, "ChatGPT's program", "named ChatGPT, not Codex");
+    assert.equal((await fetch(`http://127.0.0.1:${port}/api/subs/claude/signin`, { method: "POST", headers: { authorization: "Bearer t" } })).status, 404, "no Claude sign-in");
+    await until(() => !fs.existsSync(path.join(bin, "claude")) && !fs.existsSync(path.join(dir, "subs", "home", "claude")), "Claude Code removed from the phone");
 
     // ChatGPT: sign-in shows the official OpenAI page, then completes.
     await call("/api/subs/chatgpt/signin", "POST", {});
@@ -72,26 +76,28 @@ echo '{"type":"result","is_error":false,"session_id":"c1"}'
     assert.equal(st.providers.find((p) => p.id === "chatgpt").enabled, true);
     assert.equal(st.defaultProvider, "chatgpt", "first sign-in becomes the default");
 
-    // Claude: a wrong code shows Claude's own reason (never stuck on "checking")…
-    await call("/api/subs/claude/signin", "POST", {});
-    await until(async () => (await call("/api/subs")).find((s) => s.id === "claude" && s.needsCode), "claude asks for code");
-    await call("/api/subs/claude/code", "POST", { code: "WRONG" });
-    const bad = await until(async () => (await call("/api/subs")).find((s) => s.id === "claude" && s.stage === "error"), "claude wrong code error");
-    assert.match(bad.message, /wasn't accepted/);
-    // …and the right code signs in.
-    await call("/api/subs/claude/signin", "POST", {});
-    const s3 = await until(async () => (await call("/api/subs")).find((s) => s.id === "claude" && s.loginUrl), "claude login url");
-    assert.match(s3.loginUrl, /^https:\/\/claude\.ai\/oauth\/authorize/);
-    await call("/api/subs/claude/code", "POST", { code: "CLAUDECODE" });
-    await until(async () => (await call("/api/subs")).find((s) => s.id === "claude").stage === "signed-in", "claude signed in");
-
     // Chat with each subscription.
     const bots = (await call("/api/state")).bots;
     await call(`/api/bots/${bots[0].id}/messages`, "POST", { text: "hi" });
     await until(async () => (await call(`/api/bots/${bots[0].id}/messages`)).some((m) => m.text === "Hello from ChatGPT subscription"), "chatgpt reply");
+    // ChatGPT mode: no commands, no file changes, no connected apps outside DanDroid's approvals.
+    const first = fs.readFileSync(argLog, "utf8").split("\n")[0];
+    for (const flag of ["--disable shell_tool", "--disable apps", 'sandbox_mode="read-only"', "mcp_servers.mausdroid.url="]) assert.ok(first.includes(flag), `ChatGPT runs with ${flag}`);
+    // Smart model choice: quick requests think less, hard ones more.
+    await call(`/api/bots/${bots[1].id}`, "PATCH", { providerId: "chatgpt", model: "auto" });
+    fs.writeFileSync(argLog, "");
+    await call(`/api/bots/${bots[1].id}/messages`, "POST", { text: "hi" });
+    await until(async () => (await call(`/api/bots/${bots[1].id}/messages`)).some((m) => m.text === "Hello from ChatGPT subscription"), "smart quick reply");
+    assert.match(fs.readFileSync(argLog, "utf8"), /model_reasoning_effort="low"/, "a quick request uses low effort");
+    fs.writeFileSync(argLog, "");
+    const before2 = (await call(`/api/bots/${bots[1].id}/messages`)).length;
+    await call(`/api/bots/${bots[1].id}/messages`, "POST", { text: "Research and compare the three best ways to plan a school year, step-by-step plan please" });
+    await until(async () => (await call(`/api/bots/${bots[1].id}/messages`)).slice(before2).some((m) => m.text === "Hello from ChatGPT subscription"), "smart hard reply");
+    assert.match(fs.readFileSync(argLog, "utf8"), /model_reasoning_effort="high"/, "a hard request uses high effort");
+    // A bot still set to Claude (e.g. from a backup) is answered by ChatGPT.
     await call(`/api/bots/${bots[2].id}`, "PATCH", { providerId: "claude" });
     await call(`/api/bots/${bots[2].id}/messages`, "POST", { text: "hi" });
-    await until(async () => (await call(`/api/bots/${bots[2].id}/messages`)).some((m) => m.text === "Hello from Claude subscription"), "claude reply");
+    await until(async () => (await call(`/api/bots/${bots[2].id}/messages`)).some((m) => m.text === "Hello from ChatGPT subscription"), "claude bot answered by ChatGPT");
 
     // Files reach the official program: copied into its folder, pictures passed as images.
     const pic = await call("/api/files/json", "POST", { name: "photo.png", mime: "image/png", b64: Buffer.from("png").toString("base64") });

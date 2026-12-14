@@ -1,6 +1,7 @@
-// Setting up cloud builds from the phone: the official Claude program makes a
-// cloud key (stand-in here), DanDroid encrypts it with the repository's key
-// and saves it as a GitHub secret; the checklist shows what's there.
+// Setting up cloud builds from the phone: ChatGPT's official program signs in to
+// a separate cloud login (stand-in here), DanDroid encrypts it with the
+// repository's key and saves it as a GitHub secret; the checklist shows what's
+// there. Claude Code cloud keys were removed in 0.17.87.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -24,7 +25,7 @@ function openSealed(b64, kp) {
   return out && Buffer.from(out).toString("utf8");
 }
 
-test("Connect with Claude saves an encrypted cloud key to GitHub; checklist", async () => {
+test("Cloud builds checklist: ChatGPT only (no Claude key), update key, permissions", async () => {
   const repoKey = nacl.box.keyPair();
   const st = { secrets: {}, allowSecrets: true };
   const gh = http.createServer((req, res) => {
@@ -53,46 +54,20 @@ test("Connect with Claude saves an encrypted cloud key to GitHub; checklist", as
   fs.mkdirSync(path.join(dir, "subs", "lib"), { recursive: true });
   fs.writeFileSync(path.join(dir, "subs", "lib", "ld-musl-aarch64.so.1"), "");
   fs.writeFileSync(path.join(dir, "subs", "lib", "libstdc++.so.6"), "");
-  // Stand-in Claude program: `setup-token` shows Claude's page, reads the code, prints a long-lived key.
-  fs.writeFileSync(
-    path.join(bin, "claude"),
-    `#!/bin/sh
-if [ "$1" = "setup-token" ]; then echo "Opening browser to sign in…"; echo "Browser didn't open? Use the url below to sign in:"; echo "https://claude.ai/oauth/authorize?code=true&client_id=z&response_type=code&scope=user:inference"; printf "Paste code here if prompted > "; read code; if [ "$code" != "GOODCODE" ]; then echo "Error: Invalid code" >&2; exit 1; fi; echo ""; echo "✓ Long-lived authentication token created successfully!"; echo "Your OAuth token (valid for 1 year):"; echo "sk-ant-oat01-cloudkey_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; echo "Store this token securely."; exit 0; fi
-exit 0
-`,
-    { mode: 0o755 },
-  );
   const e = await startEngine({ dir, env: { MAUSDROID_GITHUB_API: `http://127.0.0.1:${gh.address().port}`, MAUSDROID_CODE_REPO: "me/app" } });
   try {
     // No GitHub token yet: a clear message.
     let d = (await e.call("/api/improve/cloud")).data;
     assert.equal(d.checklist.githubToken, false);
-    assert.equal((await e.call("/api/improve/cloud/connect", "POST")).status, 400);
+    assert.equal((await e.call("/api/improve/cloud/codex/connect", "POST")).status, 400);
     await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
     d = (await e.call("/api/improve/cloud")).data;
-    assert.deepEqual(d.checklist.secrets, { CLAUDE_CODE_OAUTH_TOKEN: false, CODEX_AUTH_JSON: false, OPENAI_API_KEY: false, MAUSDROID_UPDATE_KEY_PEM: false });
-
-    // A wrong code: the program's reason is shown.
-    await e.call("/api/improve/cloud/connect", "POST");
-    await e.until(async () => (await e.call("/api/improve/cloud")).data.connect.needsCode, "asks for the code");
-    assert.match((await e.call("/api/improve/cloud")).data.connect.loginUrl, /^https:\/\/claude\.ai\/oauth\/authorize/);
-    await e.call("/api/improve/cloud/code", "POST", { code: "WRONG" });
-    const bad = await e.until(async () => ((await e.call("/api/improve/cloud")).data.connect.stage === "error" ? (await e.call("/api/improve/cloud")).data.connect : null), "error shown");
-    assert.match(bad.message, /Invalid code/);
+    assert.deepEqual(d.checklist.secrets, { CODEX_AUTH_JSON: false, OPENAI_API_KEY: false, MAUSDROID_UPDATE_KEY_PEM: false });
+    assert.equal(d.connect, undefined, "no Claude connect");
+    // The Claude key and its connect are gone.
+    assert.equal((await e.call("/api/improve/cloud/connect", "POST")).status, 404);
+    assert.equal((await e.call("/api/improve/cloud/secret", "POST", { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz" })).status, 400);
     assert.equal(st.secrets.CLAUDE_CODE_OAUTH_TOKEN, undefined);
-
-    // The right code: the key goes to GitHub, encrypted for the repository only.
-    await e.call("/api/improve/cloud/connect", "POST");
-    await e.until(async () => (await e.call("/api/improve/cloud")).data.connect.needsCode, "asks again");
-    await e.call("/api/improve/cloud/code", "POST", { code: "GOODCODE" });
-    const done = await e.until(async () => ((await e.call("/api/improve/cloud")).data.connect.stage === "done" ? (await e.call("/api/improve/cloud")).data : null), "connected");
-    assert.match(done.connect.message, /Connected/);
-    const saved = st.secrets.CLAUDE_CODE_OAUTH_TOKEN;
-    assert.equal(saved.key_id, "k1");
-    assert.ok(!saved.encrypted_value.includes("sk-ant"), "never sent in the clear");
-    assert.equal(openSealed(saved.encrypted_value, repoKey), "sk-ant-oat01-cloudkey_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
-    assert.equal(done.checklist.secrets.CLAUDE_CODE_OAUTH_TOKEN, true);
-    assert.ok(!JSON.stringify(done).includes("sk-ant"), "the key is never shown on the screen");
 
     // The update signing key added from its file: checked, encrypted, saved.
     assert.equal((await e.call("/api/improve/cloud/secret", "POST", { name: "MAUSDROID_UPDATE_KEY_PEM", value: "not a key" })).status, 400);
@@ -112,29 +87,19 @@ exit 0
   }
 });
 
-test("Claude keys are read whole, even when wrapped, without the next words", async () => {
-  const { load } = await import("./_load.mjs");
-  const s = await load("src/subscriptions.ts");
-  assert.equal(s.findClaudeKey("Your OAuth token:\nsk-ant-oat01-abcdefghijklmnopqrstuvwxyz\nStore this token securely."), "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
-  assert.equal(s.findClaudeKey("token:\nsk-ant-oat01-abcdefghijklmnopqrstuv\nwxyz0123456789_-AB\n\nStore it."), "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789_-AB");
-  assert.equal(s.findClaudeKey("Your token is sk-ant-oat01-abcdefghijklmnopqrstuvwxyz (keep it)\nNEXTLINE"), "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
-  assert.equal(s.findClaudeKey("no key here"), null);
-});
-
-test("terminal screens are read as text: link whole, key never glued to the next word", async () => {
+test("terminal screens are read as text: link whole, words not glued together", async () => {
   const { load } = await import("./_load.mjs");
   const u = await load("src/util.ts");
-  const s = await load("src/subscriptions.ts");
   const screen =
     "\x1b[2GBrowser\x1b[10Gdidn't\x1b[17Gopen?\r\r\n\x1b]8;id=x;https://claude.ai/oauth/authorize?Abc123_-XyZ456def789GHI\x07\x1b[38;5;246mhttps://claude.ai/oauth/authorize?Abc123_-XyZ456def789GHI\x1b[39m\x1b]8;;\x07\r\r\n\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\r\r\n";
   const t = u.terminalText(screen);
   assert.match(t, /https:\/\/claude\.ai\/oauth\/authorize\?Abc123_-XyZ456def789GHI(\s|$)/);
   assert.match(t, /Paste code here/);
   const done = "\x1b[2GYour\x1b[7GOAuth\x1b[13Gtoken:\x1b[20Gsk-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345\x1b[66GStore\x1b[72Gthis\r\r\n";
-  assert.equal(s.findClaudeKey(u.terminalText(done)), "sk-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345");
+  assert.match(u.terminalText(done), /token: sk-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345 Store this/);
 });
 
-test("Connect with ChatGPT: a separate Codex login saved to GitHub; API key option", async () => {
+test("Connect with ChatGPT: a separate ChatGPT login saved to GitHub; API key option", async () => {
   const repoKey = nacl.box.keyPair();
   const st = { secrets: {} };
   const gh = http.createServer((req, res) => {

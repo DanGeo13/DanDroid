@@ -11,18 +11,20 @@ import { download, extractTarGz } from "./archive.ts";
 import { errorText } from "./util.ts";
 
 /**
- * Subscription sign-in for Claude and ChatGPT — by login only, never
- * an API key. Each uses the company's own official program, downloaded to
- * the phone, and that program's own sign-in page:
- *   Claude  → Claude Code   (claude auth login)    · your Claude Pro/Max plan
- *   ChatGPT → Codex         (codex login)          · your ChatGPT plan
- * If a program can't run on this phone, the bot uses your computer instead
+ * Subscription sign-in for ChatGPT — by login only, never an API key.
+ * OpenAI's only phone sign-in for a ChatGPT plan is its official program
+ * (Codex), downloaded to the phone, and that program's own sign-in page
+ * (codex login). DanDroid runs it in ChatGPT mode: it only answers and uses
+ * DanDroid's own tools (with your approvals); its own command-running and
+ * file-editing are switched off (providers/cli.ts).
+ * If the program can't run on this phone, the bot uses your computer instead
  * (the DanDroid companion), when one is set up.
+ *
+ * Claude Code was removed in 0.17.87 (removeClaudeCode below).
  */
-export type SubId = "claude" | "chatgpt";
+export type SubId = "chatgpt";
 export const SUBS: Record<SubId, { label: string; program: string; company: string }> = {
-  claude: { label: "Claude", program: "Claude Code", company: "Anthropic" },
-  chatgpt: { label: "ChatGPT", program: "Codex", company: "OpenAI" },
+  chatgpt: { label: "ChatGPT", program: "ChatGPT's program", company: "OpenAI" },
 };
 
 export interface SubStatus {
@@ -66,16 +68,24 @@ function set(id: SubId, patch: Partial<SubStatus>) {
   if (s.stage === "signed-in" && before !== "signed-in") for (const l of signedInListeners) l(id);
 }
 
-const installed = (id: SubId) =>
-  id === "chatgpt" ? fs.existsSync(bin("codex")) : fs.existsSync(bin("claude")) && hasMusl();
-const hasMusl = () => fs.existsSync(path.join(lib(), "ld-musl-aarch64.so.1"));
+const installed = (_id: SubId) => fs.existsSync(bin("codex"));
 
-/** Claude Code keeps its sign-in in ~/.claude/.credentials.json; DanDroid also leaves a marker. */
-const claudeCreds = () => [path.join(subHome("claude"), ".claude", ".credentials.json"), path.join(subHome("claude"), ".mausdroid-signed-in")];
-
-export function isSignedIn(id: SubId): boolean {
-  if (id === "claude") return Boolean(getSecret("sub:claude:token")) || claudeCreds().some((f) => fs.existsSync(f));
+export function isSignedIn(_id: SubId): boolean {
   return fs.existsSync(path.join(subHome("chatgpt"), ".codex", "auth.json"));
+}
+
+/**
+ * Claude Code is no longer used (0.17.87): remove its downloaded program,
+ * its sign-in (a saved key and its folder) and its system libraries, once.
+ * Nothing else is touched. Safe to call again.
+ */
+export async function removeClaudeCode() {
+  const home = path.join(root(), "home", "claude");
+  const had = fs.existsSync(bin("claude")) || fs.existsSync(home) || Boolean(getSecret("sub:claude:token"));
+  fs.rmSync(bin("claude"), { force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+  if (getSecret("sub:claude:token")) await setSecret("sub:claude:token", null);
+  return had;
 }
 
 export function subStatus(id: SubId): SubStatus {
@@ -102,48 +112,6 @@ function checkIntegrity(file: string, integrity: string) {
   if (got !== want) throw new Error("Download check failed (file damaged). Try again.");
 }
 
-/** Official Alpine Linux packages for the musl loader and C++ libraries the programs need. */
-async function ensureMusl(id: SubId) {
-  if (hasMusl()) return;
-  set(id, { message: "Getting system libraries (Alpine Linux)…" });
-  const base = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/aarch64";
-  const idxFile = path.join(root(), "dl", "APKINDEX.tar.gz");
-  await download(`${base}/APKINDEX.tar.gz`, idxFile);
-  const idxOut = path.join(root(), "dl", "APKINDEX");
-  await extractTarGz(idxFile, (n) => (n === "APKINDEX" ? idxOut : null));
-  const index = fs.readFileSync(idxOut, "utf8");
-  const versionOf = (pkg: string) => index.match(new RegExp(`\\nP:${pkg.replace(/[+]/g, "\\+")}\\nV:([^\\n]+)`))?.[1];
-  for (const pkg of ["musl", "libstdc++", "libgcc"]) {
-    const v = versionOf(pkg);
-    if (!v) {
-      if (pkg === "musl") throw new Error(`Alpine package ${pkg} not found`);
-      continue;
-    }
-    const f = path.join(root(), "dl", `${pkg}-${v}.apk`);
-    await download(`${base}/${pkg}-${v}.apk`, f);
-    await extractTarGz(f, (n) => (/^(usr\/)?lib\/[^/]+\.so[.\d]*$/.test(n) ? path.join(lib(), path.basename(n)) : null));
-    fs.rmSync(f, { force: true });
-  }
-  if (!fs.existsSync(path.join(lib(), "libc.musl-aarch64.so.1"))) fs.copyFileSync(path.join(lib(), "ld-musl-aarch64.so.1"), path.join(lib(), "libc.musl-aarch64.so.1"));
-  if (!hasMusl()) throw new Error("The system library download didn't contain the loader.");
-}
-
-/**
- * Points a Linux program at the downloaded loader. The loader path inside the
- * program is changed to "./.mausld" (a link in the work folder), so the
- * program still starts as itself — Claude Code needs that to find its code.
- */
-function patchInterpreter(file: string) {
-  const b = fs.readFileSync(file);
-  const old = Buffer.from("/lib/ld-musl-aarch64.so.1\0");
-  const i = b.indexOf(old);
-  if (i < 0) return;
-  const neu = Buffer.alloc(old.length);
-  Buffer.from("./.mausld\0").copy(neu);
-  neu.copy(b, i);
-  fs.writeFileSync(file, b, { mode: 0o755 });
-}
-
 const progress = (id: SubId, what: string) => (done: number, total: number) => {
   const pct = total ? Math.round((done / total) * 100) : undefined;
   const s = status.get(id);
@@ -157,26 +125,14 @@ export async function install(id: SubId) {
   set(id, { stage: "installing", progress: 0, message: "Starting download…" });
   fs.mkdirSync(bin(), { recursive: true });
   const dl = path.join(root(), "dl");
-  if (id === "chatgpt") {
-    const top = await npmTarball("@openai/codex");
-    const t = await npmTarball("@openai/codex", `${top.version}-linux-arm64`);
-    const f = path.join(dl, "codex.tgz");
-    await download(t.url, f, progress(id, `Codex ${top.version} (about 170 MB)`));
-    checkIntegrity(f, t.integrity);
-    set(id, { message: "Unpacking…" });
-    await extractTarGz(f, (n) => (/aarch64-unknown-linux-musl\/bin\/(codex|codex-code-mode-host)$/.test(n) ? bin(path.basename(n)) : null));
-    fs.rmSync(f, { force: true });
-  } else {
-    await ensureMusl(id);
-    const t = await npmTarball("@anthropic-ai/claude-code-linux-arm64-musl");
-    const f = path.join(dl, "claude.tgz");
-    await download(t.url, f, progress(id, `Claude Code ${t.version} (about 170 MB)`));
-    checkIntegrity(f, t.integrity);
-    set(id, { message: "Unpacking…" });
-    await extractTarGz(f, (n) => (n === "package/claude" ? bin("claude") : null));
-    fs.rmSync(f, { force: true });
-    patchInterpreter(bin("claude"));
-  }
+  const top = await npmTarball("@openai/codex");
+  const t = await npmTarball("@openai/codex", `${top.version}-linux-arm64`);
+  const f = path.join(dl, "codex.tgz");
+  await download(t.url, f, progress(id, `ChatGPT's program ${top.version} (about 170 MB)`));
+  checkIntegrity(f, t.integrity);
+  set(id, { message: "Unpacking…" });
+  await extractTarGz(f, (n) => (/aarch64-unknown-linux-musl\/bin\/(codex|codex-code-mode-host)$/.test(n) ? bin(path.basename(n)) : null));
+  fs.rmSync(f, { force: true });
   set(id, { stage: "installed", progress: undefined, message: `${SUBS[id].program} is installed.` });
 }
 
@@ -213,18 +169,12 @@ export function programEnv(id: SubId): NodeJS.ProcessEnv {
     TERM: "xterm-256color",
     NO_COLOR: "1",
   };
-  if (id === "claude") {
-    const tok = getSecret("sub:claude:token");
-    if (tok) env.CLAUDE_CODE_OAUTH_TOKEN = tok;
-    env.DISABLE_AUTOUPDATER = "1";
-  }
   return env;
 }
 
 /** The command line to run a program; [cmd, args]. */
-export function programCommand(id: SubId, args: string[]): [string, string[]] {
-  if (id === "chatgpt") return [bin("codex"), args];
-  return [bin("claude"), args];
+export function programCommand(_id: SubId, args: string[]): [string, string[]] {
+  return [bin("codex"), args];
 }
 
 
@@ -234,24 +184,6 @@ const sessions = new Map<SubId, ChildProcess>();
 const watchdogs = new Map<SubId, NodeJS.Timeout>();
 const viaPty = new Set<SubId>();
 const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "").replace(/\r/g, "\n");
-
-/**
- * Finds a Claude key (sk-ant-oat…) in program output. A key wrapped onto the
- * next line(s) is joined, but only lines made purely of key characters, so
- * the following text is never glued on.
- */
-export function findClaudeKey(log: string): string | null {
-  const lines = log.split(/\r?\n/).map((l) => l.trim());
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/sk-ant-oat[0-9A-Za-z_-]{20,}/);
-    if (!m) continue;
-    let tok = m[0];
-    // Only if the key ran to the end of its line.
-    if (lines[i].endsWith(tok)) for (let j = i + 1; j < lines.length && /^[0-9A-Za-z_-]+$/.test(lines[j]) && tok.length < 400; j++) tok += lines[j];
-    return tok;
-  }
-  return null;
-}
 
 export async function signIn(id: SubId, openUrl: (url: string) => Promise<void>) {
   try {
@@ -263,9 +195,8 @@ export async function signIn(id: SubId, openUrl: (url: string) => Promise<void>)
   sessions.get(id)?.kill();
   workDir();
   // Plain sign-in commands: they print the sign-in link, read the code, save the login, and exit.
-  const loginArgs = id === "chatgpt" ? ["login"] : ["auth", "login", "--claudeai"];
-  const [cmd, args] = programCommand(id, loginArgs);
-  // The terminal helper stays available for programs that need one; these two don't.
+  const [cmd, args] = programCommand(id, ["login"]);
+  // The terminal helper stays available for programs that need one; this one doesn't.
   const native = process.env.MAUSDROID_NATIVE_DIR;
   const usePty = Boolean(process.env.MAUSDROID_LOGIN_PTY) && native;
   const child = usePty ? spawn(path.join(native!, "libtsbridge.so"), ["pty", cmd, ...args], { cwd: workDir(), env: programEnv(id) }) : spawn(cmd, args, { cwd: workDir(), env: programEnv(id) });
@@ -285,11 +216,7 @@ export async function signIn(id: SubId, openUrl: (url: string) => Promise<void>)
     log = (log + "\n" + clean).replace(/\n{2,}/g, "\n").slice(-6000);
     const compact = log.replace(/\n(?=\S)/g, (m, off) => (/[A-Za-z0-9%&=._~:/?#-]$/.test(log.slice(0, off)) ? "" : m));
     const url = compact.match(/https:\/\/[^\s"'<>]+(oauth|authorize|auth\.openai\.com)[^\s"'<>]*/)?.[0];
-    const needsCode = /paste|authorization code|enter.*code/i.test(log) && id !== "chatgpt";
-    if (id === "claude") {
-      const tok = findClaudeKey(log);
-      if (tok) void setSecret("sub:claude:token", tok).then(() => set(id, { stage: "signed-in", message: "Signed in to Claude ✓", loginUrl: undefined, needsCode: false }));
-    }
+    const needsCode = false;
     set(id, { log: log.slice(-1500), ...(url ? { loginUrl: url } : {}), needsCode });
     if (url && !opened) {
       opened = true;
@@ -303,7 +230,6 @@ export async function signIn(id: SubId, openUrl: (url: string) => Promise<void>)
   child.on("close", (code) => {
     if (sessions.get(id) === child) sessions.delete(id);
     clearTimeout(watchdogs.get(id));
-    if (code === 0 && id === "claude" && !isSignedIn(id)) fs.writeFileSync(claudeCreds()[1], new Date().toISOString());
     if (isSignedIn(id)) set(id, { stage: "signed-in", message: `Signed in to ${SUBS[id].label} ✓`, loginUrl: undefined, needsCode: false });
     else if (status.get(id)?.stage === "signing-in") {
       // Show the program's own reason, e.g. "That code wasn't accepted…".
@@ -339,16 +265,12 @@ export function cancelSignIn(id: SubId) {
 
 export async function signOut(id: SubId) {
   cancelSignIn(id);
-  if (id === "claude") {
-    await setSecret("sub:claude:token", null);
-    for (const f of claudeCreds()) fs.rmSync(f, { force: true });
-  }
-  if (id === "chatgpt") fs.rmSync(path.join(subHome("chatgpt"), ".codex", "auth.json"), { force: true });
+  fs.rmSync(path.join(subHome("chatgpt"), ".codex", "auth.json"), { force: true });
   set(id, { stage: installed(id) ? "installed" : "not-installed", message: "Signed out." });
 }
 
 export async function uninstall(id: SubId) {
   await signOut(id);
-  for (const f of id === "chatgpt" ? ["codex", "codex-code-mode-host"] : ["claude"]) fs.rmSync(bin(f), { force: true });
+  for (const f of ["codex", "codex-code-mode-host"]) fs.rmSync(bin(f), { force: true });
   set(id, { stage: "not-installed", message: "Removed from this phone." });
 }

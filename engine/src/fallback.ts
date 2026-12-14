@@ -5,8 +5,8 @@
  */
 import { sanitiseError } from "./output-cap.ts";
 
-/** The default backup order (the person edits it in Settings → AI → If an AI fails). Claude and ChatGPT come first. */
-export const DEFAULT_PROVIDER_ORDER = ["claude", "chatgpt", "openrouter", "groq", "local"];
+/** The default backup order (the person edits it in Settings → AI → If an AI fails). ChatGPT comes first. */
+export const DEFAULT_PROVIDER_ORDER = ["chatgpt", "openrouter", "groq", "local"];
 
 export interface Candidate {
   id: string;

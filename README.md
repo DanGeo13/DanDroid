@@ -22,7 +22,7 @@ you get a notification — tap it to install. Your bots, chats and settings stay
 | | |
 |---|---|
 | Bots like contacts | Chat list, personalities, pin, per-bot AI model, approval level, skills |
-| AI brains | **Your subscriptions by sign-in only (no API keys):** Claude (Claude Code) and ChatGPT (Codex) — official programs on the phone, your PC as backup ([companion](companion/README.md)) · other models: OpenRouter, Groq, local/custom endpoints |
+| AI brains | **Your subscriptions by sign-in only (no API keys):** ChatGPT — OpenAI's official program on the phone (answers and DanDroid's tools only; no commands or file edits), your PC as backup ([companion](companion/README.md)) · other models: OpenRouter, Groq, local/custom endpoints |
 | Files | Attach any file (images, voice notes, videos, PDFs, Word, JSON, HTML, Markdown, code, links) with 📎, paste, drag-and-drop, or **Share → DanDroid** from any app |
 | Voice & assistant | Talk to any bot (mic button); replies read aloud with the phone's voice · **DanDroid as the phone's digital assistant** (long-press home/power) with your choice of bot; the screen stays visible, it can include what's on screen (text, page, screenshot) and you can add files |
 | Background browser | Runs inside the app's background service; you keep using the phone; works with the screen off. Sign in yourself once ("browser_ask_login"), bots reuse the login |
@@ -47,7 +47,7 @@ Coming in Phases 2 and 3: see [docs/PLAN.md](docs/PLAN.md).
   Tailscale and through the website.
 - `tsbridge/` — built-in Tailscale (Go, tsnet).
 - `relay/` — always-on website (Cloudflare Worker).
-- `companion/` — runs Claude Code / Codex on your computer for the phone.
+- `companion/` — runs ChatGPT's program on your computer for the phone.
 
 Developers: [docs/BUILD.md](docs/BUILD.md) · releasing: [docs/RELEASING.md](docs/RELEASING.md).
 

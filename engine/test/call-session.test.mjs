@@ -188,9 +188,9 @@ test("greetings and speech pieces", async () => {
   assert.ok(out.length >= 1 && out[0].length <= 160);
 
   const cli = await load("src/providers/cli.ts");
-  const ev = cli.parseCliLine("claude", JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Hel" } } }), { text: "" });
-  assert.deepEqual(ev, [{ kind: "delta", text: "Hel" }]);
-  assert.ok(cli.cliArgs({ engine: "claude", prompt: "x", systemPrompt: "s", mcpUrl: "u", mcpToken: "t" }).includes("--include-partial-messages"));
+  // ChatGPT's program sends each finished reply as one piece (speech starts when it arrives).
+  const ev = cli.parseCliLine("codex", JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Hello there." } }), { text: "" });
+  assert.deepEqual(ev, [{ kind: "text", text: "Hello there." }]);
 });
 
 test("goodbyes", async () => {
