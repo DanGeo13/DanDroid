@@ -1,15 +1,17 @@
-const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
-const DEFAULT_MODEL = "gemini-flash-latest";
-const NOT_FOR_CHAT = /tts|image|embedding|live|robotics|computer-use|deep-research|aqa|veo|imagen|genie|customtools/i;
-
 const log = document.getElementById("log");
 const input = document.getElementById("input");
 const keyForm = document.getElementById("keyform");
 const keyInput = document.getElementById("keyinput");
 const modelSelect = document.getElementById("model");
+const providerLabel = document.getElementById("provider");
 
+let apiKey = null;
+let providerId = null;
+let models = [];
 let conversation = [];
 let busy = false;
+
+const provider = () => PROVIDERS[providerId];
 
 function addBubble(cls, text) {
   const el = document.createElement("div");
@@ -20,15 +22,56 @@ function addBubble(cls, text) {
   return el;
 }
 
-async function getApiKey() {
-  const { geminiKey } = await chrome.storage.local.get("geminiKey");
-  return geminiKey;
-}
-
 function showKeyForm() {
   keyForm.hidden = false;
   keyInput.focus();
 }
+
+function friendly(err) {
+  if (!(err instanceof ProviderError)) {
+    return err instanceof TypeError ? `Couldn't reach ${provider().name}. Check your internet connection.` : err.message;
+  }
+  if (err.badKey) return `${provider().name} didn't accept that API key. Click 'API key' and paste it again.`;
+  if (err.status === 429) return `${provider().name}'s limit was reached for now. Wait a minute and try again. (${err.message.slice(0, 200)})`;
+  return `${provider().name} said ${err.status || "error"}: ${err.message.slice(0, 300)}`;
+}
+
+async function loadKey() {
+  const stored = await chrome.storage.local.get(["apiKey", "geminiKey", "groqKey"]);
+  apiKey = stored.apiKey ?? stored.geminiKey ?? stored.groqKey ?? null;
+  providerId = apiKey ? detectProvider(apiKey) : null;
+  providerLabel.textContent = providerId ? provider().name : "no key yet";
+}
+
+function fillModelMenu(selected) {
+  modelSelect.innerHTML = "";
+  const sorted = [...models].sort((a, b) => Number(b.sees) - Number(a.sees) || a.id.localeCompare(b.id));
+  for (const m of sorted) modelSelect.add(new Option(m.sees ? `👁 ${m.id}` : m.id, m.id));
+  if (selected && !models.some((m) => m.id === selected)) modelSelect.add(new Option(selected, selected));
+  modelSelect.value = selected ?? "";
+}
+
+async function loadModels() {
+  modelSelect.innerHTML = "";
+  if (!providerId) return;
+  const p = provider();
+  let note = "";
+  try {
+    models = await p.listModels(apiKey);
+  } catch (err) {
+    models = p.fallbackModels;
+    if (err instanceof ProviderError && err.badKey) note = friendly(err);
+  }
+  if (!models.length) models = p.fallbackModels;
+  const savedKey = `model:${providerId}`;
+  const saved = (await chrome.storage.local.get(savedKey))[savedKey];
+  const chosen = models.some((m) => m.id === saved) ? saved : p.pickDefault(models) ?? p.fallbackModels[0].id;
+  fillModelMenu(chosen);
+  chrome.storage.local.set({ [savedKey]: chosen });
+  if (note) addBubble("a", note);
+}
+
+modelSelect.onchange = () => chrome.storage.local.set({ [`model:${providerId}`]: modelSelect.value });
 
 document.getElementById("key").onclick = showKeyForm;
 
@@ -36,139 +79,87 @@ keyForm.onsubmit = async (e) => {
   e.preventDefault();
   const key = keyInput.value.trim();
   if (!key) return;
-  if (!key.startsWith("AIza")) {
-    addBubble("a", "That doesn't look like a Gemini key. Gemini keys start with AIza. Get one at aistudio.google.com/apikey.");
+  if (!detectProvider(key)) {
+    addBubble("a", "I don't recognise that key. Supported: Groq (gsk_…), Grok/xAI (xai-…), Gemini (AIza…), OpenAI (sk-…), OpenRouter (sk-or-…), Claude (sk-ant-…).");
     return;
   }
-  await chrome.storage.local.set({ geminiKey: key });
+  await chrome.storage.local.set({ apiKey: key });
+  await chrome.storage.local.remove(["geminiKey", "groqKey"]);
   keyInput.value = "";
   keyForm.hidden = true;
-  addBubble("a", "Key saved. Click 'Look at this tab'.");
-  loadModels();
+  await loadKey();
+  addBubble("a", `${provider().name} key saved. Loading models…`);
+  await loadModels();
+  addBubble("a", `Using ${modelSelect.value}. Click 'Look at this tab'.`);
 };
-
-class GeminiError extends Error {
-  constructor(status, body) {
-    let message = body;
-    try { message = JSON.parse(body).error?.message ?? body; } catch {}
-    super(message);
-    this.status = status;
-  }
-  get friendly() {
-    if (/api key not valid|API_KEY_INVALID/i.test(this.message) || this.status === 401) {
-      return "Google didn't accept that API key. Click 'API key' and paste it again (it starts with AIza).";
-    }
-    if (this.status === 429) return `Gemini's limit was reached for now. Wait a minute and try again, or pick a "Lite" model. (${this.message.slice(0, 200)})`;
-    if (this.status === 404) return `The model "${modelSelect.value}" isn't available. Pick another in the Model menu.`;
-    return `Gemini said ${this.status || "error"}: ${this.message.slice(0, 300)}`;
-  }
-}
-
-function modelLabel(id) {
-  return id === DEFAULT_MODEL ? `${id} (recommended)` : id;
-}
-
-async function loadModels() {
-  const key = await getApiKey();
-  const { model: saved } = await chrome.storage.local.get("model");
-  let ids = [DEFAULT_MODEL];
-  if (key) {
-    try {
-      const res = await fetch(`${GEMINI_API}/models?pageSize=1000`, { headers: { "x-goog-api-key": key } });
-      if (res.ok) {
-        const live = ((await res.json()).models ?? [])
-          .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
-          .map((m) => m.name.replace(/^models\//, ""))
-          .filter((id) => /^(gemini|gemma)/.test(id) && !NOT_FOR_CHAT.test(id));
-        if (live.length) ids = [...new Set([DEFAULT_MODEL, ...live])];
-      }
-    } catch {}
-  }
-  const rank = (id) => (id === DEFAULT_MODEL ? 0 : id.endsWith("-latest") ? 1 : id.startsWith("gemini") ? 2 : 3);
-  ids.sort((a, b) => rank(a) - rank(b) || b.localeCompare(a, undefined, { numeric: true }));
-  modelSelect.innerHTML = "";
-  for (const id of ids) modelSelect.add(new Option(modelLabel(id), id));
-  modelSelect.value = ids.includes(saved) ? saved : DEFAULT_MODEL;
-}
-
-modelSelect.onchange = () => chrome.storage.local.set({ model: modelSelect.value });
-
-class CaptureError extends Error {}
 
 async function captureTab() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   const url = tab?.url ?? "";
   if (/^(chrome|edge|about|chrome-extension|devtools|view-source):/.test(url) || url.startsWith("https://chromewebstore.google.com")) {
-    throw new CaptureError(`Chrome doesn't let extensions see this page (${url.split("?")[0] || "a Chrome page"}). Switch to the tab with your questions, then click 'Look at this tab'.`);
+    throw new Error(`Chrome doesn't let extensions see this page (${url.split("?")[0] || "a Chrome page"}). Switch to the tab with your questions, then click 'Look at this tab'.`);
   }
   try {
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
-    return dataUrl.split(",")[1];
+    return await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
   } catch (err) {
-    if (url.startsWith("file:")) {
-      throw new CaptureError("This is a file on your computer. In chrome://extensions, click Details on Screen Helper and turn on 'Allow access to file URLs'.");
-    }
-    throw new CaptureError(`Couldn't take a screenshot of this tab: ${err.message}`);
+    if (url.startsWith("file:")) throw new Error("This is a file on your computer. In chrome://extensions, click Details on Screen Helper and turn on 'Allow access to file URLs'.");
+    throw new Error(`Couldn't take a screenshot of this tab: ${err.message}`);
   }
 }
 
-async function* sseData(res) {
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let i;
-    while ((i = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, i).trim();
-      buffer = buffer.slice(i + 1);
-      if (!line.startsWith("data:")) continue;
-      try { yield JSON.parse(line.slice(5).trim()); } catch {}
-    }
-  }
+function imageModelsToTry(current) {
+  const p = provider();
+  const others = models.filter((m) => m.sees && m.id !== current).map((m) => m.id);
+  const preferred = p.pickDefault(models);
+  return [...new Set([preferred, ...others])].filter((id) => id && id !== current).slice(0, 3);
 }
 
-async function ask(parts) {
-  const key = await getApiKey();
-  if (!key) {
-    addBubble("a", "Click 'API key' and paste your Gemini key first (from aistudio.google.com/apikey).");
+async function streamInto(bubble, model, turns) {
+  let text = "";
+  for await (text of provider().stream(apiKey, model, PROMPT, turns)) {
+    bubble.textContent = text || "Thinking…";
+    log.scrollTop = log.scrollHeight;
+  }
+  return text;
+}
+
+async function ask(turn) {
+  if (!apiKey) {
+    addBubble("a", "Click 'API key' and paste a key first.");
     showKeyForm();
     return;
   }
   busy = true;
   const bubble = addBubble("a", "Thinking…");
-  const userTurn = { role: "user", parts };
-  let answer = "";
-
+  const turns = [...conversation, turn];
+  const hasImage = turns.some((t) => t.image);
   try {
-    const res = await fetch(`${GEMINI_API}/models/${encodeURIComponent(modelSelect.value)}:streamGenerateContent?alt=sse`, {
-      method: "POST",
-      headers: { "x-goog-api-key": key, "content-type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: PROMPT }] },
-        contents: [...conversation, userTurn],
-      }),
-    });
-    if (!res.ok) throw new GeminiError(res.status, await res.text());
-
-    for await (const ev of sseData(res)) {
-      if (ev.error) throw new GeminiError(ev.error.code ?? 0, JSON.stringify(ev));
-      if (ev.promptFeedback?.blockReason) throw new Error(`Gemini wouldn't answer this (${ev.promptFeedback.blockReason}).`);
-      for (const part of ev.candidates?.[0]?.content?.parts ?? []) {
-        if (part.thought || !part.text) continue;
-        answer += part.text;
-        bubble.textContent = answer;
-        log.scrollTop = log.scrollHeight;
+    let answer;
+    try {
+      answer = await streamInto(bubble, modelSelect.value, turns);
+    } catch (err) {
+      if (!(err instanceof ProviderError && err.modelProblem && hasImage)) throw err;
+      const from = modelSelect.value;
+      let lastErr = err;
+      for (const next of imageModelsToTry(from)) {
+        try {
+          answer = await streamInto(bubble, next, turns);
+          fillModelMenu(next);
+          chrome.storage.local.set({ [`model:${providerId}`]: next });
+          log.insertBefore(Object.assign(document.createElement("div"), { className: "q", textContent: `"${from}" couldn't read the screenshot, so I switched to ${next}.` }), bubble);
+          lastErr = null;
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (!(e instanceof ProviderError && e.modelProblem)) break;
+        }
       }
+      if (lastErr) throw lastErr;
     }
     if (!answer) throw new Error("No answer came back. Try again.");
-    conversation.push(userTurn, { role: "model", parts: [{ text: answer }] });
+    conversation.push(turn, { role: "assistant", text: answer });
   } catch (err) {
-    if (err instanceof GeminiError) bubble.textContent = `Error: ${err.friendly}`;
-    else if (err instanceof TypeError) bubble.textContent = "Couldn't reach Gemini. Check your internet connection.";
-    else bubble.textContent = `Error: ${err.message}`;
+    bubble.textContent = `Error: ${friendly(err)}`;
   }
   busy = false;
 }
@@ -177,17 +168,14 @@ async function lookAtTab() {
   if (busy) return;
   log.innerHTML = "";
   conversation = [];
-  let imageBase64;
+  let image;
   try {
-    imageBase64 = await captureTab();
+    image = await captureTab();
   } catch (err) {
-    addBubble("a", err instanceof CaptureError ? err.message : `Couldn't take a screenshot: ${err.message}`);
+    addBubble("a", err.message);
     return;
   }
-  await ask([
-    { text: "Answer the questions in this screenshot." },
-    { inline_data: { mime_type: "image/jpeg", data: imageBase64 } },
-  ]);
+  await ask({ role: "user", text: "Answer the questions in this screenshot.", image });
 }
 
 document.getElementById("look").onclick = lookAtTab;
@@ -202,16 +190,17 @@ document.getElementById("form").onsubmit = (e) => {
     return;
   }
   addBubble("q", q);
-  ask([{ text: q }]);
+  ask({ role: "user", text: q });
 };
 
 document.getElementById("version").textContent = `v${chrome.runtime.getManifest().version}`;
 
 (async () => {
+  await loadKey();
   await loadModels();
-  if (await getApiKey()) lookAtTab();
+  if (apiKey) lookAtTab();
   else {
-    addBubble("a", "Click 'API key' and paste your Gemini key (from aistudio.google.com/apikey) to get started.");
+    addBubble("a", "Click 'API key' and paste a key from Groq, Grok (xAI), Gemini, OpenAI, OpenRouter or Claude to get started.");
     showKeyForm();
   }
 })();

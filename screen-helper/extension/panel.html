@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Screen Helper</title>
 <style>
-  :root { --bg:#fff; --fg:#1a1a1a; --muted:#666; --card:#f3f3f5; --accent:#1a73e8; }
+  :root { --bg:#fff; --fg:#1a1a1a; --muted:#666; --card:#f3f3f5; --accent:#d97757; }
   @media (prefers-color-scheme: dark) { :root { --bg:#1c1c1e; --fg:#eee; --muted:#999; --card:#2c2c2e; } }
   body { margin:0; font:14px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--fg); display:flex; flex-direction:column; height:100vh; }
   header, form { display:flex; gap:8px; padding:12px; }
@@ -22,7 +22,7 @@
 </style>
 </head>
 <body>
-  <div class="title">Screen Helper · Gemini <span id="version"></span></div>
+  <div class="title">Screen Helper · <span id="provider"></span> <span id="version"></span></div>
   <header>
     <button class="primary" id="look">Look at this tab</button>
     <button id="key">API key</button>
@@ -31,7 +31,7 @@
     <label>Model <select id="model"></select></label>
   </div>
   <form id="keyform" hidden>
-    <input id="keyinput" type="password" placeholder="Paste Gemini API key (AIza…)" autocomplete="off">
+    <input id="keyinput" type="password" placeholder="Paste any API key (Groq, Grok, Gemini, OpenAI…)" autocomplete="off">
     <button>Save</button>
   </form>
   <div id="log"></div>
@@ -39,6 +39,7 @@
     <input id="input" placeholder="Ask a follow-up…" autocomplete="off">
     <button>Ask</button>
   </form>
+  <script src="providers.js"></script>
   <script src="prompt.js"></script>
   <script src="panel.js"></script>
 </body>
