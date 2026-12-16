@@ -1,0 +1,154 @@
+# Where work stands
+
+The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
+it describes.
+
+## Merged since 7 Dec 2026
+
+From GitHub's merged pull requests. Check each PR for what was tested on the phone.
+
+- [#112](https://github.com/DanGeo13/DanDroid/pull/112) (2026-12-07): Decision Stage D: loose ends and things to remember in chats (switch, off by default)
+- [#113](https://github.com/DanGeo13/DanDroid/pull/113) (2026-12-07): Fix text size setting (had no effect since the redesign)
+- [#114](https://github.com/DanGeo13/DanDroid/pull/114) (2026-12-07): Navigation part 1: feature registry, search, More tab, rules and checks
+- [#115](https://github.com/DanGeo13/DanDroid/pull/115) (2026-12-07): Navigation part 2: consistent Back and screens that keep their place
+- [#116](https://github.com/DanGeo13/DanDroid/pull/116) (2026-12-07): Navigation part 3: Settings switches in plain groups
+- [#117](https://github.com/DanGeo13/DanDroid/pull/117) (2026-12-07): Navigation part 4: clear labels, first run, layouts, polish and final report
+- [#118](https://github.com/DanGeo13/DanDroid/pull/118) (2026-12-07): Home: give the bots the screen
+- [#119](https://github.com/DanGeo13/DanDroid/pull/119) (2026-12-07): Chat: bigger message box on phones
+- [#120](https://github.com/DanGeo13/DanDroid/pull/120) (2026-12-09): Add opt-in local specialist intelligence
+- [#121](https://github.com/DanGeo13/DanDroid/pull/121) (2026-12-09): Live activity, chat scrolling fix and Local AI only
+- [#122](https://github.com/DanGeo13/DanDroid/pull/122) (2026-12-09): On-phone specialists work as a team, on by default with a visible fallback
+- [#123](https://github.com/DanGeo13/DanDroid/pull/123) (2026-12-09): Shared facts keep one timestamp (fixes the release test)
+- [#124](https://github.com/DanGeo13/DanDroid/pull/124) (2026-12-11): Specialist team: expert roles, saved task graphs and fix-and-recheck (POCO only)
+- [#125](https://github.com/DanGeo13/DanDroid/pull/125) (2026-12-11): Model setup wizard: test every on-phone model in turn
+- [#126](https://github.com/DanGeo13/DanDroid/pull/126) (2026-12-11): Model setup wizard: say finished only after the other AIs are back
+- [#127](https://github.com/DanGeo13/DanDroid/pull/127) (2026-12-11): Stop the app closing when a specialist model is switched
+- [#128](https://github.com/DanGeo13/DanDroid/pull/128) (2026-12-11): Model tests: room for reasoning models, clearer reasons, fairer memory check
+- [#129](https://github.com/DanGeo13/DanDroid/pull/129) (2026-12-11): Model tests: give reasoning models time, and say why image reading failed
+- [#130](https://github.com/DanGeo13/DanDroid/pull/130) (2026-12-11): Model tests: choose which models to test, and accept a boxed answer
+- [#131](https://github.com/DanGeo13/DanDroid/pull/131) (2026-12-11): Skills benchmark: test eight skills, decide team roles, review answers in the app
+- [#132](https://github.com/DanGeo13/DanDroid/pull/132) (2026-12-12): Share benchmark results, and set up DanDroid's own goals
+- [#133](https://github.com/DanGeo13/DanDroid/pull/133) (2026-12-12): Main chat with history, helpers, settings by chat, What I did
+- [#134](https://github.com/DanGeo13/DanDroid/pull/134) (2026-12-12): Phone AI on demand; 'use local models only' works without an AI
+- [#135](https://github.com/DanGeo13/DanDroid/pull/135) (2026-12-12): Phone-only mode that fits, one-tool gateway, Tasks screen, call voice fix
+- [#136](https://github.com/DanGeo13/DanDroid/pull/136) (2026-12-12): Task code for the jobs in the process logs
+- [#137](https://github.com/DanGeo13/DanDroid/pull/137) (2026-12-12): Phone's AI: weather forecasts, internet through tools, no wrong-tool runs or empty answers
+- [#138](https://github.com/DanGeo13/DanDroid/pull/138) (2026-12-13): Quick answers by plain code (no AI), and routines become scripts after one good run
+- [#139](https://github.com/DanGeo13/DanDroid/pull/139) (2026-12-13): Plain code first for follow-ups, checks and saved-code routines; one model per turn
+- [#140](https://github.com/DanGeo13/DanDroid/pull/140) (2026-12-13): More plain code: calendar for any day, everyday questions, alert routine scripts; online AI first
+- [#141](https://github.com/DanGeo13/DanDroid/pull/141) (2026-12-14): ChatGPT mode, Claude Code removed, smart thinking effort, TypeScript task code (engine 0.17.87)
+
+## Open pull requests
+
+- [#26](https://github.com/DanGeo13/DanDroid/pull/26): Delivery plan: stage-by-stage expansion (TomTom, TfNSW, BoM)
+- [#28](https://github.com/DanGeo13/DanDroid/pull/28): Prefer Chrome for external websites and finish AMP review details
+- [#142](https://github.com/DanGeo13/DanDroid/pull/142): Indexers: your own Torznab list, and Prowlarr managed from DanDroid (engine 0.17.88)
+
+## Notes from 7 Dec 2026
+
+The plan and cautions as they stood then. Check the list above before starting the next stage.
+
+### Current status
+
+- Released 7 Dec 2026: run 47750187778 (engine 0.17.49: work list, Compare options) and run 47755964581 (engine 0.17.51:
+  handoffs, repeating tasks). App 0.19.4.
+- Work list (PR #102, merged; engine 0.17.48, rebuilt after the first attempt was never pushed): give a bot a
+  task from the Jobs screen, behind the `agent.workList` switch (off by default). Code: `engine/src/work-list.ts`,
+  `ui/src/jobs.tsx`, routes `/api/work*`. Each task is its own turn (`nextBatch()` in `agent.ts` never batches
+  `task:` tags), can be stopped alone (`stopQueued`, `stopCurrentTurn`), shows "Needs you" while an approval or
+  question is open, is saved at once, and is marked Interrupted after a restart (never re-run by itself; Run again
+  makes a new task). Messages still queued are kept out of catch-ups (`waitingIds`, marks remember them), and a
+  stopped request is labelled in the chat and in the shared history so no AI continues it. Test:
+  `engine/test/work-list.test.mjs`. Not tested on the phone.
+- Bot-to-bot handoffs (PR #104, merged; engine 0.17.50): with the work list on, bots get `work_assign` and
+  `work_status`. The task runs in the other bot's chat with that bot's tools and approval rules, shows on Jobs as
+  "from" the first bot, and the result comes back as a note in the first bot's chat (no new turn, so bots can't keep
+  each other going). Never to itself, at most two handoffs deep, at most five handed-over tasks open. Code:
+  `engine/src/work-list.ts`; test: `engine/test/work-handoff.test.mjs`. Not tested on the phone.
+- Repeating tasks (PR #105, merged; engine 0.17.51): the work list form has a "When" choice (now, every
+  day, every weekday, every week at a time). Repeating ones are created as ordinary routines (`scheduleTask` in
+  `work-list.ts`, `POST /api/work/schedule`), so they use the routine engine's runs, retries and missed-run rules and
+  show on Jobs with the other routines. Test: `engine/test/work-schedule.test.mjs`. Not tested on the phone.
+- Personal decisions, first piece (PR #103, merged; engine 0.17.49): the `compare_options` tool behind
+  Settings → Features → "Compare options" (off by default). It compares 2–10 options against a budget and weighted
+  criteria in plain arithmetic: money in whole cents, points 0–100 relative to the options, a weighted average, and
+  "what would change the answer". Missing numbers are asked for, never guessed. It never buys or pays. Code:
+  `engine/src/compare.ts`; test: `engine/test/compare.test.mjs`. Not tested on the phone.
+- Compare options with Payday (PR #106, merged; engine 0.17.52): switch "Compare options: use Payday"
+  (`decisions.paydayBudget`, off by default). `compare_options` then offers `budgetFrom: "payday"`, which uses
+  `payday.overview().leftCents` as the budget and shows the working (pay − bills − one-offs − savings). Over-budget
+  options show how many pays of spare money would cover them. Only those totals reach the AI, never bill names or
+  dates; `budgetNote`/`sparePerPayCents` are stripped from AI input. Not tested on the phone.
+
+- The chat-memory follow-up adds an explicit save-and-start-new-chat action. Saved chats remain searchable by
+  permitted bots, with dated message references. Search uses existing local text matching. Clear chat still
+  clears the current chat. Engine 0.17.47. Phone testing remains outstanding.
+
+- A follow-up branch fixes named-bot chat search when cross-bot access is switched off. Engine 0.17.46.
+
+- PRs #95 (audit and plan), #96 (Decision Engine and app runner), and #97 (shared conversation context) are on main.
+- PR #98 contains the original handoff. This branch carries the handoff forward with the Stage C update.
+- Stage C is on `decision-stage-c` for Dan to review. It bumps the engine to 0.17.45 and uses the existing
+  app runner introduced in Stage B. Its Cloud tests use a stand-in runner. Check the PR for test totals.
+- Stage C runs at existing check-ins. Configure a Decision or Context trigger in Routines, choose routine
+  failures or waiting approvals as the source, and opt in before a routine can start automatically.
+  Advisory suggests, Assisted can start allowed Decision routines, and Proactive adds Context routines with
+  a minimum age check. The policy still checks permissions, quiet hours, freshness, cooldowns and limits.
+- Approval requests expire with their facts. Decision-triggered runs use the existing routine history and
+  avoid automatic retries from the original decision. No phone testing has been done.
+
+### What #96 did (Decision Intelligence Stage B)
+
+- `engine/src/decision/decide.ts` asks Decision-4B (a Qwen3.5-4B chooser model, GGUF Q4_K_M, 2.71 GB) to pick one
+  option from a fixed list:
+  - The request is one token at temperature 0 with `logprobs`.
+  - The softmax over the option letters is the **"model score"**. It is not a calibrated confidence; never call it
+    one.
+  - If the model can't answer, the caller's plain-code fallback is used, with the reason.
+- `decision/tasks.ts` defines 10 fixed decision types.
+- `decision/manager.ts` handles the model's lifecycle:
+  - It loads on demand and unloads when idle.
+  - Urgent decisions go to the front of the queue.
+  - Calls always win.
+  - Before loading it checks memory, heat and battery.
+  - Logs keep only the decision kind and the answer.
+- Android:
+  - A second llama-server slot, "decision", on ports 8770+.
+  - Each server runs with `-np 1`. The prompt cache is bounded: 0 for decision, 1 GB for chat. Optional
+    `--no-repack` low-memory mode.
+  - Battery and thermal state are reported.
+  - A read-only folder picker for `/storage/emulated/0/AIModels`.
+- Desktop results (4-core VM, llama.cpp b12800, 60 fictional cases in `engine/test/fixtures/decision-cases.mjs`):
+  - A single read got **54/60**, median about 1.7 s. Re-reading close calls scored lower, so a single read is the
+    default.
+  - Memory was about 3 GB, or about 0.2 GB in low-memory mode.
+  - **Nothing has been measured on the phone yet.** `docs/decision/02-stage-b.md` has the phone checklist.
+- Benchmark: `node engine/scripts/decision-bench.mjs <baseUrl> [alias] [--raw]`.
+
+### Next work, in order (one PR per stage)
+
+1. **Stage D:** check-in mail sorting (`decisions.checkinMail`, PR #107, merged) and the Reply Desk second opinion
+   (`decisions.replyDesk`, PR #108, merged) and Morning Brief preparation labels (`decisions.prep`, PR #109,
+   merged) and spending worth a look (`decisions.unusualSpending`, PR #110, merged) and traffic that matters (`decisions.travel`,
+   PR #111, merged) and loose ends / things to remember in chats (`decisions.conversations`, branch `decision-d-conversations`,
+   engine 0.17.58); see `docs/decision/04-stage-d.md` for the hook list and status. Remaining hooks into email (`reply-desk.ts`), notifications (`phone-notifications.ts`, `notify.ts`),
+   calendar, money (`payday*.ts`, `frollo-*.ts`; plain-code arithmetic only), travel (`journeys.ts`),
+   conversations, tasks and phone-model-first escalation. Each sits behind its own switch.
+2. **Stage E:** feedback without retraining (review, reset and disable controls); a full decision history showing
+   trigger, model, context sources, options, chosen key, score, policy checks, approval, result and feedback; and
+   diagnostics.
+3. **Stage F:** a regression suite and benchmarks. Phone numbers only once Dan runs them.
+4. **Natural conversation Stages C–E** (`docs/voice/09-natural-conversation.md` §5):
+   - C: an adaptive silence window and a reopenable turn (engine only).
+   - D: microphone, interruption and player fixes. These need an APK; each release needs Dan's approval.
+   - E: verification, including a blind A/B listening test and phone timings.
+
+### Known gaps and cautions
+
+- Nothing from #96 or #97 has been tested on the phone yet.
+- Voice-busy (`anyLiveCall`) during decisions is only unit-tested.
+- Decision-4B's training-data terms are unresolved. It's Apache-2.0 on the model card; don't redistribute the
+  model in the repo.
+- Never auto-download models.
+- An older engine must keep working with an older app. New bridge routes return "unknown route" on old apps; show
+  "Update the DanDroid app" instead of failing.
