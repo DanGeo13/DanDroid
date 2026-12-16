@@ -255,3 +255,14 @@ cd engine && node --test test/release-gate.test.mjs
 
 The tests use throwaway keys and local git repositories only. `liveGuard` refuses the `updates` branch outside the
 gated GitHub Actions job on `main`, and refuses any network remote outside GitHub Actions.
+
+## Starting a run (coding agents)
+
+Only once Dan has merged the PR and said to release (see [HOUSE_RULES.md](../HOUSE_RULES.md)):
+
+```bash
+gh api -X POST repos/DanGeo13/DanDroid/actions/workflows/release.yml/dispatches -f ref=main -f inputs[channel]=live
+```
+
+Then send Dan the run link (`https://github.com/DanGeo13/DanDroid/actions/runs/<id>`) so he can approve it from
+his phone.
