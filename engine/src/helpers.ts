@@ -11,6 +11,7 @@
  * Closing removes the helper and its chat; routines it made move to the bot that started it, so nothing stops.
  */
 import { addMessage, createBot, deleteBot, getBot, listBots, updateBot, type Bot, type HelperInfo } from "./bots.ts";
+import { clearMarks } from "./shared-context.ts";
 import { isBusy, stopBot } from "./agent.ts";
 import { emit } from "./events.ts";
 import { listRoutines, updateRoutine } from "./routines.ts";
@@ -93,6 +94,7 @@ export function closeHelper(botId: string, reason: string): boolean {
     emit("message", { botId: starter.id, message: m });
   }
   deleteBot(bot.id);
+  clearMarks(bot.id);
   emit("settings.changed", {});
   logAction({ who: "dandroid", by: starter?.name ?? "DanDroid", what: `Closed helper ${bot.name}`, why: reason, tools: [], outcome: "done" });
   return true;

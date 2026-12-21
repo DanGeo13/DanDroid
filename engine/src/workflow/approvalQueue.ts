@@ -91,7 +91,6 @@ export function resolveItem(itemId: string, status: "approved" | "denied" | "ans
 }
 
 export const pendingItems = () => queue.get().filter((q) => q.status === "pending");
-export const listQueue = (limit = 100) => queue.get().slice(-limit).reverse();
 
 /** On start-up: show every still-pending item again. */
 export function restorePending() {

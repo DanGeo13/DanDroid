@@ -1,7 +1,6 @@
 import { lazyScreen } from "./lazy.tsx";
 import { groupFeatures, shown } from "./feature-groups.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
-import qrcode from "qrcode-generator";
 import { api } from "./api.ts";
 import type { Bot, Provider } from "./types.ts";
 import { IconBack, IconRing, IconSpark } from "./icons.tsx";
@@ -1573,13 +1572,6 @@ function LocationSection() {
 }
 
 // ---------------- Website & devices ----------------
-export function Qr({ text }: { text: string }) {
-  const q = qrcode(0, "M");
-  q.addData(text);
-  q.make();
-  return <div class="qr" dangerouslySetInnerHTML={{ __html: q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }) }} />;
-}
-
 function WebsiteTab() {
   const [s, reloadS] = useLoad<any>("settings");
   const [devices, reloadD] = useLoad<any[]>("devices");

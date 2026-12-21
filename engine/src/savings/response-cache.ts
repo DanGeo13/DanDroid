@@ -30,5 +30,3 @@ export function rememberTurn(key: string, turn: ModelTurn, now = Date.now()) {
   while (entries.size > MAX) entries.delete(entries.keys().next().value!);
   return true;
 }
-
-export const clearResponseCache = () => entries.clear();

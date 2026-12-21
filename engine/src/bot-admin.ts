@@ -129,5 +129,3 @@ export function setToolForBots(tool: string, botIds: string[], enabled: boolean)
   }
   emit("settings.changed");
 }
-
-export { FIELDS };
