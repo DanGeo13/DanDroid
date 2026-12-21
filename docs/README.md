@@ -33,7 +33,7 @@ how things work now. Where work stands is in [STATUS.md](STATUS.md).
 - [integrations/new-screens.md](integrations/new-screens.md): New screens (`features.ui.nebula`)
 - [integrations/prompt-cache.md](integrations/prompt-cache.md): Prompt caching (`features.compress.layerCache`)
 - [integrations/response-cache.md](integrations/response-cache.md): Reuse identical answers (`features.mastra.responseCache`, `mastra.cacheTTLSeconds`)
-- [integrations/shell-filters.md](integrations/shell-filters.md): Shell output filters (`features.shell.snip`, `features.shell.rtk`): not built
+- [integrations/shell-filters.md](integrations/shell-filters.md): Shell output filters are unnecessary because the phone has no shell tool.
 - [integrations/tool-output-compaction.md](integrations/tool-output-compaction.md): Shrink old tool output (`features.compress.contextGuru`)
 - [integrations/usage-ledger.md](integrations/usage-ledger.md): Usage ledger (always on)
 - [integrations/voice-timing.md](integrations/voice-timing.md): Voice timing (Phase 8 step A / 8.7)
