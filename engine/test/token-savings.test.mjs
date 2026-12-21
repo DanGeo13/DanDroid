@@ -8,6 +8,7 @@ import { load } from "./_load.mjs";
 import { GOLDEN } from "./_golden-set.mjs";
 
 process.env.MAUSDROID_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "md-savings-"));
+fs.writeFileSync(path.join(process.env.MAUSDROID_DATA_DIR, "features.json"), JSON.stringify({ flags: { "memory.cognee": true } }));
 const m = await load("test/_savings-entry.ts");
 const golden = JSON.parse(fs.readFileSync(new URL("./fixtures/golden-requests.json", import.meta.url), "utf8"));
 
@@ -26,11 +27,14 @@ async function capture(fn) {
   return body;
 }
 
-test("every flag is off by default; unbuilt ones can't be turned on; disable-all resets", () => {
+test("every flag is off by default; removed ones can't be turned on; disable-all resets", () => {
   const all = m.listFeatures().features;
-  assert.equal(all.length, 34);
+  assert.equal(all.length, 20);
+  assert.ok(all.every((f) => f.available === true));
+  assert.ok(!all.some((f) => f.name === "memory.cognee"));
+  assert.equal(m.feature("memory.cognee"), false);
   assert.ok(all.every((f) => f.on === false));
-  assert.throws(() => m.setFeature("memory.cognee", true), /can't be turned on yet/);
+  assert.throws(() => m.setFeature("memory.cognee", true), /Unknown feature/);
   assert.throws(() => m.setFeature("nope", true), /Unknown feature/);
   m.setFeature("compress.layerCache", true);
   assert.equal(m.feature("compress.layerCache"), true);

@@ -885,12 +885,14 @@ function TokenSavings() {
           </details>
         );
       })}
-      <details class="row-detail">
-        <summary>Planned, not available yet ({planned.length})</summary>
-        {planned.map((x: any) => (
-          <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
-        ))}
-      </details>
+      {planned.length > 0 ? (
+        <details class="row-detail">
+          <summary>Planned, not available yet ({planned.length})</summary>
+          {planned.map((x: any) => (
+            <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
+          ))}
+        </details>
+      ) : null}
       {f.features.some((x: any) => x.on) ? <button class="btn" onClick={run(async () => (await api("features/disable-all", { method: "POST" }), reloadF(), void refreshFlags()))}>Turn all off</button> : null}
     </div>
   );
