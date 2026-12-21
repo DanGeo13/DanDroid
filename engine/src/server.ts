@@ -8,6 +8,7 @@ import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { config } from "./config.ts";
 import * as bots from "./bots.ts";
+import { clearMarks } from "./shared-context.ts";
 import { busyBots, isBusy, sendToBot, stopBot } from "./agent.ts";
 import { currentSeq, subscribe, waitForEvents, emit } from "./events.ts";
 import { pendingCards, settle } from "./approvals.ts";
@@ -252,6 +253,7 @@ route("PATCH", "/api/bots/:id", (req, [id]) => {
 route("DELETE", "/api/bots/:id", (_r, [id]) => {
   stopBot(id);
   bots.deleteBot(id);
+  clearMarks(id);
   return json({ ok: true });
 });
 route("GET", "/api/bots/:id/messages", (req, [id]) => json(bots.messages(id, req.query.get("before") ?? undefined)));

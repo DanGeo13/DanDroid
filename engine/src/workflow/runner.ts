@@ -349,9 +349,6 @@ function onQueue(item: QueueItem) {
 }
 onSettled(onQueue);
 
-/** Runs still waiting (shown on the Goals screen). */
-export const waitingRuns = () => runs.get().filter((r) => r.status === "waiting");
-
 /** Runs held by quiet hours carry on once they end (checked every minute by the trigger manager). */
 export async function resumeDeferred(at = new Date()) {
   const due = runs.get().filter((r) => r.status === "waiting" && r.waitingFor?.startsWith("quiet:") && r.resumeAt && Date.parse(r.resumeAt) <= at.getTime());

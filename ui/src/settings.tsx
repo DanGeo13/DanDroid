@@ -1,7 +1,6 @@
 import { lazyScreen } from "./lazy.tsx";
 import { groupFeatures, shown } from "./feature-groups.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
-import qrcode from "qrcode-generator";
 import { api } from "./api.ts";
 import type { Bot, Provider } from "./types.ts";
 import { IconBack, IconRing, IconSpark } from "./icons.tsx";
@@ -885,13 +884,15 @@ function TokenSavings() {
           </details>
         );
       })}
-      <details class="row-detail">
-        <summary>Planned, not available yet ({planned.length})</summary>
-        {planned.map((x: any) => (
-          <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
-        ))}
-      </details>
-      {f.features.some((x: any) => x.on) ? <button class="btn" onClick={run(async () => (await api("features/disable-all", { method: "POST" }), reloadF()))}>Turn all off</button> : null}
+      {planned.length > 0 ? (
+        <details class="row-detail">
+          <summary>Planned, not available yet ({planned.length})</summary>
+          {planned.map((x: any) => (
+            <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
+          ))}
+        </details>
+      ) : null}
+      {f.features.some((x: any) => x.on) ? <button class="btn" onClick={run(async () => (await api("features/disable-all", { method: "POST" }), reloadF(), void refreshFlags()))}>Turn all off</button> : null}
     </div>
   );
 }
@@ -1571,13 +1572,6 @@ function LocationSection() {
 }
 
 // ---------------- Website & devices ----------------
-export function Qr({ text }: { text: string }) {
-  const q = qrcode(0, "M");
-  q.addData(text);
-  q.make();
-  return <div class="qr" dangerouslySetInnerHTML={{ __html: q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }) }} />;
-}
-
 function WebsiteTab() {
   const [s, reloadS] = useLoad<any>("settings");
   const [devices, reloadD] = useLoad<any[]>("devices");
@@ -2186,15 +2180,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
         <h2>Voice</h2>
         <div class="field">
           <label>Voice engine</label>
-          <select value={s.voice?.engine ?? "phone"} onChange={() => {}}>
-            <option value="phone">This phone's voice (free, works with every AI)</option>
-            <option value="api" disabled>
-              AI voices with an API key — coming later
-            </option>
-            <option value="local" disabled>
-              On-phone voices — see “On-phone voice” above
-            </option>
-          </select>
+          <p class="help">This phone’s voice reads replies aloud. Choose a voice in “On-phone voice” above.</p>
         </div>
         <div class="field">
           <label>Read replies aloud</label>

@@ -3,6 +3,15 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
+## In progress: the OpenAI pass (six stages, one PR each)
+
+- **Stage 1, fix-up audit** (branch `stage-1-fixup-audit`, engine 0.17.89): a clean baseline before the big
+  changes. Fixed the Voice engine dropdown that did nothing, made "Turn all off" hide extra screens at once, fixed
+  messages that named the wrong Settings path, removed 14 feature entries that could never be turned on, removed
+  unused code, and made deleting a bot also clear its chat-sync marks. Report: [AUDIT-2026-12-21.md](AUDIT-2026-12-21.md).
+  Desktop tests: 536, 533 pass, 0 fail, 3 skipped. Not tested on the phone.
+- Next: Stage 2 removes the on-phone language models and moves everything to ChatGPT (needs an app update).
+
 ## Merged since 7 Dec 2026
 
 From GitHub's merged pull requests. Check each PR for what was tested on the phone.

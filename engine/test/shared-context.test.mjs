@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { fakeModel, startEngine } from "./_engine.mjs";
+import { build } from "esbuild";
 
 async function fakePhone() {
   const server = http.createServer((req, res) => {
@@ -221,5 +222,47 @@ test("saved chats survive a restart and search respects cross-bot privacy", { ti
   } finally {
     await e.stop();
     model.close();
+  }
+});
+
+test("deleting a bot clears only its chat-sync marks", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-sync-"));
+  try {
+    // Bundle the route and mark helpers together so they share one in-memory store.
+    const outfile = path.join(dir, "delete.cjs");
+    await build({
+      platform: "node", target: "node18", bundle: true, outfile,
+      define: {
+        "process.env.MAUSDROID_DATA_DIR": JSON.stringify(dir),
+        "process.env.MAUSDROID_TOKEN": JSON.stringify("t"),
+      },
+      stdin: { resolveDir: process.cwd(), contents: `
+        export { handle } from "./src/server.ts";
+        export { createBot, addMessage } from "./src/bots.ts";
+        export { markSeen, hasMark } from "./src/shared-context.ts";
+        export { flushAll } from "./src/store.ts";
+      ` },
+    });
+    const { default: engine } = await import(outfile);
+    try {
+      const keep = engine.createBot({ name: "Keep" });
+      const remove = engine.createBot({ name: "Remove" });
+      for (const bot of [keep, remove]) {
+        engine.addMessage(bot.id, { role: "user", text: "Hello", status: "done" });
+        engine.markSeen(bot.id, "api");
+        assert.equal(engine.hasMark(bot.id, "api"), true);
+      }
+      const response = await engine.handle({
+        method: "DELETE", path: "/api/bots/" + remove.id, via: "local",
+        headers: { authorization: "Bearer t" }, query: new URLSearchParams(), prefix: "",
+      });
+      assert.equal(response.status, 200);
+      assert.equal(engine.hasMark(remove.id, "api"), false);
+      assert.equal(engine.hasMark(keep.id, "api"), true);
+    } finally {
+      engine.flushAll();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -49,3 +49,8 @@ test("plain words: no plan names or developer terms in what people read", () => 
   }
   for (const g of m.FEATURE_GROUPS) assert.ok(g.title.length <= 28 && g.about.length <= 110, g.id);
 });
+
+test("Turn all off refreshes shared flags after disabling features", () => {
+  const button = settings.slice(settings.indexOf('await api("features/disable-all"'), settings.indexOf(">Turn all off"));
+  assert.match(button, /features\/disable-all[\s\S]*refreshFlags\(\)/);
+});

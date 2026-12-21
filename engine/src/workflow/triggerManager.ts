@@ -247,4 +247,3 @@ export function startTriggers() {
   }, MIN);
   timer.unref?.();
 }
-export const triggerState = () => ({ lastEmailCheck: state.get().lastEmailCheck, lastCalendarCheck: state.get().lastCalendarCheck });
