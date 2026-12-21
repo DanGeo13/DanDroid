@@ -891,7 +891,7 @@ function TokenSavings() {
           <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
         ))}
       </details>
-      {f.features.some((x: any) => x.on) ? <button class="btn" onClick={run(async () => (await api("features/disable-all", { method: "POST" }), reloadF()))}>Turn all off</button> : null}
+      {f.features.some((x: any) => x.on) ? <button class="btn" onClick={run(async () => (await api("features/disable-all", { method: "POST" }), reloadF(), void refreshFlags()))}>Turn all off</button> : null}
     </div>
   );
 }
@@ -2186,15 +2186,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
         <h2>Voice</h2>
         <div class="field">
           <label>Voice engine</label>
-          <select value={s.voice?.engine ?? "phone"} onChange={() => {}}>
-            <option value="phone">This phone's voice (free, works with every AI)</option>
-            <option value="api" disabled>
-              AI voices with an API key — coming later
-            </option>
-            <option value="local" disabled>
-              On-phone voices — see “On-phone voice” above
-            </option>
-          </select>
+          <p class="help">This phone’s voice reads replies aloud. Choose a voice in “On-phone voice” above.</p>
         </div>
         <div class="field">
           <label>Read replies aloud</label>

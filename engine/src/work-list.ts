@@ -76,7 +76,7 @@ export const listTasks = (limit = 50) => tasks.get().slice(-limit).reverse().map
 
 /** Gives a bot a task. A repeat of the same request (same key, or same bot and words still waiting) returns the first. */
 export function assignTask(input: { botId: string; request: string; key?: string; from?: string; byBot?: string; /** A helper's job (helpers.ts): works without the Work list switch. */ internal?: boolean }) {
-  if (!workListOn() && !input.internal) throw new Error('The work list is off. Turn on "Work list" in Settings → Features first.');
+  if (!workListOn() && !input.internal) throw new Error('The work list is off. Turn on "Work list" in Settings → AI → Optional features first.');
   const bot = getBot(input.botId);
   if (!bot) throw new Error("Choose one of your bots.");
   const request = String(input.request ?? "").trim();
@@ -205,7 +205,7 @@ export type Repeat = { every: "day" | "weekday" | "week"; time: string; day?: nu
  * run history, retries and missed-run rules, and shows on Jobs with the other routines. Nothing new to keep in step.
  */
 export function scheduleTask(input: { botId: string; request: string; repeat: Repeat }) {
-  if (!workListOn()) throw new Error('The work list is off. Turn on "Work list" in Settings → Features first.');
+  if (!workListOn()) throw new Error('The work list is off. Turn on "Work list" in Settings → AI → Optional features first.');
   const bot = getBot(input.botId);
   if (!bot) throw new Error("Choose one of your bots.");
   const request = String(input.request ?? "").trim();

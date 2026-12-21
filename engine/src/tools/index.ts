@@ -267,7 +267,7 @@ const builtins: Tool[] = [
       try {
         let input = i;
         if (i.budgetFrom === "payday") {
-          if (!feature("decisions.paydayBudget")) return { text: 'Using Payday for the budget is switched off (Settings → Features → "Compare options: use Payday"). Ask the person for a budget instead.', isError: true };
+          if (!feature("decisions.paydayBudget")) return { text: 'Using Payday for the budget is switched off (Settings → AI → Optional features → "Compare options: use Payday"). Ask the person for a budget instead.', isError: true };
           if (i.budgetCents !== undefined) return { text: "Give either budgetCents or budgetFrom, not both.", isError: true };
           const o = payday.overview();
           if (!o.pay || o.leftCents === null) return { text: "Payday isn't set up yet (no pay amount and pay day). Ask the person for a budget, or they can set up Payday first.", isError: true };
