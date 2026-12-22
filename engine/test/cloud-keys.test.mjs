@@ -125,7 +125,7 @@ test("Connect with ChatGPT: a separate ChatGPT login saved to GitHub; API key op
   fs.writeFileSync(path.join(dir, "subs", "lib", "libstdc++.so.6"), "");
   // Stand-in Codex: `login` prints the OpenAI page, then (after sign-in) saves auth.json in CODEX_HOME.
   fs.writeFileSync(path.join(bin, "codex"), `#!/bin/sh
-"${process.execPath}" "${recorder}" "${dir}/program.json"
+LD_LIBRARY_PATH= "${process.execPath}" "${recorder}" "${dir}/program.json"
 if [ "$1" = "login" ]; then echo "Starting local login server on http://localhost:1455."; echo "If your browser did not open, navigate to this URL to authenticate:"; echo ""; echo "https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_x&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"; sleep 1; mkdir -p "$CODEX_HOME"; printf '{"tokens":{"id_token":"cloud-login"}}' > "$CODEX_HOME/auth.json"; echo "Successfully logged in"; exit 0; fi
 exit 0
 `, { mode: 0o755 });

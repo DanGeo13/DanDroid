@@ -18,7 +18,9 @@ Everything below is merged, but **none of it is on the phone yet**. The publishe
 
 **Next, in order**
 
-1. Dan says "Release". Reject the release run still waiting from 14 Dec first; a new one may queue behind it.
+1. Release 0.18.7. The first try (22 Dec) stopped safely in the tests, before anything was built or signed: two tests' pretend
+   ChatGPT program gave Node an empty C++ library file, which only breaks a Node that loads that library, as GitHub's
+   does. Fixed in the tests only. Start a new release run from `main` once that fix is merged.
 2. [PHONE-CHECKLIST.md](PHONE-CHECKLIST.md) on the phone.
 3. Fix what that finds before adding anything new.
 
