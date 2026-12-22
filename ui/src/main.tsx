@@ -212,6 +212,7 @@ function Home({ poll }: { poll: boolean }) {
     let off = () => {};
     void loadState().then((s) => {
       off = listen((e: EngineEvent) => {
+        if (e.type === "apps.changed") window.dispatchEvent(new Event("dandroid-apps"));
         if (["reply-desk", "todos", "alert", "alerts.read", "activity", "work.changed", "offers.changed", "card", "card.settled"].includes(e.type)) {
           window.dispatchEvent(new Event("dandroid-feed"));
         }

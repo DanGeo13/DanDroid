@@ -15,6 +15,8 @@ import { notifyUser } from "../notify.ts";
 import { askQuestion } from "../approvals.ts";
 import { readMemory } from "../memory.ts";
 import * as offers from "../offers.ts";
+import { accountById, connectedApps, disconnectApp } from "../connected-apps.ts";
+import { requestOneTimeApproval } from "../approvals.ts";
 import { factsContext, forgetDetail, remember, type Saved } from "../remembered.ts";
 import { feature } from "../features.ts";
 import * as features from "../features.ts";
@@ -399,7 +401,7 @@ export function toolCatalog() {
 /** Every tool a bot may use right now (its switches + connected apps). */
 let extraTools: Tool[] | null = null;
 /** Built-in tools plus the routine tools (built on first use). */
-const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...offerTools(), ...journeyTools(), ...placeReminderTools(), ...workflowTools(), ...selfTools(), ...goalTools()])];
+const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...offerTools(), connectedAppsTool, ...journeyTools(), ...placeReminderTools(), ...workflowTools(), ...selfTools(), ...goalTools()])];
 
 /** When a routine stops by itself (routine_create / routine_update). */
 const endSchema = {
@@ -423,7 +425,7 @@ function searchSettings(word: string) {
   return hits.length ? hits : all;
 }
 
-const changesByRequestOnly = (name: string, i: any) => name === "forget_memory" || (name === "settings_change" && i?.action === "set") || (name === "my_goals" && i?.action !== "list");
+const changesByRequestOnly = (name: string, i: any) => name === "forget_memory" || (name === "settings_change" && i?.action === "set") || (name === "my_goals" && i?.action !== "list") || (name === "connected_apps" && i?.action === "disconnect");
 /** Is this bot answering something the person typed or said? (No task at all: a direct call, e.g. from their own paired device.) */
 function fromPerson(botId: string) {
   if (currentRunTags(botId).some((t) => t.startsWith("run_"))) return false;
@@ -656,7 +658,7 @@ export async function toolsFor(bot: Bot, builtinsOnly = false, cachedOnly = fals
             const writes = slugs.filter((s) => WRITE_WORDS.test(s));
             return writes.length ? `Use connected apps: ${writes.join(", ")}` : null;
           },
-          run: async (_c, input) => callComposio(spec.name, input),
+          run: async (c, input) => callComposio(spec.name, input, c.bot.id),
         });
       for (let i = list.length - 1; i >= 0; i--) if (off.has(list[i].spec.name)) list.splice(i, 1);
     } catch {
@@ -1289,6 +1291,25 @@ function voiceCheckTools(): Tool[] {
     },
   ];
 }
+
+// ---------------- Connected apps ----------------
+
+const connectedAppsTool: Tool = {
+  group: "core",
+  spec: {
+    name: "connected_apps",
+    description: "The apps DanDroid is connected to (Gmail, Google Calendar and so on). list: each account, its state, and what each app was used for in the last 7 days (counts only, no content) and by which bot. disconnect: sign out of one account, only when the person asks for it; they see a card and tap to confirm every time. Ask which account if there is more than one.",
+    inputSchema: obj({ action: { type: "string", enum: ["list", "disconnect"] }, id: str("The account's id from list, for disconnect") }, ["action"]),
+  },
+  run: async (c, i) => {
+    if (i.action === "list") return JSON.stringify(await connectedApps(), null, 1);
+    if (i.action !== "disconnect") return { text: "action is list or disconnect.", isError: true };
+    const { app, account } = await accountById(String(i.id ?? ""));
+    const card = requestOneTimeApproval(c.bot.id, `Disconnect ${app.name} (${account.label})?`, account.stops.join("\n"), c.signal);
+    if (!(await card.result).allow) return "They said no. It's still connected.";
+    return disconnectApp(account.id);
+  },
+};
 
 // ---------------- Step-by-step offers ----------------
 

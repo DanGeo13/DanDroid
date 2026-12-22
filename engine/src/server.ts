@@ -27,6 +27,7 @@ import { anthropicModels } from "./providers/anthropic.ts";
 import { openaiModels } from "./providers/openai.ts";
 import { getSecret } from "./secrets.ts";
 import * as composio from "./composio.ts";
+import { connectedApps, disconnectApp } from "./connected-apps.ts";
 import * as skills from "./skills.ts";
 import * as routines from "./routines.ts";
 import * as improve from "./improve.ts";
@@ -1161,6 +1162,9 @@ route("POST", "/api/brief/refresh", () => json(runRoutineNow(morningBriefRoutine
 route("POST", "/api/composio/key", async (req) => (await composio.connectComposio(String(req.body?.key ?? "")), json(publicSettings())));
 route("DELETE", "/api/composio/key", async () => (await composio.disconnectComposio(), json(publicSettings())));
 route("GET", "/api/composio/toolkits", async (req) => json(await composio.listToolkits(req.query.get("search") ?? "", req.query.get("cursor") ?? undefined)));
+// Every app DanDroid can reach, what each was used for this week, and Disconnect (connected-apps.ts).
+route("GET", "/api/connected-apps", async () => json(await connectedApps()));
+route("POST", "/api/connected-apps/:id/disconnect", async (_r, [id]) => json({ done: await disconnectApp(decodeURIComponent(id)) }));
 route("GET", "/api/composio/connections", async () => json(await composio.listConnections()));
 route("POST", "/api/composio/link", async (req) => {
   const { url } = await composio.linkToolkit(String(req.body?.toolkit), req.body?.alias);
@@ -1176,7 +1180,7 @@ route("POST", "/api/composio/toolkits/:slug/auth", async (req, [slug]) => {
   }
 });
 route("DELETE", "/api/composio/toolkits/:slug/auth", async (_r, [slug]) => (await composio.removeCustomAuth(decodeURIComponent(slug)), json({ ok: true })));
-route("DELETE", "/api/composio/connections/:id", async (_r, [id]) => (await composio.removeConnection(id), json({ ok: true })));
+route("DELETE", "/api/composio/connections/:id", async (_r, [id]) => json({ done: await disconnectApp(id) }));
 
 // Skills marketplace
 route("GET", "/api/skills", () => json(skills.listSkills().map(({ dir, ...s }) => s)));

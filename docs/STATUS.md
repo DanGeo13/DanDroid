@@ -103,14 +103,21 @@ it describes.
     uses it, facts now reach their instructions (at most 1,500 characters), and a Heads-up card naming someone shows
     what was remembered about them. The Memory screen is now always listed under Yours (it was behind `ui.nebula`).
     Playbook rules and the optional pinned memory have no Undo line yet.
-  - **Step-by-step offers** (branch `step-offers`, engine 0.18.6): one card with what was found, what was already checked,
+  - **Step-by-step offers** (merged as #160, engine 0.18.6): one card with what was found, what was already checked,
     and up to 5 steps, in For you and in the chat (`engine/src/offers.ts`). Each step waits for its own tap and says
     exactly what it will do. The only kinds are: reply to a Reply Desk message (always to its sender), add a calendar
     event, add a to-do, and give the bot a job. Replies can be edited on the card. A step runs once; a changed step, a newer
     message or a restart needs a fresh look. Bots use `step_offer` to make, change, skip or dismiss, never to approve.
     New switch `offers.email` ("Step-by-step offers from email", off): new mail that asks something gets a card, at
     most 5 a day; the AI that prepares it has no tools and DanDroid checks the calendar itself.
-  - Next: one Connected apps list, then the Stage 6 wrap-up.
+  - **Connected apps list** (branch `connected-apps`, engine 0.18.7): Settings → Connected apps shows each app and
+    account, what it was used for in the last 7 days and by which bot, and Disconnect, which says what will stop and
+    asks first (`engine/src/connected-apps.ts`). Uses are counts by the action's name, kept 8 days on the phone, never
+    content (`engine/src/app-uses.ts`, recorded in `composio.ts` and `prowlarr.ts`). By chat: `connected_apps`; a
+    disconnect only when he asks, with his OK every time. Bots can no longer remove a sign-in through Composio's own
+    connection tool without asking. Disconnecting the calendar account events are saved to clears that choice.
+    Code run in Composio's cloud workbench is listed as such, because DanDroid can't see which apps it used.
+  - Next: the Stage 6 wrap-up.
 
 ## Merged since 7 Dec 2026
 

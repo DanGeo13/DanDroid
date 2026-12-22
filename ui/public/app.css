@@ -503,6 +503,11 @@ html, body { overflow: hidden; }
 .kv.saved-detail { align-items: center; flex-wrap: wrap; }
 .kv.saved-detail > span { flex: 1 1 11rem; min-width: 0; color: inherit; overflow-wrap: anywhere; }
 .kv.saved-detail > button { flex: none; min-height: 48px; }
+.app-row { padding: .8rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.app-row h3, .app-row h4 { margin: 0; }
+.app-row p { margin: .3rem 0 0; }
+.app-uses { margin: .3rem 0 0; padding-left: 1.2rem; }
+.connected-apps .app-refresh { min-height: max(48px, 3rem); margin-top: .6rem; }
 
 /* Jobs view */
 .job-card { padding: .7rem .8rem; }

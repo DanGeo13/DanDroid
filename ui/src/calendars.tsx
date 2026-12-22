@@ -35,7 +35,7 @@ function CompassSync() {
   const writable = (d.calendars ?? []).filter((c: any) => c.writable);
   return (
     <div class="subsection" style={{ marginTop: ".8rem" }}>
-      <div class="toggle">
+      <div class="toggle" style={{ flexWrap: "wrap" }}>
         <span>
           <b>Add Compass classes to my calendar automatically</b> <span class={`pill ${d.enabled ? "ok" : ""}`}>{d.enabled ? "on" : "off"}</span>
         </span>

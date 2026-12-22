@@ -1,5 +1,6 @@
 import { enforce } from "./never.ts";
 import { randomUUID } from "node:crypto";
+import { recordRouterCall, recordUse } from "./app-uses.ts";
 import { McpClient } from "./mcp.ts";
 import { getSecret, setSecret } from "./secrets.ts";
 import { settings, updateSettings } from "./settings.ts";
@@ -104,11 +105,30 @@ export async function composioTools(cachedOnly = false): Promise<ToolSpec[]> {
   return tools;
 }
 
-export async function callComposio(name: string, args: unknown) {
+/** Does this ask Composio to remove a sign-in? Only he disconnects an app (connected_apps, with his OK each time). */
+export function removesConnection(args: unknown): boolean {
+  if (Array.isArray(args)) return args.some(removesConnection);
+  if (!args || typeof args !== "object") return false;
+  return Object.entries(args).some(([k, v]) => {
+    const words = /remov|delet|disconnect|revok/i;
+    if (words.test(k) && v !== false && v !== null && !(Array.isArray(v) && !v.length)) return true;
+    return typeof v === "string" ? /^(action|operation|mode|type|op)$/i.test(k) && words.test(v) : removesConnection(v);
+  });
+}
+
+export async function callComposio(name: string, args: unknown, by = "") {
   enforce(name.startsWith("composio__") ? name : `composio__${name}`, args);
   const c = mcp();
   if (!c) throw new Error("Composio is not connected. Add your project key in Settings → Connected apps.");
-  const r = await c.callTool(name.replace(/^composio__/, ""), args);
+  if (/MANAGE_CONNECTIONS/i.test(name) && removesConnection(args)) throw new Error("Not done. To disconnect an app use connected_apps, which asks the person first.");
+  let r: Awaited<ReturnType<McpClient["callTool"]>>;
+  try {
+    r = await c.callTool(name.replace(/^composio__/, ""), args);
+  } catch (e) {
+    recordRouterCall(name, args, null, by);
+    throw e;
+  }
+  recordRouterCall(name, args, r, by);
   // An app that needs your own developer app: tell the bot (and so the person) how to fix it.
   const m = r.text.match(/toolkit ([a-z0-9_]+)[^\n]{0,40}does not manage auth/i);
   if (m) r.text += `\n\n[DanDroid: ${m[1]} needs the person's own ${m[1]} developer app. Tell them: Settings → Connected apps → ${m[1]} → "Set up sign-in", enter its keys there (never in chat), then connect again.]`;
@@ -285,6 +305,16 @@ export async function argsFor(slug: string, wanted: Record<string, { names: stri
 /** Runs one Composio tool as one specific connected account. Returns its data or throws its error. */
 export async function executeTool(slug: string, args: Record<string, unknown>, connectedAccountId: string): Promise<any> {
   enforce(`composio__${slug}`, args);
+  try {
+    const data = await execute(slug, args, connectedAccountId);
+    recordUse(slug, true);
+    return data;
+  } catch (e) {
+    recordUse(slug, false);
+    throw e;
+  }
+}
+async function execute(slug: string, args: Record<string, unknown>, connectedAccountId: string): Promise<any> {
   const key = getSecret("composio");
   const userId = settings().composio.userId;
   if (!key || !userId) throw new Error("Composio is not connected.");

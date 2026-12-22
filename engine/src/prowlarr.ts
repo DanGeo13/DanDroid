@@ -1,3 +1,4 @@
+import { recordUse } from "./app-uses.ts";
 import { collection } from "./store.ts";
 import { getSecret, setSecret } from "./secrets.ts";
 import { emit } from "./events.ts";
@@ -58,6 +59,17 @@ export async function disconnect() {
 }
 
 async function call(path: string, init: { method?: string; body?: unknown } = {}, o: { base?: string; key?: string } = {}) {
+  const what = (init.method ?? "GET") === "GET" || path.endsWith("/test") ? "PROWLARR_LOOK" : init.method === "DELETE" ? "PROWLARR_DELETE" : init.method === "POST" ? "PROWLARR_ADD" : "PROWLARR_UPDATE";
+  try {
+    const data = await send(path, init, o);
+    recordUse(what, true);
+    return data;
+  } catch (e) {
+    recordUse(what, false);
+    throw e;
+  }
+}
+async function send(path: string, init: { method?: string; body?: unknown }, o: { base?: string; key?: string }) {
   const base = o.base ?? conn.get().url;
   const key = o.key ?? getSecret(KEY);
   if (!base || !key) throw new Error("Connect to Prowlarr first.");
