@@ -3,7 +3,29 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## In progress: the OpenAI pass (six stages, one PR each)
+## Finished in code, not released: the OpenAI pass (six stages)
+
+Everything below is merged, but **none of it is on the phone yet**. The published version is engine 0.17.86 with app
+0.19.8 (14 Dec 2026). A release takes the phone to engine 0.18.7 and app 0.19.10 in one go.
+
+**What isn't verified**
+
+- Nothing in this pass has been tried on the phone, or with Dan's real accounts.
+- The app (APK) has not been built since the on-phone AI was removed and dictation changed. No Android tools here. The
+  release run builds it for the first time, so it could stop there.
+- How good the AI's own suggestions are (goal plans, step-by-step offers, details it chooses to remember).
+- Claude alone wrote #152 to #161, and nobody else has reviewed that code.
+
+**Next, in order**
+
+1. Dan says "Release". Reject the release run still waiting from 14 Dec first; a new one may queue behind it.
+2. [PHONE-CHECKLIST.md](PHONE-CHECKLIST.md) on the phone.
+3. Fix what that finds before adding anything new.
+
+Small things noted and left alone: Playbook rules and pinned memory have no Undo line; "Always use AI" sits oddly on the
+Routines page; first-run text still mentions a Gemini key.
+
+### What each stage did
 
 - **Stage 1, fix-up audit** (merged as #144, engine 0.17.89): a clean baseline before the big
   changes. Fixed the Voice engine dropdown that did nothing, made "Turn all off" hide extra screens at once, fixed
@@ -110,14 +132,17 @@ it describes.
     message or a restart needs a fresh look. Bots use `step_offer` to make, change, skip or dismiss, never to approve.
     New switch `offers.email` ("Step-by-step offers from email", off): new mail that asks something gets a card, at
     most 5 a day; the AI that prepares it has no tools and DanDroid checks the calendar itself.
-  - **Connected apps list** (branch `connected-apps`, engine 0.18.7): Settings → Connected apps shows each app and
+  - **Connected apps list** (merged as #161, engine 0.18.7): Settings → Connected apps shows each app and
     account, what it was used for in the last 7 days and by which bot, and Disconnect, which says what will stop and
     asks first (`engine/src/connected-apps.ts`). Uses are counts by the action's name, kept 8 days on the phone, never
     content (`engine/src/app-uses.ts`, recorded in `composio.ts` and `prowlarr.ts`). By chat: `connected_apps`; a
     disconnect only when he asks, with his OK every time. Bots can no longer remove a sign-in through Composio's own
     connection tool without asking. Disconnecting the calendar account events are saved to clears that choice.
     Code run in Composio's cloud workbench is listed as such, because DanDroid can't see which apps it used.
-  - Next: the Stage 6 wrap-up.
+- **Stage 6, wrap-up** (branch `wrap-up`, documents only): the phone checklist, this summary, and out-of-date lines
+  fixed in the release and build guides. Final check of engine 0.18.7: 711 tests run, 708 pass, 0 fail, 3 skipped, on
+  both Node 22 and Node 18.20.4 (what the phone and the release run use). Both type checks and the engine and screen
+  builds pass. Skipped: the website relay (2) and app signing (1), which need tools not installed here.
 
 ## Merged since 7 Dec 2026
 

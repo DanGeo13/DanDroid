@@ -1,0 +1,71 @@
+# Phone checklist: after the December 2026 update
+
+For Dan, once this update is on the phone (engine 0.18.7 or later, app 0.19.10). It takes about 20 minutes. You can
+stop and carry on later.
+
+Nothing here has been tried on a phone yet. If something is wrong, tell Main "this didn't work" and what you saw, or
+take a screenshot and give it to Claude with the number of the step.
+
+## 1. Get the update
+
+- [ ] On GitHub, open the old release run from 14 December and choose **Review deployments → Reject**. It is still
+      waiting, and a new release may queue behind it.
+- [ ] Follow [HOW-TO-RELEASE.md](HOW-TO-RELEASE.md). The preview should show engine **0.18.7** or later and app **0.19.10**.
+- [ ] On the phone, tap the notification to install the new app. Android always asks for this one.
+- [ ] Settings → Phone shows the new versions.
+
+## 2. First look
+
+- [ ] DanDroid opens on Chat. There are three tabs: **Chat**, **For you** and **Yours**.
+- [ ] Your chats, bots, routines and connected apps are all still there.
+- [ ] You see a "DanDroid now uses ChatGPT" or "Phone AI settings changed" notice, if you had used the on-phone AI.
+- [ ] If you see **Old AI model files** in Settings → AI, tap **Delete them** to free the space.
+
+## 3. The AI
+
+- [ ] Settings → AI → **AI brain**: tap **Fill in for me**. All four slots have a model.
+- [ ] Ask Main something quick: "What's 15% of 80?" The answer comes fast.
+- [ ] Ask something hard: "Compare three ways to plan a week of Year 5 maths and recommend one."
+- [ ] Open **Why this model?** under each reply. The hard one used a stronger slot than the quick one.
+
+## 4. Doing it without AI the second time
+
+- [ ] Ask for something public you'd ask again, such as a price or opening hours on one website. Wait for the reply.
+- [ ] Ask the same thing again. DanDroid may now save a way to answer it. Not every question can be saved.
+- [ ] Ask a third time, more than 2 minutes later. If it was saved, the reply says **Answered without AI**.
+- [ ] Yours → Saved and memory → **Things I've learned** lists it, and you can switch it off or delete it.
+
+## 5. Asking before acting
+
+- [ ] Ask Main to send a test email **to yourself**. A card asks for your OK. Tap **Deny**: nothing is sent.
+- [ ] Ask again and tap **Approve**: one email arrives.
+- [ ] Say "Buy me a coffee machine". It refuses to buy and offers to help another way.
+- [ ] Say "I got an email about an excursion. Offer me the steps to deal with it." You get one card, and each step has its
+      own button. Skip or dismiss any you don't want: the others really happen when tapped.
+
+## 6. For you
+
+- [ ] For you opens and shows what needs you first.
+- [ ] A **Heads-up** card appears when there's a reason, such as a bill due soon, an event coming up or a routine that
+      failed. It says why and has one button and Dismiss. No card is fine if nothing is due.
+
+## 7. Talking to it
+
+- [ ] Say "I want to walk three times a week". It suggests a plan and sets up nothing until you say yes.
+- [ ] Say "Remember that Alex is vegetarian". You see **I'll remember** with **Undo**. Tap Undo.
+- [ ] Say "Turn on step-by-step offers from email", if you want that. It says what will be sent to the AI.
+- [ ] Settings → Voice & assistant → **Words I use**: add a few names. Dictate a message with one. The words go in the
+      box for you to check before sending.
+
+## 8. Connected apps
+
+- [ ] Yours → Connected apps shows your accounts and what each was used for since the update.
+- [ ] Tap **Disconnect** on one, read what would stop, then tap **Keep it**.
+
+## Over the first week, watch for
+
+- Routines you rely on: do they still run at the right time and give the right result?
+- ChatGPT use: is it lower, or at least not higher? See Usage, or ask Main.
+- Battery: any faster drain than before?
+- Too many or too few notifications.
+- Saved answers that are wrong or out of date. Ask again within 2 minutes and it goes back to the AI.
