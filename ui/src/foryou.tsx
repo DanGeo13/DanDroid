@@ -8,7 +8,7 @@ import { feature, forYouItems, parseLink, type Feature, type NavContext, type Ro
 import { PlanRows, todayDate, upcomingPlans, useDay, useRoute } from "./payday.tsx";
 
 type Preview<T> = { count: number; items: T[] };
-type Head = { id: string; title: string; detail: string; why: string; source: string; at: string; action: { label: string; link?: string; botId?: string }; alertIds: string[] };
+type Head = { id: string; title: string; detail: string; why: string; remembered?: { text: string; from: string }; source: string; at: string; action: { label: string; link?: string; botId?: string }; alertIds: string[] };
 type Feed = {
   replies: Preview<{ id: string; sender: string; app: string; text: string }> | null;
   tasks: Preview<{ id: string; title: string }> | null;
@@ -58,6 +58,7 @@ function HeadCard({ head: h, go, done }: { head: Head; go: Go; done: Retry }) {
     <strong id={`head-${h.id}`}>{h.title}</strong>
     {h.detail && <p>{h.detail}</p>}
     <p>Why: {h.why}</p>
+    {h.remembered && <p>I remembered: {h.remembered.text}<br /><small>{h.remembered.from}</small></p>}
     <small>{h.source} · {ago(h.at)}</small>
     <div class="head-actions">
       <button class="btn small" onClick={() => {

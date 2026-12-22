@@ -88,14 +88,22 @@ it describes.
     the brief, journeys, weather, calls and voice, can now be changed by asking any bot (`self-settings.ts`). Only
     Dan's own message can change settings or goals: a routine or automatic run is refused. Also fixed a call test
     that failed now and then on a busy computer.
-  - **Learning from Duet and Dots as well as Muse** (branch `assistant-watch`, engine 0.18.4): the daily look at what
+  - **Learning from Duet and Dots as well as Muse** (merged as #158, engine 0.18.4): the daily look at what
     Muse does for Dan now covers Claude Duet (its own app) and OpenAI's Dots (in the ChatGPT app; its messages about
     chats, coding and the account are ignored). `engine/src/assistants.ts` says which notification is whose and adds
     those apps to the ones the phone reads once each has sent a notification; one he takes off stays off. Safe kinds
     become read-only routines with Undo, anything that would act becomes a card, and each names who it was learned
     from. Improver looks once at each assistant's notifications for wording, timing and tact. Each can be switched off
     by asking or in Settings → Phone. The app names are from public reporting, not checked on his phone.
-  - Next: "I'll remember", step-by-step offers and one Connected apps list.
+  - **"I'll remember: …" with Undo** (branch `ill-remember`, engine 0.18.5): whenever a bot saves a detail (a note or a
+    fact) its chat shows the line with an Undo (`engine/src/remembered.ts`). Memory has "Remembered lately", saying when,
+    by which bot and after what he said. "Forget that…" works by asking, in his own chats only; if several match, the
+    bot asks which. An undone detail isn't saved back until he says it again. Notes and facts that look like passwords,
+    codes or card numbers are refused. Bots are told to say where a remembered detail came from when a suggestion
+    uses it, facts now reach their instructions (at most 1,500 characters), and a Heads-up card naming someone shows
+    what was remembered about them. The Memory screen is now always listed under Yours (it was behind `ui.nebula`).
+    Playbook rules and the optional pinned memory have no Undo line yet.
+  - Next: step-by-step offers and one Connected apps list.
 
 ## Merged since 7 Dec 2026
 

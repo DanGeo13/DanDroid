@@ -1,4 +1,4 @@
-import { appendMemory } from "../memory.ts";
+import { remember } from "../remembered.ts";
 import { addLink, setKind, KINDS, type Kind } from "./layers.ts";
 import { coreSections } from "./core.ts";
 import { deep, recall } from "./recall.ts";
@@ -43,7 +43,8 @@ export async function handleMemoryMcp(body: any): Promise<{ status: number; body
           case "memory_save": {
             const note = String(a.note ?? "").trim();
             if (!note) return err("A note is needed.");
-            appendMemory("about-me", note);
+            const r = remember({ text: note, where: "me", via: "an app on a paired device" });
+            if (r.status === "refused") return err(r.reason);
             if (a.kind) setKind("me", note, a.kind as Kind);
             return text("Saved.");
           }

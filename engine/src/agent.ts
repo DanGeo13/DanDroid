@@ -6,6 +6,7 @@ import { speechPrefs } from "./settings.ts";
 import { addMessage, getBot, history, messages, patchMessage, setHistory, updateBot, type Bot, type ChatMessage } from "./bots.ts";
 import { emit } from "./events.ts";
 import { checkMessage } from "./conversation-notes.ts";
+import { HOW_TO_REMEMBER } from "./remembered.ts";
 import { provider, renamedProvider, settings, updateSettings, type ProviderConfig } from "./settings.ts";
 import { getSecret, hasSecret } from "./secrets.ts";
 import { allFailedMessage, classifyFailure, fallbackOrder, runChain, switchNote, type Failure, type ProviderReport } from "./fallback.ts";
@@ -181,6 +182,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
     speechPrefs().humanStyle ? HUMAN_STYLE : "Reply in plain, friendly language. Keep answers short unless asked for detail.",
     describeSkills(bot.skills),
     SELF_SERVICE,
+    HOW_TO_REMEMBER,
     memoryContext(bot.id),
     goalsContext(),
     playbookContext(bot),

@@ -66,6 +66,8 @@ export interface ChatMessage {
   attachments?: Attachment[];
   /** A card shown in the chat (e.g. a Reply Desk message with its draft), the same in any bot's chat. */
   card?: { kind: "reply"; id: string };
+  /** This line says "I'll remember: …" about a saved detail (remembered.ts), with Undo. */
+  remembered?: { id: string; undone?: true };
   /** Decision model suggestion on your own message (switch decisions.conversations): save as a loose end / memory. */
   noted?: { kind: "loose-end" | "remember"; status: "suggested" | "saved" | "dismissed" };
 }

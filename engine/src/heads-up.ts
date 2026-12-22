@@ -2,6 +2,7 @@ import { listAlerts, type Alert } from "./notify.ts";
 import { getItem, listItems } from "./reply-desk.ts";
 import { outstandingExpense } from "./payday.ts";
 import { failStreak, getRoutine } from "./routines.ts";
+import { detailFor } from "./remembered.ts";
 import { clip } from "./util.ts";
 
 /**
@@ -16,6 +17,8 @@ export interface HeadsUp {
   detail: string;
   /** Why it is shown, in one short sentence. */
   why: string;
+  /** Something remembered about a person this mentions, and where that came from. */
+  remembered?: { text: string; from: string };
   source: string;
   at: string;
   action: { label: string; link?: string; botId?: string };
@@ -122,5 +125,8 @@ export function headsUps(at = Date.now()): HeadsUp[] {
       rank: rule.rank + (a.until ? Math.max(0, 20 - (ends - at) / 360_000) : 0),
     });
   }
-  return [...cards.values()].sort((x, y) => y.rank - x.rank || y.at.localeCompare(x.at)).map(({ rank: _r, ...card }) => card);
+  return [...cards.values()].sort((x, y) => y.rank - x.rank || y.at.localeCompare(x.at)).map(({ rank: _r, ...card }) => {
+    const remembered = detailFor(`${card.title}\n${card.detail}`);
+    return { ...card, ...(remembered ? { remembered } : {}) };
+  });
 }

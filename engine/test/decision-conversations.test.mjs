@@ -53,6 +53,13 @@ test("on: a promise becomes a loose-end suggestion; only the message is passed; 
   // Saving twice doesn't duplicate; the same message again isn't checked.
   m.answerNote(bot.id, msg.id, "save");
   assert.equal(m.readMemory("about-me").split("plumber").length - 1, 1);
+  // Undo takes it out again, wherever it is tapped; saying it again and saving works.
+  assert.deepEqual(m.answerNote(bot.id, msg.id, "undo"), { kind: "loose-end", status: "dismissed" });
+  assert.doesNotMatch(m.readMemory("about-me"), /plumber/);
+  const again = say("I'll call the plumber on Friday morning");
+  await m.checkMessage(bot.id, again);
+  m.answerNote(bot.id, again.id, "save");
+  assert.match(m.readMemory("about-me"), /plumber/);
   const n = asked.length;
   assert.equal(await m.checkMessage(bot.id, say("I'll call the plumber on Friday morning")), null);
   assert.equal(asked.length, n);

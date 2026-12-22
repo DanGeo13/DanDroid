@@ -13,7 +13,8 @@ import { bridge, bridgeAvailable } from "../bridge.ts";
 import { webFetch, webSearch, tailnetFetch } from "./web.ts";
 import { notifyUser } from "../notify.ts";
 import { askQuestion } from "../approvals.ts";
-import { appendMemory, readMemory } from "../memory.ts";
+import { readMemory } from "../memory.ts";
+import { factsContext, forgetDetail, remember, type Saved } from "../remembered.ts";
 import { feature } from "../features.ts";
 import * as features from "../features.ts";
 import { coreBlock, updateCore, SECTIONS, type Section } from "../memory-layers/core.ts";
@@ -322,9 +323,9 @@ const builtins: Tool[] = [
     group: "core",
     spec: { name: "memory_save", description: "Remember a lasting fact or preference. scope 'me' = about the person (shared by all bots), 'bot' = only you.", inputSchema: obj({ note: str("What to remember"), scope: { type: "string", enum: ["me", "bot"] } }, ["note"]) },
     run: async (c, i) => {
-      appendMemory(i.scope === "bot" ? c.bot.id : "about-me", i.note);
-      if (i.kind && feature("memory.eidetic")) setKind(i.scope === "bot" ? c.bot.id : "me", String(i.note).replace(/\n+/g, " "), i.kind as Kind);
-      return "Saved.";
+      const r = remember({ text: String(i.note ?? ""), where: i.scope === "bot" ? "bot" : "me", botId: c.bot.id });
+      if (r.status === "saved" && i.kind && feature("memory.eidetic")) setKind(i.scope === "bot" ? c.bot.id : "me", r.text, i.kind as Kind);
+      return savedReply(r);
     },
   },
   {
@@ -421,7 +422,7 @@ function searchSettings(word: string) {
   return hits.length ? hits : all;
 }
 
-const changesByRequestOnly = (name: string, i: any) => (name === "settings_change" && i?.action === "set") || (name === "my_goals" && i?.action !== "list");
+const changesByRequestOnly = (name: string, i: any) => name === "forget_memory" || (name === "settings_change" && i?.action === "set") || (name === "my_goals" && i?.action !== "list");
 /** Is this bot answering something the person typed or said? (No task at all: a direct call, e.g. from their own paired device.) */
 function fromPerson(botId: string) {
   if (currentRunTags(botId).some((t) => t.startsWith("run_"))) return false;
@@ -732,6 +733,8 @@ export function describeSkills(names: string[]): string {
   return `\n\n# Skills\nOpen a skill with skill_read before a task it covers:\n${skills.map((s) => `- ${s.name}: ${s.description}`).join("\n")}`;
 }
 
+const savedReply = (r: Saved): ToolResult => (r.status === "refused" ? { text: r.reason, isError: true } : { text: r.status === "already" ? "Already saved." : `Saved. The person sees "I'll remember" with Undo in this chat.${r.factId ? ` [id ${r.factId}]` : ""}` });
+
 export function memoryContext(botId: string): string {
   // Layered memory: only the capped core block (max 500 tokens, pinned sections included) goes with each message.
   if (feature("memory.eidetic")) return coreBlock(botId).text;
@@ -739,7 +742,7 @@ export function memoryContext(botId: string): string {
   const pinned = feature("memory.lettaCoreBlock") ? coreBlock(botId).text : "";
   const me = readMemory("about-me").slice(-6000);
   const mine = readMemory(botId).slice(-4000);
-  return `${pinned}${me ? `\n\n# What you know about the person\n${me}` : ""}${mine ? `\n\n# Your own notes\n${mine}` : ""}`;
+  return `${pinned}${factsContext()}${me ? `\n\n# What you know about the person\n${me}` : ""}${mine ? `\n\n# Your own notes\n${mine}` : ""}`;
 }
 
 export type { Tool };
@@ -944,10 +947,9 @@ function workflowTools(): Tool[] {
     {
       group: "core",
       spec: { name: "remember_fact", description: "Save a short fact the person mentioned once, for later (\"Sam is vegetarian\", \"I shop at Woolworths Parramatta\"). Category is one word: diet, friends, stores, preferences, family, work, travel…", inputSchema: obj({ category: str("One word"), text: str("The fact, short") }, ["category", "text"]) },
-      run: async (_c, i) => {
-        const { addFact } = await import("../workflow/facts.ts");
-        const f = addFact(String(i.category ?? ""), String(i.text ?? ""));
-        return `Remembered (${f.category}): ${f.text} [id ${f.id}]`;
+      run: async (c, i) => {
+        const r = remember({ text: String(i.text ?? ""), where: "fact", category: String(i.category ?? ""), botId: c.bot.id });
+        return savedReply(r);
       },
     },
     {
@@ -960,8 +962,13 @@ function workflowTools(): Tool[] {
     },
     {
       group: "core",
-      spec: { name: "forget_memory", description: "Forget one saved fact or summary by its id (from memory_search), when the person asks to forget it.", inputSchema: obj({ id: str("Fact or summary id") }, ["id"]) },
-      run: async (_c, i) => {
+      spec: { name: "forget_memory", description: "Forget something saved, when the person asks to (\"forget that\", \"forget that Kim is vegetarian\"). Give what (\"last\" = the detail saved last in this chat, or its words), or the id from memory_search.", inputSchema: obj({ what: str("\"last\", or the words of the detail"), id: str("Fact or summary id") }) },
+      run: async (c, i) => {
+        if (i.what) {
+          const r = forgetDetail(c.bot.id, String(i.what));
+          if (r.forgot) return `Forgotten: ${r.forgot}`;
+          return { text: r.choices ? `Nothing was forgotten: several match. Ask which one, then call again with its exact words:\n${r.choices.map((t) => `- ${t}`).join("\n")}` : "Nothing saved matches that.", isError: true };
+        }
         const { forget } = await import("../workflow/facts.ts");
         return forget(String(i.id ?? "")) ? "Forgotten." : { text: "Nothing with that id.", isError: true };
       },
@@ -1954,7 +1961,7 @@ export async function gate(bot: Bot, tool: Tool, input: any, signal?: AbortSigna
   // DanDroid admin tools: Improver has admin rights and isn't asked (other tools still follow its approval setting).
   // His goals and settings change only because he said so: never from a routine or an automatic run, which may be
   // working on text from an email or a web page.
-  if (changesByRequestOnly(tool.spec.name, input) && !fromPerson(bot.id)) return { allow: false, reason: "Settings and goals only change when the person asks for it themselves in a chat or call. Tell them what you suggest instead." };
+  if (changesByRequestOnly(tool.spec.name, input) && !fromPerson(bot.id)) return { allow: false, reason: "Settings, goals and saved details only change when the person asks for it themselves in a chat or call. Tell them what you suggest instead." };
   if (tool.admin && improve.isImprover(bot.id)) return { allow: true };
   let reason = tool.risk?.(input) ?? null;
   if (tool.spec.name === "bot_edit") {

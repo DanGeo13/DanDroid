@@ -22,12 +22,25 @@ export function Avatar({ bot, size = 3, live = false }: { bot: Pick<Bot, "name">
   );
 }
 
+/** "I'll remember: …", with Undo. */
+function RememberedRow({ m }: { m: Msg }) {
+  const [state, setState] = useState<"" | "busy" | "failed">("");
+  const undo = async () => {
+    setState("busy");
+    try { await api(`remembered/${m.remembered!.id}/undo`, { method: "POST" }); setState(""); } catch { setState("failed"); }
+  };
+  return <div class="note remembered">
+    <span>{m.text}{m.source && !m.remembered!.undone ? ` (from ${m.source})` : ""}</span>
+    {!m.remembered!.undone && <button class="btn secondary small" disabled={state === "busy"} onClick={undo} aria-label={`Undo: ${m.text}`}>{state === "failed" ? "Try again" : "Undo"}</button>}
+  </div>;
+}
+
 /** A suggestion under your own message: save it as a loose end or to memory, or hide it. */
 function NotedRow({ botId, m }: { botId: string; m: Msg }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const n = m.noted!;
-  const act = async (action: "save" | "dismiss") => {
+  const act = async (action: "save" | "dismiss" | "undo") => {
     setBusy(true);
     setErr("");
     try {
@@ -37,7 +50,7 @@ function NotedRow({ botId, m }: { botId: string; m: Msg }) {
     }
     setBusy(false);
   };
-  if (n.status === "saved") return <div class="noted muted">✓ Saved to memory{n.kind === "loose-end" ? " as a loose end" : ""}</div>;
+  if (n.status === "saved") return <div class="noted muted">✓ I'll remember this{n.kind === "loose-end" ? " as a loose end" : ""} <button class="btn secondary small" style={{ minHeight: 48 }} disabled={busy} onClick={() => act("undo")} aria-label="Undo: don't remember this">Undo</button>{err ? <div class="help">{err}</div> : null}</div>;
   return (
     <div class="noted">
       <span class="muted">{n.kind === "loose-end" ? "📌 Sounds like something you plan to do" : "💡 Might be worth remembering"}</span>{" "}
@@ -362,6 +375,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
           // Tool work inside a request with live activity is shown there (with its source), not twice.
           if (m.role === "tool") return covered(m.at) ? sep : [sep, <ToolLine m={m} key={m.id} />];
           if (m.role === "note" && m.card?.kind === "reply") return [sep, <ReplyCard id={m.card.id} key={m.id} openBot={openBot} />];
+          if (m.role === "note" && m.remembered) return [sep, <RememberedRow m={m} key={m.id} />];
           if (m.role === "note")
             return [
               sep,
