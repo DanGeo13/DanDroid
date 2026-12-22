@@ -1,3 +1,4 @@
+import { blocked } from "../never.ts";
 import { isWriteAction } from "../write-actions.ts";
 import * as audio from "../audio-overview.ts";
 import * as vc from "../voice-check.ts";
@@ -140,6 +141,8 @@ const builtins: Tool[] = [
     spec: { name: "browser_click", description: "Click an element by CSS selector, or by its visible text.", inputSchema: obj({ tab: str("Tab id"), selector: str("CSS selector"), text: str("Visible text of the element") }, ["tab"]) },
     risk: (i) => `Click ${i.text ? `"${i.text}"` : i.selector} in the background browser`,
     run: async (_c, i) => {
+      const denied = await blocked("browser_click", i);
+      if (denied) throw new Error(denied);
       browserNeeded();
       const r = await bridge("/browser/click", i, 60_000);
       return `${r.result}\nurl=${r.url}\n\n${r.text ?? ""}`;
@@ -150,6 +153,8 @@ const builtins: Tool[] = [
     spec: { name: "browser_type", description: "Type into an input (CSS selector). submit=true presses Enter / submits the form.", inputSchema: obj({ tab: str("Tab id"), selector: str("CSS selector of the input"), text: str("Text to type"), submit: { type: "boolean" } }, ["tab", "selector", "text"]) },
     risk: (i) => (i.submit ? `Type and submit "${String(i.text).slice(0, 80)}"` : null),
     run: async (_c, i) => {
+      const denied = await blocked("browser_type", i);
+      if (denied) throw new Error(denied);
       browserNeeded();
       const r = await bridge("/browser/type", i, 60_000);
       return `${r.result}\nurl=${r.url}\n\n${r.text ?? ""}`;
@@ -185,6 +190,8 @@ const builtins: Tool[] = [
     group: "browser",
     spec: { name: "browser_ask_login", description: "When a site needs you (the person) to sign in, show them the page so they can log in themselves. Their login is then remembered for the background browser.", inputSchema: obj({ url: str("Sign-in page"), reason: str("Why") }, ["url"]) },
     run: async (c, i) => {
+      const denied = await blocked("browser_ask_login", i);
+      if (denied) throw new Error(denied);
       browserNeeded();
       await bridge("/login/show", { url: i.url, reason: i.reason, bot: c.bot.name });
       return "The sign-in page is now showing for the person. Ask them to tell you when they've finished, then continue.";
@@ -1828,6 +1835,8 @@ export function permissionFor(tool: Tool, input: any): { key: string; label: str
  * ChatGPT through the MCP server.
  */
 export async function gate(bot: Bot, tool: Tool, input: any, signal?: AbortSignal): Promise<{ allow: boolean; reason?: string; concern?: string }> {
+  const denied = await blocked(tool.spec.name, input);
+  if (denied) return { allow: false, reason: denied };
   // Routines with a research cutoff (the weekly audit): research tools stop when it passes.
   if (audit.RESEARCH_TOOLS.test(tool.spec.name)) {
     const run = getRun(currentRunTags(bot.id).find((t) => t.startsWith("run_")) ?? "");

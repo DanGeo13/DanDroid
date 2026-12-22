@@ -1,3 +1,4 @@
+import { enforce } from "./never.ts";
 import { JUDGEMENT } from "./task-code/judgement.ts";
 import { scriptState } from "./task-code/state.ts";
 import vm from "node:vm";
@@ -53,6 +54,7 @@ type Helper = (...args: any[]) => unknown;
 
 /** Runs `code` (the body of an async function) with only `helpers`. Resolves to its result text; throws a short, plain reason. */
 export async function runSandboxed(code: string, helpers: Record<string, Helper>, limitMs = SCRIPT_TIME_LIMIT_MS, signal?: AbortSignal): Promise<string> {
+  enforce("script", code);
   const deadline = Date.now() + limitMs;
   const timeoutMsg = `ran longer than ${Math.round(limitMs / 1000)} seconds`;
   let pending = 0;

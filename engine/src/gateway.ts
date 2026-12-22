@@ -1,3 +1,4 @@
+import { blocked } from "./never.ts";
 /**
  * The tool gateway: ONE tool (dandroid_gateway) instead of a hundred tool definitions in the AI's context.
  *
@@ -334,6 +335,8 @@ export async function execOne(ctx: GatewayCtx, name: string, input: unknown): Pr
   }
   const v = validate(e, input);
   if (!v.ok) return { text: v.error, isError: true };
+  const denied = await blocked(name, v.args);
+  if (denied) return { text: denied, isError: true };
   const key = e.writes ? `${ctx.botId}|${name}|${hashOf(v.args)}` : "";
   const prev = key ? recentWrites.get(key) : undefined;
   if (prev && Date.now() - prev.at < DEDUPE_MS) return { text: `Already done ${Math.round((Date.now() - prev.at) / 1000)} s ago with the same details, so not repeated. Result then: ${clip(prev.text, 300)}`, skipped: true };

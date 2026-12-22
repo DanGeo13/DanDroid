@@ -223,17 +223,17 @@ async function runSteps(run: Run, steps: StepDef[], name: string) {
       if (step.tool === "sendEmail") editDraft(String(input.draftId ?? ""), edits);
       else input = { ...input, ...Object.fromEntries(Object.entries(edits).filter(([k]) => EDITABLE[step.tool]?.includes(k))) };
     }
+    const d = decide(step.tool, input, step);
+    if (d.action === "deny") {
+      audit({ ...base, input, output: { blocked: d.reason }, approvedBy: "blocked" });
+      return finish(run, "failed", name, d.reason);
+    }
     let out: unknown;
     if (run.answers[step.id] !== undefined) {
       // The step paused for the person; carry on with their answer.
       const t = TOOLS[step.tool];
       out = t.afterConfirm ? await t.afterConfirm(input, run.answers[step.id], ctx) : { answer: run.answers[step.id] };
     } else {
-      const d = decide(step.tool, input, step);
-      if (d.action === "deny") {
-        audit({ ...base, input, output: { blocked: d.reason }, approvedBy: "blocked" });
-        return finish(run, "failed", name, d.reason);
-      }
       // Guard rails: consent, daily limit, quiet hours (only for automatic runs, only when switched on).
       const kind = KIND_OF[step.tool];
       let mustAsk = d.action === "ask" || Boolean(run.supervised && kind);

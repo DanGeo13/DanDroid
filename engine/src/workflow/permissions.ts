@@ -1,3 +1,4 @@
+import { neverReason, skipped } from "../never.ts";
 /**
  * The guard (no AI): every tool has a fixed permission level. The runner asks this file, and only this
  * file, whether a step may run by itself, needs the person's tap, or is never allowed.
@@ -10,7 +11,7 @@ export interface Permission {
   autoApprove: boolean;
   /** The workflow's `permissions` must include this key for the tool to be used. */
   scope: string;
-  /** Purchases: the largest amount allowed. 0 = never. */
+  /** Kept for existing workflows. Purchases are always denied. */
   maxAmount?: number;
   /** A person must confirm in DanDroid AND in Android's own prompt (sign-in). */
   requiresUserConfirm?: boolean;
@@ -48,12 +49,10 @@ export type Decision = { action: "run" } | { action: "ask"; reason: string } | {
 
 /** What the guard says about one step. `approvedAlready` = the person tapped Approve for this step of this run. */
 export function decide(tool: string, inputs: Record<string, unknown>, step: { needsApproval?: boolean }): Decision {
+  const reason = neverReason(tool, inputs);
+  if (reason) return { action: "deny", reason: skipped(reason) };
   const p = PERMISSIONS[tool];
   if (!p) return { action: "deny", reason: `"${tool}" isn't an allowed tool.` };
-  if (tool === "purchase") {
-    const amount = Number(inputs.amount ?? 0);
-    if (!(amount <= (p.maxAmount ?? 0)) || (p.maxAmount ?? 0) === 0) return { action: "deny", reason: "Purchases are blocked (limit $0)." };
-  }
   if (!p.autoApprove || p.requiresUserConfirm || step.needsApproval) return { action: "ask", reason: `${tool} is ${p.risk} risk` };
   return { action: "run" };
 }

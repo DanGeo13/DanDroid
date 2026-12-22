@@ -1,3 +1,4 @@
+import { blocked } from "./never.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getBot } from "./bots.ts";
@@ -75,12 +76,18 @@ export async function handleMcp(botId: string, req: IncomingMessage, res: Server
       const { name, arguments: args } = body.params ?? {};
       if (name === "approval_prompt") {
         const toolName = String(args?.tool_name ?? "");
+        const denied = await blocked(toolName, args?.input);
+        if (denied) return reply({ content: [{ type: "text", text: JSON.stringify({ behavior: "deny", message: denied }) }] });
         // DanDroid's own tools are gated when they run (reading never asks); read-only tools are fine.
         if (cliPermission(toolName) === "allow") return reply({ content: [{ type: "text", text: JSON.stringify({ behavior: "allow", updatedInput: args?.input ?? {} }) }] });
         const label = toolName === "Bash" ? "running commands" : /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(toolName) ? "changing files in its work folder" : `using ${toolName}`;
         const r = await requestApproval(bot.id, `cli:${toolName}`, `${bot.name} wants to use ${toolName}`, clip(JSON.stringify(args?.input ?? {}, null, 1), 1200), signal, label);
         const decision = r.allow ? { behavior: "allow", updatedInput: args?.input ?? {} } : { behavior: "deny", message: "The person declined." };
         return reply({ content: [{ type: "text", text: JSON.stringify(decision) }] });
+      }
+      if (typeof name === "string" && name.startsWith("composio__")) {
+        const denied = await blocked(name, args);
+        if (denied) return reply({ content: [{ type: "text", text: denied }], isError: true });
       }
       const tool = (await toolsFor(bot)).find((t) => t.spec.name === name);
       if (!tool) return fail(`No tool ${name}`);

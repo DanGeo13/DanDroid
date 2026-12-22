@@ -39,10 +39,15 @@ it describes.
   a real model and made-up web pages, 8 of 9 suitable requests were learned and 13 follow-up checks gave no wrong
   answer; real pages will be harder. Calendar answers are not reused between requests. Desktop tests: 628, 625 pass, 0 fail, 3 skipped.
   Not tested on the phone.
-- **Safety fix** (branch `chatgpt-program-env`, engine 0.17.94): the ChatGPT program no longer receives DanDroid's own
+- **Safety fix** (merged as #148, engine 0.17.94): the ChatGPT program no longer receives DanDroid's own
   access tokens or other `MAUSDROID_*` settings; only the one-run token it needs in a chat. Prowlarr uses the same
   filter (`engine/src/child-env.ts`). Desktop tests: 628, 625 pass, 0 fail, 3 skipped. Not tested on the phone.
-- Next: Stage 5, assistant support (started; one PR per part).
+- **Stage 5, assistant support** (one PR per part):
+  - **Never, even with your OK** (branch `never-list`, engine 0.17.95): moving money, trading, buying and driving Meta
+    accounts are refused in plain code (`engine/src/never.ts`), before any approval, "always allow" or admin right, and
+    again where the action would run. Reading and drafting still work. In the background browser it reads the page to see
+    what a click would press; no list can know every pay button on every site. Desktop tests: 643 run, 640 pass, 3 skipped. Not tested on the phone.
+  - Next: three tabs (Chat, For you, Yours), which Dan asked for on 22 Dec, then the other parts.
 
 ## Merged since 7 Dec 2026
 
