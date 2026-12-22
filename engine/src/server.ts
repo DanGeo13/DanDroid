@@ -5,6 +5,7 @@ import path from "node:path";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { config } from "./config.ts";
+import { oldModelFiles, deleteOldModelFiles } from "./old-models.ts";
 import * as bots from "./bots.ts";
 import { clearMarks } from "./shared-context.ts";
 import { busyBots, isBusy, sendToBot, stopBot } from "./agent.ts";
@@ -342,6 +343,8 @@ route("POST", "/api/alerts/read", (req) => (markAlertsRead(req.body?.ids), json(
 route("POST", "/api/alerts/clear", (req) => json({ cleared: clearAlerts(req.body?.tier) }));
 
 // Settings
+route("GET", "/api/old-models", () => json(oldModelFiles()));
+route("POST", "/api/old-models/delete", () => json(deleteOldModelFiles()));
 route("GET", "/api/settings", () => json(publicSettings()));
 route("PUT", "/api/settings/general", (req) => {
   const b = req.body ?? {};

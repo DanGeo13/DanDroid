@@ -1,6 +1,7 @@
 import { lazyScreen } from "./lazy.tsx";
 import { groupFeatures, shown } from "./feature-groups.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { fileSize } from "./files.ts";
 import { api } from "./api.ts";
 import type { Bot, Provider } from "./types.ts";
 import { IconBack, IconRing, IconSpark } from "./icons.tsx";
@@ -473,6 +474,43 @@ function SubscriptionCard({ sub, p, isDefault, reload }: { sub: any; p: Provider
   );
 }
 
+function OldModelFiles() {
+  const [bytes, setBytes] = useState(0);
+  const [busy, setBusy] = useState(false);
+  async function refresh() {
+    try {
+      setBytes((await api<{ bytes: number }>("old-models")).bytes);
+    } catch {
+      setBytes(0);
+      toast("Couldn’t check the old AI model files. Reopen Settings to try again.");
+    }
+  }
+  useEffect(() => { void refresh(); }, []);
+  if (bytes <= 0) return null;
+  const size = fileSize(bytes);
+  async function remove() {
+    if (!confirm(`Delete the old AI model files (${size})? This can't be undone.`)) return;
+    setBusy(true);
+    try {
+      const { freedBytes } = await api<{ freedBytes: number }>("old-models/delete", { method: "POST" });
+      setBytes(0);
+      toast(`Deleted. Freed ${freedBytes ? fileSize(freedBytes) : "0 KB"}.`);
+    } catch {
+      toast("Couldn’t finish deleting the old AI model files. Please try again.");
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div class="section">
+      <h2>Old AI model files</h2>
+      <p class="help">The on-phone AI was removed. Its files still use {size} on this phone.</p>
+      <button class="btn danger" disabled={busy} onClick={remove}>{busy ? "Deleting…" : "Delete them"}</button>
+    </div>
+  );
+}
+
 function AiTab({ bots }: { bots: Bot[] }) {
   const [s, reload] = useLoad<any>("settings");
   const [subs, reloadSubs] = useLoad<any[]>("subs");
@@ -511,6 +549,7 @@ function AiTab({ bots }: { bots: Bot[] }) {
       <FallbackOrder s={s} bots={bots} reload={reload} />
       <SmartModels providers={s.providers} />
       <TokenSavings />
+      <OldModelFiles />
     </>
   );
 }
