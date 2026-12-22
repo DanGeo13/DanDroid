@@ -5,12 +5,12 @@ it describes.
 
 ## In progress: the OpenAI pass (six stages, one PR each)
 
-- **Stage 1, fix-up audit** (branch `stage-1-fixup-audit`, engine 0.17.89): a clean baseline before the big
+- **Stage 1, fix-up audit** (merged as #144, engine 0.17.89): a clean baseline before the big
   changes. Fixed the Voice engine dropdown that did nothing, made "Turn all off" hide extra screens at once, fixed
   messages that named the wrong Settings path, removed 14 feature entries that could never be turned on, removed
   unused code, and made deleting a bot also clear its chat-sync marks. Report: [AUDIT-2026-12-21.md](AUDIT-2026-12-21.md).
   Desktop tests: 536, 533 pass, 0 fail, 3 skipped. Not tested on the phone.
-- **Stage 2, remove the on-phone AI** (branch `stage-2-remove-local-llms`, engine 0.17.90, app 0.19.9): every
+- **Stage 2, remove the on-phone AI** (merged as #145, engine 0.17.90, app 0.19.9): every
   on-phone language model is gone. Removed the phone model and its runner (`LocalModel.kt`, llama.cpp), the
   specialists team, the model wizard and benchmarks, phone-model-first, Local AI only, the gateway's "local" mode and
   the "local" provider preset. A one-time start-up move (`engine/src/migrate-local-ai.ts`) switches bots that used the
@@ -19,7 +19,17 @@ it describes.
   `engine/src/workflow/review-prefs.ts`. Also fixed a chat-sync race: a note that arrived while a reply was finishing
   never reached the AI. On-phone speech and voices stay. Desktop tests: 515, 512 pass, 0 fail, 3 skipped. The app
   (APK) was not built here (no Android SDK). Not tested on the phone.
-- Next: Stage 3 (waits for Dan's go-ahead).
+- **Stage 3, smart model choice** (branch `stage-3-smart-model-choice`, engine 0.17.91): each request from a bot
+  set to Smart gets a slot (Quick, Everyday, Hard or Deep) picked by plain code in well under 5 ms
+  (`engine/src/routing/`). Quick is a strict allow-list; everything else starts at Everyday, with floors for
+  troubleshooting and research. Voice calls and the assistant pop-up step down a tier, and background work steps down
+  near the ChatGPT usage limit. The models come from the ChatGPT program's own list (cached a day), never hard-coded.
+  New page Settings → AI brain: four slots, Fill in for me (from the list's own descriptions), recent choices. An answer
+  that fails plain-code checks gets one retry a tier up, never after an action. Each reply has "Why this model?".
+  Also: a Settings button deletes the old on-phone AI model files (asks first), and the old Smart models box loads
+  again (its route was shadowed). Golden set 136/136; private unseen requests about 85%, mostly erring high.
+  Desktop tests: 541, 538 pass, 0 fail, 3 skipped. Not tested on the phone.
+- Next: Stage 4 (waits for Dan's go-ahead).
 
 ## Merged since 7 Dec 2026
 

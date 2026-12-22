@@ -23,7 +23,7 @@ const api = { id: "openrouter", kind: "openai", defaultModel: "some/model" };
 const eff = (text, ctx) => r.pickModel(chatgpt, text, ctx).effort;
 
 test("smart models: ChatGPT thinks low, medium or high by request size (its default model, no names guessed)", () => {
-  assert.deepEqual(r.pickModel(chatgpt, "thanks!"), { model: "default", tier: "light", reason: "quick request", effort: "low" });
+  assert.deepEqual(r.pickModel(chatgpt, "thanks!"), { model: "default", tier: "quick", score: 5, escalateTo: "everyday", reason: "quick request", effort: "low" });
   assert.equal(eff("remind me to call mum at 5"), "low");
   assert.equal(eff("Can you look through my emails from this week and tell me which parents I still need to reply to, and draft short replies?"), "medium");
   const heavy = r.pickModel(chatgpt, "Write a script that imports the Frollo CSV and fix the bug in the date parsing");
@@ -46,13 +46,13 @@ test("smart models: routines that worked before think less; a failed repeat step
   assert.equal(broke.effort, "high", "standard steps up to heavy after a failure");
   assert.match(broke.reason, /didn't work/);
   assert.equal(eff(ask, { routineId: "rt_new" }), "medium", "a new routine isn't stepped down");
-  assert.equal(eff("Check the school site", { routineId: "rt_broke" }), "medium", "a quick job that failed steps up one level");
+  assert.equal(eff("What time is it in Tokyo?", { routineId: "rt_broke" }), "medium", "a quick job that failed steps up one level");
 });
 
 test("smart models: ChatGPT uses Dan's models when set; other AIs keep their default", () => {
-  r.saveChatgptLadder({ light: "cheap-model", heavy: "gpt-6.1" });
+  r.saveChatgptLadder({ light: "cheap-model", heavy: "large-model" });
   assert.deepEqual([r.pickModel(chatgpt, "hi").model, eff("hi")], ["cheap-model", "low"]);
-  assert.deepEqual([r.pickModel(chatgpt, "write code for a timetable app").model, eff("write code for a timetable app")], ["gpt-6.1", "high"]);
+  assert.deepEqual([r.pickModel(chatgpt, "write code for a timetable app").model, eff("write code for a timetable app")], ["large-model", "high"]);
   assert.equal(r.pickModel(chatgpt, "Can you look through my emails from this week and tell me which ones need replies?").model, "cheap-model", "no everyday model set: the nearest cheaper one");
   assert.throws(() => r.saveChatgptLadder({ light: "rm -rf /" }), /doesn't look like a model name/);
   assert.equal(r.pickModel(api, "hi"), null);
@@ -67,6 +67,7 @@ test("smart models: ChatGPT uses Dan's models when set; other AIs keep their def
 test("smart models: ChatGPT gets its thinking effort only when set, in ChatGPT mode, and it can be switched off", () => {
   const base = { engine: "codex", prompt: "p", mcpUrl: "u", mcpToken: "t", systemPrompt: "s" };
   const a = cli.cliArgs({ ...base, effort: "high" });
+  assert.ok(cli.cliArgs({ ...base, effort: "custom" }).includes('model_reasoning_effort="custom"'));
   assert.ok(a.includes('model_reasoning_effort="high"'));
   assert.ok(!cli.cliArgs(base).some((x) => /reasoning_effort/.test(x)));
   assert.ok(!cli.cliArgs({ ...base, effort: "max; rm -rf" }).some((x) => /reasoning_effort/.test(x)), "only known effort words");
@@ -78,24 +79,24 @@ test("smart models: ChatGPT gets its thinking effort only when set, in ChatGPT m
   }
   assert.equal(cli.cliPermission("mcp__mausdroid__calendar_day"), "allow");
   assert.equal(cli.cliPermission("Bash"), "ask");
-  r.markEffortUnsupported();
-  assert.equal(eff("write code for an app"), undefined, "ChatGPT refused the setting: not sent again");
+  r.markEffortUnsupported(r.pickModel(chatgpt, "write code for an app").model, "high");
+  assert.equal(eff("write code for an app"), "medium", "ChatGPT refused the setting: not sent again");
 });
 
 test("smart models: OpenRouter-style free models for quick and everyday requests, paid for the hardest", () => {
-  const or = { id: "openrouter", kind: "openai", defaultModel: "openai/gpt-paid", models: ["meta-llama/llama-free:free", "openai/gpt-paid", "openai/gpt-mini"] };
-  assert.deepEqual(r.freeModels(or), ["meta-llama/llama-free:free"], "only what the service listed as free");
-  r.saveLadder("openrouter", { light: "openai/gpt-mini", heavy: "openai/gpt-paid", preferFree: true });
+  const or = { id: "openrouter", kind: "openai", defaultModel: "example/paid", models: ["example/tiny-free:free", "example/paid", "example/tiny"] };
+  assert.deepEqual(r.freeModels(or), ["example/tiny-free:free"], "only what the service listed as free");
+  r.saveLadder("openrouter", { light: "example/tiny", heavy: "example/paid", preferFree: true });
   const quick = r.pickModel(or, "hi");
-  assert.equal(quick.model, "meta-llama/llama-free:free");
+  assert.equal(quick.model, "example/tiny-free:free");
   assert.equal(quick.free, true);
-  assert.equal(quick.fallback, "openai/gpt-mini", "a paid fallback if the free model is busy");
-  assert.equal(r.pickModel(or, "Can you look through my emails from this week and tell me which ones need replies?").model, "meta-llama/llama-free:free", "everyday is free too");
+  assert.equal(quick.fallback, "example/tiny", "a paid fallback if the free model is busy");
+  assert.equal(r.pickModel(or, "Can you look through my emails from this week and tell me which ones need replies?").model, "example/tiny-free:free", "everyday is free too");
   const hard = r.pickModel(or, "Build me a small app that tracks yard duty swaps");
-  assert.equal(hard.model, "openai/gpt-paid");
+  assert.equal(hard.model, "example/paid");
   assert.equal(hard.free, undefined);
-  r.saveLadder("openrouter", { light: "openai/gpt-mini", heavy: "openai/gpt-paid", preferFree: false });
-  assert.equal(r.pickModel(or, "hi").model, "openai/gpt-mini", "free models only when switched on");
+  r.saveLadder("openrouter", { light: "example/tiny", heavy: "example/paid", preferFree: false });
+  assert.equal(r.pickModel(or, "hi").model, "example/tiny", "free models only when switched on");
   assert.throws(() => r.saveLadder("claude", {}), /Unknown AI/);
 });
 

@@ -71,7 +71,7 @@ export function chatGPTProvider() {
 export function chatGPTAsker(): Asker {
   const p = chatGPTProvider();
   if (!p) throw new Error("ChatGPT unavailable");
-  const { model, effort } = pickModel(p, "Pick one letter")!;
+  const { model, effort } = pickModel(p, "Pick one letter", { surface: "decision" })!;
   return {
     model,
     async ask(prompt, signal) {

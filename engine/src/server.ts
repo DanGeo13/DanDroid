@@ -1,10 +1,15 @@
+import { proposeSlots } from "./routing/fill.ts";
+import { saveSlots, slotsStatus, store as brainStore, clean as cleanModel } from "./routing/slots.ts";
+import { tiers as brainTiers } from "./routing/types.ts";
 import { reviewPrefs, saveReviewPrefs } from "./workflow/review-prefs.ts";
+import { modelList, modelListStatus } from "./routing/model-list.ts";
 import * as smartModels from "./model-router.ts";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { config } from "./config.ts";
+import { oldModelFiles, deleteOldModelFiles } from "./old-models.ts";
 import * as bots from "./bots.ts";
 import { clearMarks } from "./shared-context.ts";
 import { busyBots, isBusy, sendToBot, stopBot } from "./agent.ts";
@@ -342,6 +347,8 @@ route("POST", "/api/alerts/read", (req) => (markAlertsRead(req.body?.ids), json(
 route("POST", "/api/alerts/clear", (req) => json({ cleared: clearAlerts(req.body?.tier) }));
 
 // Settings
+route("GET", "/api/old-models", () => json(oldModelFiles()));
+route("POST", "/api/old-models/delete", () => json(deleteOldModelFiles()));
 route("GET", "/api/settings", () => json(publicSettings()));
 route("PUT", "/api/settings/general", (req) => {
   const b = req.body ?? {};
@@ -389,6 +396,44 @@ route("POST", "/api/settings/providers/:id/models", async (_r, [id]) => {
   return json({ models });
 });
 // Models per AI (for choosing a model per bot), checks, and your own endpoints
+route("GET", "/api/ai-brain/models", async (req) => {
+  await modelList(req.query.get("refresh") === "1");
+  return json(modelListStatus());
+});
+route("GET", "/api/ai-brain", () => json({
+  slots: slotsStatus(), list: modelListStatus(), recent: brainStore.get().log.slice(-100).reverse(),
+}));
+route("POST", "/api/ai-brain/propose", () => json(proposeSlots(modelListStatus().models)));
+route("PUT", "/api/ai-brain", (req) => {
+  const slots = req.body?.slots;
+  if (!slots || typeof slots !== "object" || Array.isArray(slots)) throw new HttpError(400, "Choose your slots first.");
+  const { models } = modelListStatus();
+  try {
+    for (const tier of brainTiers) {
+      const slot = slots[tier];
+      if (slot === undefined) continue;
+      if (!slot || typeof slot !== "object" || Array.isArray(slot) ||
+          (slot.model !== undefined && typeof slot.model !== "string")) throw new Error("Choose a model for " + tier + ".");
+      const id = cleanModel(slot.model);
+      const model = models.find(m => m.id === id);
+      if (models.length && id && !model) throw new Error("Choose a model from your plan for " + tier + ".");
+      if (slot.effort !== undefined && slot.effort !== "" && !model?.efforts.some(e => e.effort === slot.effort))
+        throw new Error("Choose a listed effort or Automatic for " + tier + ".");
+    }
+    return json({ slots: saveSlots(slots) });
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
+route("GET", "/api/models/smart", () => json({ ...smartModels.smartModelSettings(), free: Object.fromEntries(settings().providers.map((p) => [p.id, smartModels.freeModels(p)])) }));
+route("PUT", "/api/models/smart", (req) => {
+  try {
+    if (req.body?.provider) return json({ ladder: smartModels.saveLadder(String(req.body.provider), req.body?.ladder ?? {}) });
+    return json({ chatgpt: smartModels.saveChatgptLadder(req.body?.chatgpt ?? {}) });
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+});
 route("GET", "/api/models/:provider", (_r, [pid]) => {
   const p = provider(pid);
   if (!p) throw new HttpError(404, "No such AI");
@@ -441,15 +486,6 @@ route(
 );
 route("GET", "/api/usage-ledger", (req) => json(ledgerSummary(Math.min(365, Math.max(1, Number(req.query.get("days") ?? 30) || 30)))));
 route("GET", "/api/usage-ledger/voice", (req) => json(voiceSummary(Math.min(365, Math.max(1, Number(req.query.get("days") ?? 30) || 30)))));
-route("GET", "/api/models/smart", () => json({ ...smartModels.smartModelSettings(), free: Object.fromEntries(settings().providers.map((p) => [p.id, smartModels.freeModels(p)])) }));
-route("PUT", "/api/models/smart", (req) => {
-  try {
-    if (req.body?.provider) return json({ ladder: smartModels.saveLadder(String(req.body.provider), req.body?.ladder ?? {}) });
-    return json({ chatgpt: smartModels.saveChatgptLadder(req.body?.chatgpt ?? {}) });
-  } catch (e) {
-    throw new HttpError(400, (e as Error).message);
-  }
-});
 route("POST", "/api/models/check", async (req) => json(await models.checkModel(String(req.body?.provider ?? ""), String(req.body?.model ?? "").trim() || provider(String(req.body?.provider ?? ""))?.defaultModel || "default")));
 route("POST", "/api/endpoints", (req) => {
   const b = req.body ?? {};

@@ -1,3 +1,4 @@
+import { escalation, type Answer } from "./routing/validate.ts";
 import { AUTO, markEffortUnsupported, pickModel } from "./model-router.ts";
 import { HUMAN_STYLE } from "./speech-style.ts";
 import { speechPrefs } from "./settings.ts";
@@ -28,7 +29,7 @@ import { bridge, bridgeAvailable } from "./bridge.ts";
 import type { Block, ModelTurn, Msg } from "./types.ts";
 import { noteFailure, noteUsage } from "./usage-limits.ts";
 import { toBlocks, type Attachment } from "./files.ts";
-import { logRequest, prepareRequest } from "./request-size.ts";
+import { estimateTokens, logRequest, prepareRequest } from "./request-size.ts";
 import { getRoutine, getRun, listRoutines, listRuns } from "./routines.ts";
 import { usesScript } from "./routine-scripts.ts";
 import { feature, cacheTTLSeconds, FEATURES, type FeatureName } from "./features.ts";
@@ -287,13 +288,16 @@ export async function writeDraft(botId: string, prompt: string, systemOverride?:
   const bot = getBot(botId);
   if (!bot) throw new Error("No such bot");
   const p = resolveProvider(bot);
-  const model = bot.model === AUTO ? (pickModel(p, `report: ${prompt}`, { botId: bot.id })?.model ?? p.defaultModel) : bot.model ?? p.defaultModel;
   const signal = AbortSignal.timeout(90_000);
   const system = systemOverride ?? "Write drafts using only the provided material. Never open files, use tools, or take actions.";
+  const choice = bot.model === AUTO ? pickModel(p, `report: ${prompt}`, {
+    botId, surface: "background", requestTokens: estimateTokens(prompt), promptTokens: estimateTokens(system + prompt),
+  }) : null;
+  const model = bot.model === AUTO ? choice?.model ?? p.defaultModel : bot.model ?? p.defaultModel;
   if (p.kind === "subscription") {
     countUsage(providerClass(p, "operational"));
     let text = "";
-    for await (const event of runCli(p, { prompt, model, mcpUrl: "http://127.0.0.1:1/none", mcpToken: "-", systemPrompt: system }, signal)) {
+    for await (const event of runCli(p, { prompt, model, effort: choice?.effort, mcpUrl: "http://127.0.0.1:1/none", mcpToken: "-", systemPrompt: system }, signal)) {
       if (event.kind === "text") text += event.text ?? "";
       if (event.kind === "error") throw new Error(event.text);
     }
@@ -425,6 +429,8 @@ function chainFor(primary: ProviderConfig): ProviderConfig[] {
 
 /** What one try with one AI has done so far, shared across the tries of a request. */
 interface Attempt {
+  acted?: boolean;
+  escalated?: boolean;
   apiChat?: ReturnType<typeof beginChatTurn>;
   /** More than one AI is in play: a failed try says nothing in the chat; the switch note or the final message does. */
   quiet: boolean;
@@ -647,6 +653,7 @@ async function runScriptedRoutine(q: Extract<Quick, { kind: "routine" }>, use: (
 async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[], signal: AbortSignal) {
   const st: Attempt = { quiet: chain.length > 1, visible: false, pushed: false, needsNote: false };
   const text = batch.map((b) => b.text).join("\n\n");
+  const request = batch.map(b => b.raw ?? b.text).join("\n");
   // The messages being answered now: every other message the answering AI hasn't seen is caught up (shared-context.ts).
   const exclude = [...batch.map((b) => b.msgId).filter((x): x is string => Boolean(x)), ...waitingIds(bot.id)];
   const res = await runChain({
@@ -663,13 +670,13 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
       if (p.kind === "subscription") {
         const note = handoff(bot.id);
         try {
-          await runCliTurn(bot, p, note ? `${text}\n\n${note}` : text, signal, batch.flatMap((b) => b.attachments ?? []), { foreign: p.subId !== chain[0].subId, st, exclude });
+          await runCliTurn(bot, p, note ? `${text}\n\n${note}` : text, signal, batch.flatMap((b) => b.attachments ?? []), { request, source: batch[0]?.source, foreign: p.subId !== chain[0].subId, st, exclude });
         } catch (e) {
           if (note || (completed.get(bot.id) ?? []).length) st.needsNote = true;
           throw e;
         }
       } else {
-        await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
+        await runApiTurn(bot, p, batch, request, signal, st, i === 0, exclude);
       }
     },
   });
@@ -693,7 +700,31 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
   throw new ShownError(msg);
 }
 
-async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; attachments?: Attachment[] }[], signal: AbortSignal, st: Attempt, primary: boolean, exclude: string[] = []) {
+type Retry = ReturnType<typeof escalation>;
+
+function replyRoute(choice: ReturnType<typeof pickModel>, model: string, effort?: string, why?: string): ChatMessage["route"] {
+  if (!choice) return;
+  const { tier, reason, escalatedFrom } = choice;
+  return { tier, reason, escalatedFrom, model, effort, why };
+}
+
+function mayAct(tools: Tool[], name?: string, input?: any) {
+  if (name === gw.GATEWAY_NAME) {
+    if (input?.action === "discover") return false;
+    if (input?.action !== "execute") return true;
+    name = input.tool;
+  }
+  const tool = tools.find(t => t.spec.name === name);
+  return !tool || !!tool.risk || !!tool.alwaysAsk;
+}
+
+function showRetry(botId: string, add: typeof addMessage, text: string) {
+  const message = add(botId, { role: "note", text, status: "done" });
+  emit("message", { botId, message });
+}
+
+async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request: string, signal: AbortSignal, st: Attempt, primary: boolean, exclude: string[] = [], retry?: Retry): Promise<void> {
+  const toolResults: Answer["toolResults"] = [];
   const h = history(bot.id);
   const chat = st.apiChat ??= beginChatTurn(bot.id);
   let stopNoted = false;
@@ -731,9 +762,8 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
   // Gateway "all": the AI sees one tool and reaches the rest through it (gateway.ts).
   const tools = gatewayMode() === "all" ? [gatewayToolFor(bot, allTools, signal, chat.add)] : allTools;
   const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
-  const choice = bot.model === AUTO ? pickModel(p, batch.map((b) => b.text).join("\n"), { routineId, attachments: batch.reduce((n, b) => n + (b.attachments?.length ?? 0), 0), botId: bot.id }) : null;
-  // A backup AI doesn't know the bot's saved model: it uses its own default (or its own Smart pick).
-  let model = bot.model === AUTO ? (choice?.model ?? p.defaultModel) : primary ? (bot.model ?? p.defaultModel) : p.defaultModel;
+  let choice: ReturnType<typeof pickModel> = null;
+  let model = primary && bot.model !== AUTO ? bot.model ?? p.defaultModel : p.defaultModel;
   let usedFallback = false;
   const routine = routineId ? getRoutine(routineId) : undefined;
   const turnId = newTurnId();
@@ -755,6 +785,11 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     const system = systemPrompt(bot);
     // Count before sending: older chat is summarised if it is too big; the latest message and this turn's tool work stay as they are.
     let req = shrink(prepareRequest({ system, history: h, tools }));
+    if (!step && bot.model === AUTO) {
+      choice = pickModel(p, request,
+        { ...routingContext(bot, request, batch[0]?.source, routineId, req.tokens.total, allTools, batch.flatMap(b => b.attachments ?? [])), ...retry });
+      model = choice?.model ?? p.defaultModel;
+    }
     st.model = model;
     const entry = { bot: bot.name, provider: p.id, model, routineId };
     logRequest({ ...entry, tokens: req.tokens, outcome: req.outcome });
@@ -808,19 +843,32 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: { text: string; at
     // Cut off by the length cap: say so, and don't treat it as a finished answer (no half-written action ran).
     const cutOff = turn.stopReason === "max_tokens";
     if (cutOff) finalText = `${finalText}${finalText ? "\n\n" : ""}⚠️ This reply was cut off because it hit the length limit. Ask me to continue or to do it in smaller parts.`;
-    patchMessage(bot.id, reply.id, { text: finalText, status: "done" });
+    patchMessage(bot.id, reply.id, { text: finalText, status: "done", route: replyRoute(choice, model, undefined, retry?.why) });
     if (finalText.trim()) lastReply.set(bot.id, finalText);
     emit("message.updated", { botId: bot.id, messageId: reply.id, text: finalText, status: finalText ? "done" : "empty" });
     h.push({ role: "assistant", content: turn.blocks });
-    if (cutOff) {
-      lastFailed.add(bot.id);
+    const calls = turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[];
+    if (cutOff || !calls.length) {
+      const next = escalation(choice, { text: finalText, stopReason: turn.stopReason, toolResults, toolsOffered: !!req.tools.length }, !!st.acted, signal.aborted || !!st.escalated);
+      if (next) {
+        st.escalated = true;
+        showRetry(bot.id, chat.add, next.note);
+        // A truncated tool call has no result and cannot be replayed in API history.
+        if (calls.length) h[h.length - 1].content = [{ type: "text", text: finalText }];
+        h.push({ role: "user", content: [{ type: "text", text: next.prompt }] });
+        save();
+        return runApiTurn(bot, p, batch, request, signal, st, primary, exclude, next);
+      }
+      if (cutOff) lastFailed.add(bot.id);
       break;
     }
-
-    const calls = turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[];
-    if (!calls.length) break;
     const results: Block[] = [];
-    for (const call of calls) results.push(await runTool(bot, tools, call, signal, chat.add));
+    for (const call of calls) {
+      st.acted ||= mayAct(allTools, call.name, call.input);
+      const result = await runTool(bot, tools, call, signal, chat.add);
+      if (result.type === "tool_result") toolResults.push({ isError: result.isError });
+      results.push(result);
+    }
     h.push({ role: "user", content: results });
     save();
   }
@@ -902,12 +950,19 @@ const FREE_BUSY = /\b(429|402|404|503)\b|rate.?limit|too many requests|overloade
 /** Errors meaning a saved ChatGPT conversation no longer exists. */
 export const STALE_SESSION = /no rollout found|thread\/resume failed|no conversation found|conversation .{0,40}not found|session .{0,40}not found|could not find (the )?(session|conversation)/i;
 
-/** Model and thinking effort for a ChatGPT turn; "auto" (Smart) picks both from the request. */
-function cliModel(bot: Bot, p: ProviderConfig, text: string, attachments: number): { model?: string; effort?: string } {
-  if (bot.model !== AUTO) return { model: bot.model ?? p.defaultModel };
-  const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
-  const c = pickModel(p, text, { routineId, attachments, botId: bot.id });
-  return c ? { model: c.model, effort: c.effort } : { model: p.defaultModel };
+function routingContext(bot: Bot, request: string, source: string | undefined, routineId: string | undefined, promptTokens: number, tools: Tool[], attachments: Attachment[]) {
+  const surface = routineId || source === "routine" ? "routine"
+    : source === "call" || source === "voice" ? "voice-call"
+    : source === "assistant" ? "assistant-popup"
+    : !source || source === "you" ? "chat" : "background";
+  return {
+    botId: bot.id, routineId, surface, promptTokens,
+    // Estimate readable file content from metadata without reopening files on the routing path.
+    requestTokens: estimateTokens(request) + attachments.reduce((sum, a) =>
+      sum + (a.kind === "text" || a.kind === "document" ? Math.ceil(a.size / 4) : 0), 0),
+    tools: tools.map(t => ({ name: t.spec.name, acts: !!t.risk || !!t.alwaysAsk })),
+    attachmentKinds: attachments.map(a => ({ kind: a.mime || a.kind, bytes: a.size })),
+  } as const;
 }
 
 /** The saved conversation this program has for this bot (each program keeps its own). */
@@ -932,7 +987,7 @@ function saveSession(botId: string, subId: string, primary: boolean, session: st
   }
 }
 
-async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = [], o: { foreign?: boolean; st?: Attempt; exclude?: string[] } = {}) {
+async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[] = [], o: { request?: string; source?: string; foreign?: boolean; st?: Attempt; exclude?: string[] } = {}) {
   const cliStep = modelStep(bot.id, p, turnDomain.get(bot.id) ?? "operational");
   if (!cliStep) countUsage(providerClass(p, turnDomain.get(bot.id) ?? "operational"));
   const toolSteps = new Map<string, string | undefined>();
@@ -945,7 +1000,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
   }
 }
 
-async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[], o: { foreign?: boolean; st?: Attempt; exclude?: string[] }, toolSteps: Map<string, string | undefined>) {
+async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[], o: { request?: string; source?: string; foreign?: boolean; st?: Attempt; exclude?: string[] }, toolSteps: Map<string, string | undefined>, retry?: Retry): Promise<void> {
   // On the phone the program reaches DanDroid locally; a computer reaches it over Tailscale.
   const onPhone = p.runOn !== "computer" && isSignedIn(p.subId!);
   const mcpBase = onPhone || !settings().tailscale.enabled ? `http://127.0.0.1:${config.port}` : `http://${settings().tailscale.hostname}`;
@@ -960,17 +1015,34 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
     return c ? `${c}\n\n${text}` : text;
   };
   const prompt = withCatchUp(!resume);
-  const run = {
-    attachments,
-    prompt: p.subId === "chatgpt" && resume
+  const sentPrompt = p.subId === "chatgpt" && resume
       ? `[Current DanDroid tool access: ${cliToolContext} ${approvalContext(bot)} Use the current tools even if older turns reported an approval failure.]\n\n${prompt}`
-      : prompt,
-    ...cliModel(bot, p, text, attachments.length),
+      : prompt;
+  const system = systemPrompt(bot, cliToolContext);
+  let model = bot.model ?? p.defaultModel;
+  let effort: string | undefined;
+  let choice: ReturnType<typeof pickModel> = null;
+  let offered: Tool[] = [];
+  let acted = !!o.st?.acted;
+  let finalText = "";
+  const toolResults: Answer["toolResults"] = [];
+  if (bot.model === AUTO) {
+    const routineId = currentRunTags(bot.id).map(t => getRun(t)?.routineId).find(Boolean);
+    // Scoring must never wait for connected apps to fetch their tool list.
+    const request = o.request ?? text;
+    offered = await toolsFor(bot, false, true);
+    choice = pickModel(p, request, { ...routingContext(bot, request, o.source, routineId,
+      estimateTokens(system + sentPrompt), offered, attachments), ...retry });
+    model = choice?.model ?? p.defaultModel;
+    effort = choice?.effort;
+  }
+  const run = {
+    attachments, prompt: sentPrompt, model, effort,
     // Each program resumes only its own conversation.
     resume,
     mcpUrl: `${mcpBase}/mcp/${bot.id}`,
     mcpToken: mcpTokenFor(bot.id),
-    systemPrompt: systemPrompt(bot, cliToolContext),
+    systemPrompt: system,
   };
   let current: ReturnType<typeof addMessage> | null = null;
   let streaming: ReturnType<typeof addMessage> | null = null;
@@ -983,6 +1055,13 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       void noteUsage(p, ev.usage).catch(() => {});
       continue;
     }
+    if (ev.kind === "tool_result") {
+      if (!ev.toolId || !toolMsgs.has(ev.toolId)) {
+        acted = true;
+        if (o.st) o.st.acted = true;
+      }
+      toolResults.push({ isError: ev.isError });
+    }
     if (ev.kind !== "session") {
       produced = true;
       if (o.st) o.st.visible = true;
@@ -991,7 +1070,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       saveSession(bot.id, p.subId!, primary, ev.sessionId);
     } else if (ev.kind === "delta" && ev.text) {
       if (!streaming) {
-        streaming = chat.add(bot.id, { role: "assistant", text: "", status: "streaming" });
+        streaming = chat.add(bot.id, { route: replyRoute(choice, model, run.effort, retry?.why), role: "assistant", text: "", status: "streaming" });
         emit("message", { botId: bot.id, message: streaming });
       }
       streamed += ev.text;
@@ -1006,11 +1085,15 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
         streaming = null;
         streamed = "";
       } else {
-        current = chat.add(bot.id, { role: "assistant", text: ev.text, status: "done" });
+        current = chat.add(bot.id, { route: replyRoute(choice, model, run.effort, retry?.why), role: "assistant", text: ev.text, status: "done" });
         emit("message", { botId: bot.id, message: current });
       }
+      finalText = ev.text;
       lastReply.set(bot.id, ev.text);
     } else if (ev.kind === "tool") {
+      finalText = "";
+      acted ||= mayAct(offered, ev.name, ev.input);
+      if (acted && o.st) o.st.acted = true;
       const m = chat.add(bot.id, { role: "tool", text: "", tool: { name: ev.name ?? "tool", input: ev.input, status: "running" } });
       if (ev.toolId) toolMsgs.set(ev.toolId, m.id);
       if (ev.toolId) toolSteps.set(ev.toolId, toolStep(bot.id, ev.name ?? "tool", ev.input));
@@ -1034,9 +1117,9 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
         await pass();
       } catch (e) {
         // A model or program that won't take the thinking-effort setting: drop it (and remember) and try once more.
-        if (!(run as { effort?: string }).effort || produced || signal.aborted || !/unknown option|unrecognized option|--effort|reasoning.?effort|unsupported value/i.test(errorText(e))) throw e;
-        markEffortUnsupported();
-        (run as { effort?: string }).effort = undefined;
+        if (!run.effort || produced || signal.aborted || !/unknown option|unrecognized option|--effort|reasoning.?effort|unsupported value/i.test(errorText(e))) throw e;
+        markEffortUnsupported(model, run.effort);
+        run.effort = undefined;
         await pass();
       }
     } catch (e) {
@@ -1047,6 +1130,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       // The fresh conversation starts with the chat so far, so nothing is forgotten.
       chat = beginChatTurn(bot.id);
       run.prompt = withCatchUp(true);
+      if (retry && o.request) run.prompt = o.request + "\n\n" + run.prompt;
       const note = addMessage(bot.id, { role: "note", text: "Started a fresh conversation — the earlier one couldn't be continued.", status: "done" });
       emit("message", { botId: bot.id, message: note });
       await pass();
@@ -1066,7 +1150,19 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       if (streamed) lastReply.set(bot.id, streamed);
     }
   }
+  const next = escalation(choice, { text: streamed || finalText, toolResults, toolsOffered: !!offered.length }, acted, signal.aborted || !!o.st?.escalated);
+  if (next) {
+    if (o.st) o.st.escalated = true;
+    showRetry(bot.id, chat.add, next.note);
+  }
   chat.mark(consumer, waitingIds(bot.id));
+  if (next && !signal.aborted) {
+    const updated = getBot(bot.id);
+    if (updated && updated.model === AUTO) {
+      const prompt = sessionFor(updated, p.subId!, primary) ? next.prompt : text + "\n\n" + next.prompt;
+      return runCliTurnInner(updated, p, prompt, signal, attachments, { ...o, request: o.request ?? text }, toolSteps, next);
+    }
+  }
   const b = getBot(bot.id);
   if (b) updateBot(bot.id, { unread: b.unread + 1, lastMessageAt: new Date().toISOString() });
 }
