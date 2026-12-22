@@ -47,6 +47,11 @@ it describes.
     accounts are refused in plain code (`engine/src/never.ts`), before any approval, "always allow" or admin right, and
     again where the action would run. Reading and drafting still work. In the background browser it reads the page to see
     what a click would press; no list can know every pay button on every site. Desktop tests: 643 run, 640 pass, 3 skipped. Not tested on the phone.
+  - **More accurate dictation** (branch `dictation`, engine 0.17.98, app 0.19.10): "Words I use" in Settings → Voice &
+    assistant, the best of the phone's guesses, no ums, spoken corrections ("3 pm, no sorry, 4 pm"), and chat dictation
+    goes into the message box to check before sending. Plain code, no AI ([voice/dictation.md](voice/dictation.md)). The
+    phone half (Australian English, hints, several guesses) needs a new app, so it waits for Dan's "Release". Its Kotlin was
+    type-checked, not built or run. Desktop tests: 650 run, 647 pass, 3 skipped. Not tested on the phone.
   - Next: three tabs (Chat, For you, Yours), which Dan asked for on 22 Dec, then the other parts.
 
 ## Merged since 7 Dec 2026

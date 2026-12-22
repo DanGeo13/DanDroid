@@ -5,7 +5,7 @@ import { dictate } from "./dictate.ts";
 import { useFollow } from "./follow.ts";
 import { DONE, LiveActivity, TaskDetails, type Task } from "./activity.tsx";
 import { Markdown } from "./markdown.tsx";
-import { ResponseActions } from "./actions.tsx";
+import { ResponseActions, toast } from "./actions.tsx";
 import { ReplyCard } from "./reply.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
 import { IconBack, IconCamera, IconClip, IconDown, IconEdit, IconMic, IconPhone, IconPlus, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
@@ -209,11 +209,39 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
   const slash = text.startsWith("/") && !text.includes(" ") ? text.slice(1).toLowerCase() : null;
   const usable = skills.filter((s) => !bot.skills?.length || bot.skills.includes(s.name));
   const matches = slash !== null ? usable.filter((s) => s.name.toLowerCase().includes(slash)).slice(0, 8) : [];
+  const box = useRef<HTMLTextAreaElement>(null);
+  /** The message as it was dictated, to notice a name you fixed before sending. */
+  const [spoken, setSpoken] = useState<string | null>(null);
+  const [remember, setRemember] = useState<{ word: string; heardAs?: string } | null>(null);
+  const answerRemember = async (yes: boolean) => {
+    const w = remember;
+    setRemember(null);
+    if (!w) return;
+    try {
+      await api(yes ? "dictation/words" : "dictation/decline", { body: yes ? { word: w.word, heardAs: w.heardAs ? [w.heardAs] : [] } : { word: w.word } });
+      if (yes) toast(`Remembered “${w.word}”`);
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    }
+  };
   const talk = async () => {
     setListening(true);
     try {
       const said = (await dictate()).trim();
-      if (said) await api(`bots/${bot.id}/voice`, { body: { text: said } });
+      if (said) {
+        // Into the message box, after what's already there: read it, fix it, then send.
+        const next = [text.trimEnd(), said].filter(Boolean).join(" ");
+        setText(next);
+        setSpoken(next);
+        setTimeout(() => {
+          const el = box.current;
+          if (!el) return;
+          el.style.height = "auto";
+          el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+          el.focus();
+          el.setSelectionRange(next.length, next.length);
+        });
+      }
     } catch (e) {
       alert(`🎤 ${(e as Error).message}`);
     } finally {
@@ -236,11 +264,17 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
     toEnd(false, true);
     const files = pending;
     setPending([]);
+    const said = spoken;
+    setSpoken(null);
     try {
-      await api(`bots/${bot.id}/messages`, { body: { text: t, attachments: files.map((a) => a.id) } });
+      // A spoken message without files gets a spoken answer, as before.
+      if (said && !files.length) await api(`bots/${bot.id}/voice`, { body: { text: t } });
+      else await api(`bots/${bot.id}/messages`, { body: { text: t, attachments: files.map((a) => a.id) } });
+      if (said && said !== t) void api<{ offer: typeof remember }>("dictation/compare", { body: { before: said, after: t } }).then((r) => setRemember(r.offer), () => {});
     } catch (e) {
       alert((e as Error).message);
       setText(t);
+      setSpoken(said);
       setPending(files);
     } finally {
       setSending(false);
@@ -410,6 +444,13 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
           {uploading ? <span class="muted" style={{ fontSize: ".8rem" }}>Uploading {uploading}…</span> : null}
         </div>
       ) : null}
+      {remember ? (
+        <div class="inline" role="status" style={{ gap: ".5rem", flexWrap: "wrap", padding: ".5rem .8rem" }}>
+          <span style={{ flex: "1 1 10rem", overflowWrap: "anywhere" }}>Remember “{remember.word}” for next time?</span>
+          <button class="btn small" onClick={() => void answerRemember(true)}>Yes</button>
+          <button class="btn secondary small" onClick={() => void answerRemember(false)}>No</button>
+        </div>
+      ) : null}
       <div
         class="composer"
         onDragOver={(e) => e.preventDefault()}
@@ -421,6 +462,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
         <input ref={picker} type="file" multiple hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
         <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
         <textarea
+          ref={box}
           rows={1}
           value={text}
           placeholder={listening ? "Listening…" : `Message ${bot.name} · / for skills`}
@@ -434,6 +476,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
           onInput={(e) => {
             const el = e.target as HTMLTextAreaElement;
             setText(el.value);
+            if (!el.value.trim()) setSpoken(null); // cleared: typing from here is not dictation
             el.style.height = "auto";
             el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
           }}

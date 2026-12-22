@@ -50,6 +50,7 @@ how things work now. Where work stands is in [STATUS.md](STATUS.md).
 - [PLAN.md](PLAN.md): DanDroid plan (agreed scope)
 - [UPGRADE-PLAN.md](UPGRADE-PLAN.md): DanDroid upgrade plan: routines, calendar, Morning Brief, audit, location
 - [decision/01-audit-and-plan.md](decision/01-audit-and-plan.md): Decision Intelligence: Stage A audit and plan
+- [voice/dictation.md](voice/dictation.md): Dictation: guesses, your own words and tidying
 - [voice/08-plan.md](voice/08-plan.md): Phase 8 — re-based plan
 - [voice/09-natural-conversation.md](voice/09-natural-conversation.md): Natural conversation upgrade: audit, research and plan (Stage A)
 

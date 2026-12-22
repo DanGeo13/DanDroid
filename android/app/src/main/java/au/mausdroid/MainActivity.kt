@@ -36,6 +36,7 @@ import java.net.URL
 class MainActivity : Activity() {
     companion object {
         private const val DICTATE = 4712
+        private const val POP_UP = "pop-up"
         private const val INSTRUCTION_MIC = 4713
         const val PICK_FILES = 41
         private const val PICK_VOICE = 4715
@@ -47,6 +48,7 @@ class MainActivity : Activity() {
 
     private var waitingForInstructionMic: String? = null
     private var instructionScreenVisible = false
+    private var plainPopUp = false
     private val instructionDictation by lazy { InstructionDictation(this, ::reportInstructionDictation) }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -399,31 +401,53 @@ class MainActivity : Activity() {
             return true
         }
 
-        /** Google's speech pop-up; the words come back through window.mausdroidDictation(text, error). */
+        /** Your own names and words (a JSON list), so speech recognition listens for them. */
+        @JavascriptInterface
+        fun setDictationWords(json: String) { runCatching { SpeechHints.setWords(org.json.JSONArray(json)) } }
+
+        /** Google's speech pop-up; the words come back through window.mausdroidDictation(text, error, guesses, scores). */
         @JavascriptInterface
         fun dictate(): Boolean {
-            val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to your bot")
-            if (i.resolveActivity(packageManager) == null) return false
-            runOnUiThread {
-                try {
-                    startActivityForResult(i, DICTATE)
-                } catch (e: Exception) {
-                    web.evaluateJavascript("window.mausdroidDictation && window.mausdroidDictation(null, ${org.json.JSONObject.quote("Speech input couldn't start: ${e.message}")})", null)
-                }
-            }
+            if (speechPopUp(false).resolveActivity(packageManager) == null) return false
+            runOnUiThread { openSpeechPopUp(!SpeechHints.allowed(POP_UP)) }
             return true
         }
+    }
+
+    private fun speechPopUp(plain: Boolean) = SpeechHints.add(
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, SpeechHints.language())
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to your bot"),
+        plain,
+    )
+
+    private fun openSpeechPopUp(plain: Boolean) {
+        plainPopUp = plain
+        try {
+            @Suppress("DEPRECATION") startActivityForResult(speechPopUp(plain), DICTATE)
+        } catch (e: Exception) {
+            reportDictation(null, "Speech input couldn't start: ${e.message}", SpeechHints.none)
+        }
+    }
+
+    private fun reportDictation(text: String?, error: String?, guesses: SpeechHints.Guesses) {
+        val quote = { s: String? -> if (s == null) "null" else org.json.JSONObject.quote(s) }
+        val all = org.json.JSONArray(guesses.texts)
+        web.evaluateJavascript("window.mausdroidDictation && window.mausdroidDictation(${quote(text)}, ${quote(error)}, $all, ${guesses.scoresJson() ?: "null"})", null)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == DICTATE) {
-            val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            val error = if (resultCode == RESULT_OK || resultCode == RESULT_CANCELED) null else "Speech input failed (code $resultCode)."
-            web.evaluateJavascript("window.mausdroidDictation && window.mausdroidDictation(${if (text == null) "null" else org.json.JSONObject.quote(text)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
+            val guesses = SpeechHints.from(data)
+            // The speech app didn't like the request: once more without the hints, and plainly from then on.
+            if (resultCode == RecognizerIntent.RESULT_CLIENT_ERROR && !plainPopUp) {
+                SpeechHints.refuse(POP_UP)
+                return openSpeechPopUp(true)
+            }
+            reportDictation(guesses.texts.firstOrNull(), if (resultCode == RESULT_OK || resultCode == RESULT_CANCELED) null else "Speech input failed (code $resultCode).", guesses)
             return
         }
         if (requestCode == PICK_VOICE) {
