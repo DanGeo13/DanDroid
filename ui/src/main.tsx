@@ -1,11 +1,11 @@
 import { render } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, listen, type EngineEvent } from "./api.ts";
 import { Avatar, CardView, Chat } from "./chat.tsx";
 import { applyActivity, type Task } from "./activity.tsx";
 import { BotEditor, Settings, toast } from "./settings.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { BotPicto, IconArrow, IconBack, IconBell, IconBot, IconInbox, IconLink, IconPlus, IconRing, IconSearch, IconSpark } from "./icons.tsx";
+import { IconArrow, IconLink, IconPlus, IconRing } from "./icons.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { useFlag } from "./flags.ts";
 // Loaded the first time they're opened (their own small files), so the app starts no slower.
@@ -31,9 +31,10 @@ import { Places, WeatherScreen } from "./places.tsx";
 import { Journey, Journeys } from "./journeys.tsx";
 import { Alerts } from "./alerts.tsx";
 import { aboutBot } from "./bot-about.ts";
-import { PrimaryNav, noteVisit } from "./nav/components.tsx";
+import { PrimaryNav, ScreenHeader } from "./nav/components.tsx";
 import { MoreScreen } from "./nav/more.tsx";
-import { featureFor, parseLink, type Feature, type NavContext, type Route } from "./nav/registry.ts";
+const ForYou = lazyScreen(() => import("./foryou.tsx").then((m) => m.ForYou));
+import { PRIMARY, waitingCount, parseLink, type Feature, type NavContext, type Route } from "./nav/registry.ts";
 
 applyAppearance(loadAppearance());
 
@@ -65,69 +66,12 @@ function closesText(h: NonNullable<Bot["helper"]>) {
 /** Every screen, from the navigation registry (nav/registry.ts). */
 type View = Route;
 
-/** Bottom-bar destinations other than Home: they show the bottom bar too, and swap in place. */
-const TAB_HOMES = new Set<string>(["today", "resources", "more"]);
+const TAB_HOMES = new Set(PRIMARY.map((f) => f.route!.kind));
+const showingChat = (v: View, mainId?: string) => v.kind === "list" ? mainId : v.kind === "chat" ? v.botId : undefined;
 const viewKey = (v: View) => JSON.stringify(v);
-/** The scrolling area of a screen: the home column on Home, the page on other screens (chats scroll themselves). */
+/** The scrolling area of a screen: the chat list, the page on other screens (chats scroll themselves). */
 const scroller = (v: View): HTMLElement | null =>
-  v.kind === "list" ? document.querySelector(".sidebar .home-scroll") : v.kind === "chat" || v.kind === "call" ? null : document.querySelector(".main .page");
-
-/**
- * The next-decision band: like an airport sign, it says how many things need Dan and shows the single
- * next one (a bot's question or approval first, then a message to reply to, then notifications).
- * The count flips like a split-flap board when it changes.
- */
-function NextBand({ cards, bots, pendingReplies, unreadAlerts, openChat, openReply, openAlerts }: { cards: Card[]; bots: Bot[]; pendingReplies: number; unreadAlerts: number; openChat: (botId: string) => void; openReply: (id: string) => void; openAlerts: () => void }) {
-  const [reply, setReply] = useState<any | null>(null);
-  useEffect(() => {
-    if (!pendingReplies) return setReply(null);
-    void api("replies?status=pending")
-      .then((r) => {
-        const it = r.items.find((x: any) => x.likely) ?? r.items[0] ?? null;
-        setReply(it ? { ...it, serviceLabel: r.services?.find((v: any) => v.id === it.service)?.label ?? it.service } : null);
-      })
-      .catch(() => {});
-  }, [pendingReplies]);
-  const n = cards.length + pendingReplies;
-  if (!n && !unreadAlerts)
-    return (
-      <div class="nextband clear" role="status">
-        <IconBell /> Nothing needs you
-      </div>
-    );
-  const card = cards[0];
-  const bot = card ? bots.find((b) => b.id === card.botId) : undefined;
-  const next = card
-    ? { sq: <BotPicto name={bot?.name} />, who: `${bot?.name ?? "A bot"} ${card.kind === "approval" ? "needs your OK" : "has a question"}`, what: card.title, go: () => openChat(card.botId) }
-    : reply
-      ? { sq: <IconInbox />, who: `${reply.sender} · ${reply.serviceLabel}`, what: reply.text, go: () => openReply(reply.id), action: "reply" }
-      : { sq: <IconBell />, who: "Notifications", what: `${unreadAlerts} need${unreadAlerts === 1 ? "s" : ""} you`, go: openAlerts };
-  const shown = n || unreadAlerts;
-  return (
-    <section class="nextband" aria-label="What needs you">
-      <div class="count">
-        <span class="num flap" key={shown}>
-          {shown}
-        </span>
-        <span class="lbl">
-          {shown === 1 ? "thing needs you" : "things need you"}
-          <small>{card ? "Next: answer a bot" : reply ? "Next: a message to reply to" : "Next: your notifications"}</small>
-        </span>
-      </div>
-      <button class="next" onClick={next.go}>
-        <span class="sq">{next.sq}</span>
-        <span class="what">
-          <b>{next.what}</b>
-          <span>{next.who}</span>
-        </span>
-        <span class="go">
-          <IconArrow />
-        </span>
-      </button>
-      {/* Notifications have their own count on the top-bar button, so the band doesn't repeat it. */}
-    </section>
-  );
-}
+  v.kind === "chats" ? document.querySelector(".sidebar .home-scroll") : v.kind === "list" || v.kind === "chat" || v.kind === "call" ? null : document.querySelector(".main .page");
 
 /**
  * Approvals and questions from ANY bot, on every screen: a tray just above the bottom bar with Approve / Deny,
@@ -150,10 +94,14 @@ function ApprovalTray({ cards, bots, hideBotId, onDone }: { cards: Card[]; bots:
 }
 
 function Home({ poll }: { poll: boolean }) {
+  const loaded = useRef(false);
+  const pendingChat = useRef<string>();
+  const mainId = useRef<string>();
   const [bots, setBots] = useState<Bot[]>([]);
   const [cards, setCards] = useState<Card[]>([]);
   const newScreens = useFlag("ui.nebula");
   const [view, setViewState] = useState<View>({ kind: "list" });
+  const pendingTab = useRef<View>();
   const depth = useRef(0);
   /** The screens behind the current one (stack[depth] is the current screen), mirroring the browser history. */
   const stack = useRef<View[]>([{ kind: "list" }]);
@@ -167,6 +115,14 @@ function Home({ poll }: { poll: boolean }) {
   /** Opens a screen and records it, so Back returns to the previous one. */
   const setView = (v: View) => {
     remember();
+    if (v.kind === "chat") {
+      if (!loaded.current) {
+        pendingChat.current = v.botId;
+        return;
+      }
+      if (v.botId === mainId.current) v = { kind: "list" };
+      else if (viewRef.current.kind === "chats") return replaceView(v);
+    }
     if (v.kind === "list") {
       // Going home: unwind instead of stacking more screens.
       restoreFor.current = viewKey(v);
@@ -174,13 +130,11 @@ function Home({ poll }: { poll: boolean }) {
       else setViewState(v);
       return;
     }
-    restoreFor.current = null;
+    restoreFor.current = TAB_HOMES.has(v.kind) ? viewKey(v) : null;
     depth.current += 1;
     stack.current = [...stack.current.slice(0, depth.current), v];
     history.pushState({ v, depth: depth.current }, "");
     setViewState(v);
-    const f = featureFor(v);
-    if (f) noteVisit(f.id);
   };
   /** Changes the current screen without adding a Back step (switching settings tabs, or between bottom-bar tabs). */
   const replaceView = (v: View, restore = false) => {
@@ -190,7 +144,7 @@ function Home({ poll }: { poll: boolean }) {
     history.replaceState({ v, depth: depth.current }, "");
     setViewState(v);
   };
-  /** Back always means the previous screen; with nothing behind, Home. Never a hard-coded screen. */
+  /** Back always means the previous screen; with nothing behind, Chat. Never a hard-coded screen. */
   const goBack = () => {
     if (depth.current > 0) history.back();
     else setView({ kind: "list" });
@@ -228,7 +182,13 @@ function Home({ poll }: { poll: boolean }) {
       location.reload();
       return s;
     }
+    mainId.current = mainOf(s.bots)?.id;
+    loaded.current = true;
     setBots(s.bots);
+    if (pendingChat.current) {
+      setView({ kind: "chat", botId: pendingChat.current });
+      pendingChat.current = undefined;
+    }
     setCards(s.cards);
     setUnreadAlerts(s.unreadAlerts);
     setPendingReplies(s.pendingReplies ?? 0);
@@ -244,14 +204,18 @@ function Home({ poll }: { poll: boolean }) {
       void loadState();
     }, 400);
   };
-  const loadMsgs = (botId: string) => api<Msg[]>(`bots/${botId}/messages`).then(setMsgs);
+  const activeId = showingChat(view, mainId.current);
+  const visibleChat = () => showingChat(viewRef.current, mainId.current);
+  const loadMsgs = (botId: string) => api<Msg[]>(`bots/${botId}/messages`).then((items) => { if (visibleChat() === botId) setMsgs(items); });
 
   useEffect(() => {
     let off = () => {};
     void loadState().then((s) => {
       off = listen((e: EngineEvent) => {
-        const v = viewRef.current;
-        const here = v.kind === "chat" && e.botId === v.botId;
+        if (["reply-desk", "todos", "alert", "alerts.read", "activity", "work.changed", "card", "card.settled"].includes(e.type)) {
+          window.dispatchEvent(new Event("dandroid-feed"));
+        }
+        const here = !!e.botId && e.botId === visibleChat();
         if (e.type === "message" && here) setMsgs((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
         else if (e.type === "message.delta" && here) setMsgs((m) => m.map((x) => (x.id === e.messageId ? { ...x, text: x.text + e.delta } : x)));
         else if (e.type === "message.updated" && here) void loadMsgs(e.botId);
@@ -297,13 +261,20 @@ function Home({ poll }: { poll: boolean }) {
     };
   }, []);
 
+  useLayoutEffect(() => {
+    setMsgs([]);
+    setTasks([]);
+    if (!activeId) return;
+    void loadMsgs(activeId);
+    void api<Task[]>(`live-activity?botId=${encodeURIComponent(activeId)}`).then((items) => {
+      if (visibleChat() === activeId) setTasks(items);
+    }).catch(() => {});
+  }, [activeId]);
+
+  // A share is a one-time handoff. Returning to the chat must not restore a sent attachment.
   useEffect(() => {
-    if (view.kind === "chat") {
-      void loadMsgs(view.botId);
-      setTasks([]);
-      void api<Task[]>(`live-activity?botId=${encodeURIComponent(view.botId)}`).then(setTasks).catch(() => {});
-    }
-  }, [view.kind === "chat" ? view.botId : null]);
+    if (initial && initial.botId === activeId) setInitial(null);
+  }, [activeId, initial]);
 
   // Coming back to a screen: put it where it was scrolled to, once its content has loaded (up to 2 seconds).
   useEffect(() => {
@@ -325,8 +296,16 @@ function Home({ poll }: { poll: boolean }) {
 
   // Back (phone navigation bar / gesture, or the browser's Back) moves one screen back.
   useEffect(() => {
-    if (!history.state) history.replaceState({ v: { kind: "list" }, depth: 0 }, "");
+    if (!depth.current) history.replaceState({ v: { kind: "list" }, depth: 0 }, "");
     const onPop = (e: PopStateEvent) => {
+      if (pendingTab.current) {
+        const target = pendingTab.current;
+        pendingTab.current = undefined;
+        depth.current = 1;
+        stack.current.length = 2;
+        replaceView(target, true);
+        return;
+      }
       remember();
       const v: View = e.state?.v ?? { kind: "list" };
       depth.current = e.state?.depth ?? 0;
@@ -335,7 +314,7 @@ function Home({ poll }: { poll: boolean }) {
       setViewState(v);
     };
     window.addEventListener("popstate", onPop);
-    // Called by the Android app; returns false when already on the home screen.
+    // Called by the Android app; returns false when already at the root.
     (window as any).mausdroidBack = () => {
       if (depth.current > 0) {
         history.back();
@@ -350,9 +329,12 @@ function Home({ poll }: { poll: boolean }) {
     () => bots.filter((b) => !b.hidden).sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.lastMessageAt ?? b.id).localeCompare(a.lastMessageAt ?? a.id)),
     [bots],
   );
-  const current = view.kind === "chat" ? bots.find((b) => b.id === view.botId) : undefined;
+  const current = bots.find((b) => b.id === activeId);
+  useEffect(() => {
+    if (current?.unread) setBots((list) => list.map((b) => b.id === current.id ? { ...b, unread: 0 } : b));
+  }, [current?.id, current?.unread]);
   // Main (the one everyday assistant), its helpers (short-lived, close by themselves) and any other bots, tucked away.
-  const main = useMemo(() => mainOf(bots), [bots]);
+  const main = bots.find((b) => b.id === mainId.current);
   const helperBots = sorted.filter((b) => b.helper);
   const otherBots = sorted.filter((b) => !b.helper && b.id !== main?.id);
   const loadChats = () => (main ? api(`bots/${main.id}/archives`).then(setChats).catch(() => {}) : Promise.resolve());
@@ -363,7 +345,7 @@ function Home({ poll }: { poll: boolean }) {
     try {
       await api(`bots/${main.id}/archive`, { body: {} });
       await loadChats();
-      if (view.kind === "chat" && view.botId === main.id) void loadMsgs(main.id);
+      if (activeId === main.id) void loadMsgs(main.id);
       else setView({ kind: "chat", botId: main.id });
     } catch (e) {
       toast((e as Error).message);
@@ -375,7 +357,7 @@ function Home({ poll }: { poll: boolean }) {
     try {
       await api(`bots/${main.id}/archives/${chatId}/reopen`, { body: {} });
       await loadChats();
-      if (view.kind === "chat" && view.botId === main.id) void loadMsgs(main.id);
+      if (activeId === main.id) void loadMsgs(main.id);
       else setView({ kind: "chat", botId: main.id });
     } catch (e) {
       toast((e as Error).message);
@@ -403,21 +385,28 @@ function Home({ poll }: { poll: boolean }) {
   const navCtx: NavContext = { flag: (name) => (name === "ui.nebula" ? newScreens : false), remote: poll };
   /** Opens a registered feature at its canonical screen. */
   const openFeature = (f: Feature) => {
+    if (f.id === "talk" && main) return setView({ kind: "call", botId: main.id });
     if (f.route) setView(f.route);
   };
   /** After a call: back to the bot's chat (to read what was said); back where you were when there's no bot. */
   const endCall = (botId?: string) => {
     const prev = stack.current[depth.current - 1];
     if (!botId) return goBack();
+    if (botId === mainId.current) return setView({ kind: "list" });
     if (prev?.kind === "chat" && prev.botId === botId) return goBack();
     replaceView({ kind: "chat", botId });
   };
-  /** The bottom bar: tapping the tab you're on does nothing; Talk calls your pinned bot. */
+  const badges = { tasks: tasksNeedYou, "reply-desk": pendingReplies, notifications: unreadAlerts, approvals: cards.length };
+  const tabBadges = { "for-you": waitingCount(cards.length, pendingReplies, tasksNeedYou) };
   const goPrimary = (f: Feature) => {
-    if (f.id === "talk") return setView({ kind: "call", botId: (mainOf(bots) ?? bots[0])?.id });
     if (!f.route || f.route.kind === view.kind) return;
-    // Between Today, Saved and More the tab swaps in place, so Back from any of them goes Home (like Android apps).
-    if (f.route.kind !== "list" && TAB_HOMES.has(view.kind)) replaceView(f.route, true);
+    // Wide windows also show tabs while several detail screens are open.
+    if (f.route.kind !== "list" && depth.current > 1) {
+      pendingTab.current = f.route;
+      history.go(1 - depth.current);
+      return;
+    }
+    if (f.route.kind !== "list" && depth.current === 1) replaceView(f.route, true);
     else setView(f.route);
   };
 
@@ -470,40 +459,15 @@ function Home({ poll }: { poll: boolean }) {
   ) : null;
 
   return (
-    <div class={`layout ${view.kind !== "list" ? "in-chat" : ""}`}>
+    <div class={`layout ${TAB_HOMES.has(view.kind) ? "tab-home" : ""} ${view.kind === "chats" || (view.kind === "list" && loaded.current && !main) ? "" : "in-chat"}`}>
       {locBanner}
       {shareSheet}
       <div class="sidebar">
-        <div class="topbar">
-          <h1 class="brand">
-            <img src="icon.svg" alt="" /> <span>DanDroid</span>
-          </h1>
-          <button class="top-action" onClick={() => setView({ kind: "more", search: true })}>
-            <IconSearch />
-            <span>Search</span>
-          </button>
-          <button class="top-action" aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} need you` : ""}`} onClick={() => setView({ kind: "alerts" })}>
-            <span class="nav-ico">
-              <IconBell />
-              {unreadAlerts ? <span class="badge">{unreadAlerts > 99 ? "99+" : unreadAlerts}</span> : null}
-            </span>
-            <span>Notifications</span>
-          </button>
-        </div>
-        {/* Home scrolls as one: the band and search move up out of the way, "Your bots" stays pinned at the top. */}
+        {view.kind === "chats" ? <ScreenHeader title="Chats" onBack={goBack} /> : null}
         <div class="home-scroll">
-        <NextBand
-          cards={cards}
-          bots={bots}
-          pendingReplies={pendingReplies}
-          unreadAlerts={unreadAlerts}
-          openChat={(botId) => setView({ kind: "chat", botId })}
-          openReply={(id) => setView({ kind: "replydesk", id })}
-          openAlerts={() => setView({ kind: "alerts" })}
-        />
         <div class="list">
           <div class="list-head">
-            <span>Chats</span>
+            <span>{view.kind === "chats" ? "Your bots" : "Chats"}</span>
             {main ? (
               <button class="btn small" onClick={() => void newChat()}>
                 <IconPlus /> New chat
@@ -538,22 +502,23 @@ function Home({ poll }: { poll: boolean }) {
               {helperBots.map((b) => botRow(b, `${b.helper!.job} · ${closesText(b.helper!)}`))}
             </>
           ) : null}
-          <details class="other-bots">
-            <summary class="list-label">Other bots{otherBots.length ? ` (${otherBots.length})` : ""}</summary>
+          {otherBots.length ? <details class="other-bots">
+            <summary class="list-label">Other bots ({otherBots.length})</summary>
             {otherBots.map((b) => botRow(b))}
-            <div class="other-bots-foot">
-              <button class="btn secondary small" onClick={() => setView({ kind: "edit", botId: null })}>
-                <IconPlus /> New bot
-              </button>
-            </div>
-          </details>
+          </details> : null}
+          <div class="other-bots-foot">
+            <button class="btn secondary small" onClick={() => setView({ kind: "edit", botId: null })}>
+              <IconPlus /> New bot
+            </button>
+          </div>
         </div>
         </div>
-        <PrimaryNav route={view} go={goPrimary} badges={{ more: pendingReplies }} />
       </div>
       <div class="main">
-        {view.kind === "chat" && current ? (
+        {current ? (
           <Chat
+            key={current.id}
+            onChats={view.kind === "list" ? () => setView({ kind: "chats" }) : undefined}
             bot={current}
             busy={Boolean(current.busy)}
             messages={msgs}
@@ -623,26 +588,18 @@ function Home({ poll }: { poll: boolean }) {
           <Jobs onBack={goBack} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
           <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
+        ) : view.kind === "foryou" ? (
+          <ForYou ctx={navCtx} bots={bots} cards={cards} go={setView} open={openFeature} refresh={() => void loadState()} onCounts={(replies, tasks) => { setPendingReplies(replies); setTasksNeedYou(tasks); }} />
         ) : view.kind === "more" ? (
-          <MoreScreen key={view.search ? "search" : "more"} ctx={navCtx} bots={bots} open={openFeature} openBot={(id) => setView({ kind: "chat", botId: id })} onBack={goBack} focusSearch={view.search} badges={{ tasks: tasksNeedYou, "reply-desk": pendingReplies, notifications: unreadAlerts, approvals: cards.length }} />
+          <MoreScreen key={view.search ? "search" : "more"} ctx={navCtx} bots={bots} open={openFeature} openBot={(id) => setView({ kind: "chat", botId: id })} focusSearch={view.search} badges={badges} />
         ) : view.kind === "settings" ? (
-          <Settings tab={view.tab} setTab={(tab) => replaceView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} openMain={() => { const m = mainOf(bots); if (m) setView({ kind: "chat", botId: m.id }); }} />
+          <Settings openUsage={newScreens ? () => setView({ kind: "usage" }) : undefined} tab={view.tab} setTab={(tab) => replaceView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} openMain={() => { const m = mainOf(bots); if (m) setView({ kind: "chat", botId: m.id }); }} />
         ) : (
-          <div class="signpane">
-            <div class="sign">
-              <span class="sq">
-                <IconBack />
-              </span>
-              <span>
-                Choose a chat
-                <small>Main, your earlier chats and what needs you are on the left.</small>
-              </span>
-            </div>
-          </div>
+          <div class="page"><p class="muted">{loaded.current ? "Open a chat from the list." : "Loading…"}</p></div>
         )}
-        {TAB_HOMES.has(view.kind) ? <PrimaryNav route={view} go={goPrimary} badges={{ more: pendingReplies }} /> : null}
       </div>
-      <ApprovalTray cards={cards} bots={bots} hideBotId={view.kind === "chat" ? view.botId : undefined} onDone={() => void loadState()} />
+      <PrimaryNav route={view} go={goPrimary} badges={tabBadges} />
+      {view.kind !== "foryou" && <ApprovalTray cards={cards} bots={bots} hideBotId={activeId} onDone={() => void loadState()} />}
     </div>
   );
 }
@@ -662,7 +619,7 @@ function Onboarding({ onDone }: { onDone: (chooseAi: boolean) => void }) {
       title: "2. Let them work in the background",
       body: "So tasks keep running while you use other apps or the screen is off, allow notifications, turn off battery restrictions and allow Autostart (HyperOS). You'll find these in Settings → Phone.",
     },
-    { title: "Last step: choose an AI", body: "Your bots need an AI before they can answer. Settings → AI opens next: sign in with ChatGPT, or pick a free option. Extras like connected apps, the website and skills are in More." },
+    { title: "Last step: choose an AI", body: "Your bots need an AI before they can answer. Settings → AI opens next: sign in with ChatGPT, or pick a free option. Extras like connected apps, the website and skills are in Yours." },
   ];
   const s = steps[step];
   return (

@@ -152,8 +152,9 @@ test("chat scrolling: activity in view after sending, reading back respected, Ba
     const errors = [];
     page.on("pageerror", (err) => errors.push(err.message));
     await page.goto(`${e.base}/?t=t`);
-    await page.locator(".row", { hasText: bot.name }).first().click();
+    // The app opens on Main's chat.
     await page.waitForSelector(".composer textarea");
+    await page.waitForSelector(".messages .msg");
     await page.waitForTimeout(400);
     const gap = () => page.$eval(".messages", (el) => el.scrollHeight - el.scrollTop - el.clientHeight);
     assert.ok((await gap()) <= 2, "the chat opens at its latest message");

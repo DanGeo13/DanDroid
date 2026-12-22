@@ -2,12 +2,12 @@
 import type { ComponentChildren } from "preact";
 import { IconBack } from "../icons.tsx";
 
-export function ScreenHeader({ title, sub, onBack, right }: { title: string; sub?: string; onBack: () => void; right?: ComponentChildren }) {
+export function ScreenHeader({ title, sub, onBack, right }: { title: string; sub?: string; onBack?: () => void; right?: ComponentChildren }) {
   return (
     <div class="topbar">
-      <button class="icon-btn" onClick={onBack} aria-label="Back">
+      {onBack && <button class="icon-btn" onClick={onBack} aria-label="Back">
         <IconBack />
-      </button>
+      </button>}
       <h1>
         {sub ? (
           <span>

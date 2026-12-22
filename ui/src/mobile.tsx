@@ -125,20 +125,3 @@ export function PullToRefresh({ onRefresh, enabled, children }: { onRefresh: () 
     </div>
   );
 }
-
-/** The bar along the bottom of the home screen. */
-export function TabBar({ items }: { items: { key: string; label: string; icon: ComponentChildren; badge?: number; onClick: () => void }[] }) {
-  return (
-    <nav class="tabbar" aria-label="Screens">
-      {items.map((t) => (
-        <button key={t.key} onClick={t.onClick} aria-label={t.badge ? `${t.label}, ${t.badge} waiting` : t.label}>
-          <span class="tabbar-icon">
-            {t.icon}
-            {t.badge ? <span class="badge">{t.badge > 99 ? "99+" : t.badge}</span> : null}
-          </span>
-          <span>{t.label}</span>
-        </button>
-      ))}
-    </nav>
-  );
-}
