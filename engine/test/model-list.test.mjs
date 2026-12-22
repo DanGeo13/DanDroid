@@ -1,3 +1,4 @@
+import { checkEnv, fakeEnv, recorder } from "./_program-env.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -12,7 +13,8 @@ test("ChatGPT model discovery, cache and failures", async t => {
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(bin + "/codex", `#!${process.execPath}
 const fs = require("node:fs");
-const dir = process.env.MAUSDROID_DATA_DIR;
+const dir = ${JSON.stringify(dir)};
+require(${JSON.stringify(recorder)})(dir + "/program.json");
 fs.appendFileSync(dir + "/calls", process.pid + "\\n");
 const mode = fs.readFileSync(dir + "/mode", "utf8");
 if (process.argv[2] !== "app-server") process.exit(1);
@@ -39,12 +41,14 @@ require("node:readline").createInterface({ input: fs.createReadStream(null, { fd
 `, { mode: 0o755 });
   const mode = value => fs.writeFileSync(dir + "/mode", value);
   const calls = () => fs.readFileSync(dir + "/calls", "utf8").trim().split("\n");
-  const previous = process.env.MAUSDROID_DATA_DIR;
-  process.env.MAUSDROID_DATA_DIR = dir;
-  t.after(() => {
-    if (previous === undefined) delete process.env.MAUSDROID_DATA_DIR;
-    else process.env.MAUSDROID_DATA_DIR = previous;
-  });
+  for (const [key, value] of Object.entries({ ...fakeEnv, MAUSDROID_DATA_DIR: dir, MAUSDROID_PORT: "8737" })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
   const { modelList, modelListStatus, supportsEffort } = await load("src/routing/model-list.ts");
   const get = async (refresh = false) => {
     const models = await modelList(refresh);
@@ -64,6 +68,7 @@ require("node:readline").createInterface({ input: fs.createReadStream(null, { fd
   assert.ok((await get()).error);
   const first = await get(true);
   assert.ok(first.at, JSON.stringify(first));
+  checkEnv(dir, 8737);
   assert.deepEqual(first.models, [
     { id: "model-a", name: "A", description: "First", defaultEffort: "custom",
       efforts: [{ effort: "custom", description: "Think" }], inputs: ["text", "image"], isDefault: true },

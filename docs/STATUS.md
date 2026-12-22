@@ -29,7 +29,7 @@ it describes.
   Also: a Settings button deletes the old on-phone AI model files (asks first), and the old Smart models box loads
   again (its route was shadowed). Golden set 136/136; private unseen requests about 85%, mostly erring high.
   Desktop tests: 541, 538 pass, 0 fail, 3 skipped. Not tested on the phone.
-- **Stage 4, AI-free repeat tasks** (branch `stage-4-ai-free-tasks`, engine 0.17.93): plain code does more, so fewer
+- **Stage 4, AI-free repeat tasks** (merged as #147, engine 0.17.93): plain code does more, so fewer
   requests need AI. Quick answers now come from one typed list of 13 kinds (`engine/src/quick/registry.ts`). When you ask
   the same bot for the same thing twice in 30 days, DanDroid can save a short script that finds the answer
   (`engine/src/recipes/`), but only if a test run gives the same facts as the AI did. Saved answers only read, match
@@ -39,7 +39,10 @@ it describes.
   a real model and made-up web pages, 8 of 9 suitable requests were learned and 13 follow-up checks gave no wrong
   answer; real pages will be harder. Calendar answers are not reused between requests. Desktop tests: 628, 625 pass, 0 fail, 3 skipped.
   Not tested on the phone.
-- Next: Stage 5 (waits for Dan's go-ahead).
+- **Safety fix** (branch `chatgpt-program-env`, engine 0.17.94): the ChatGPT program no longer receives DanDroid's own
+  access tokens or other `MAUSDROID_*` settings; only the one-run token it needs in a chat. Prowlarr uses the same
+  filter (`engine/src/child-env.ts`). Desktop tests: 628, 625 pass, 0 fail, 3 skipped. Not tested on the phone.
+- Next: Stage 5, assistant support (started; one PR per part).
 
 ## Merged since 7 Dec 2026
 

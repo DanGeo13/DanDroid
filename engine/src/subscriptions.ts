@@ -1,3 +1,4 @@
+import { childEnv } from "./child-env.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -150,7 +151,7 @@ function caBundle() {
 export function programEnv(id: SubId): NodeJS.ProcessEnv {
   const proxy = `http://127.0.0.1:${config.port + 3}`;
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...childEnv(),
     HOME: subHome(id),
     TMPDIR: path.dirname(dataPath("tmp", "x")),
     // These Linux programs can't read Android's network settings, so their
