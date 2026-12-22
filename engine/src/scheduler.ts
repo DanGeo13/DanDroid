@@ -1,3 +1,4 @@
+import { countSaved } from "./usage-ledger.ts";
 import { advance, failStreak, getRoutine, getRun, listRoutines, listRuns, addRun, patchRun, markRoutineRan, updateRoutine, type Routine, type Run } from "./routines.ts";
 import { logAction } from "./process-log.ts";
 import { currentRunTags, onTurnEnd, onTurnStart, sendToBot, stopBot } from "./agent.ts";
@@ -151,6 +152,7 @@ function finish(runId: string, status: Run["status"], text: string) {
   if (active.get(run.routineId) === runId) active.delete(run.routineId);
   const r = getRoutine(run.routineId);
   if (!r) return;
+  if (run.via === "script" && status === "succeeded" && text.trim()) countSaved("routine");
   const fromDecision = run.trigger === "decision" || run.trigger === "context";
   if (["succeeded", "failed", "timed_out"].includes(status)) {
     try {

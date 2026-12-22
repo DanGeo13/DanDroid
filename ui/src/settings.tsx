@@ -1,3 +1,4 @@
+import { Learned } from "./learned.tsx";
 import { AiBrain } from "./ai-brain.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { groupFeatures, shown } from "./feature-groups.ts";
@@ -2216,7 +2217,7 @@ function MemoryTab() {
   );
 }
 
-export const SETTINGS_TABS = ["Overview", "AI", "AI brain", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
+export const SETTINGS_TABS = ["Overview", "AI", "AI brain", "Things I've learned", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
 
 /** Settings that need Dan's own hands: sign-ins and phone permissions. Everything else DanDroid sets when asked in chat. */
 const NEEDS_YOU = [
@@ -2328,10 +2329,10 @@ export function Settings({ tab, setTab, bots, onBack, openMain }: { tab: string;
         <button class="icon-btn" onClick={overview ? onBack : () => setTab("Overview")} aria-label={overview ? "Back" : "Back to settings"}>
           <IconBack />
         </button>
-        <h1>{overview ? "Settings" : tab}</h1>
+        <h1 style={tab === "Things I've learned" ? { whiteSpace: "normal", overflowWrap: "anywhere" } : undefined}>{overview ? "Settings" : tab}</h1>
       </div>
       <div class="page">
-        {overview ? <Overview setTab={setTab} openMain={openMain} /> : tab === "AI" ? <AiTab bots={bots} openBrain={() => setTab("AI brain")} /> : tab === "AI brain" ? <AiBrain /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
+        {overview ? <Overview setTab={setTab} openMain={openMain} /> : tab === "AI" ? <AiTab bots={bots} openBrain={() => setTab("AI brain")} /> : tab === "AI brain" ? <AiBrain /> : tab === "Things I've learned" ? <Learned /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
       </div>
     </>
   );

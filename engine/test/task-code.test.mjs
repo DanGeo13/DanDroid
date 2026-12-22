@@ -205,6 +205,7 @@ test("the README's rules are the rules DanDroid uses, word for word", () => {
   const section = readme.split("## The rules")[1].split("\n## ")[0];
   const lines = section.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
   assert.deepEqual(lines, m.TASK_CODE_RULES);
+  assert.deepEqual(readme.split("## Recipes")[1].split("\n").filter(l => l.startsWith("- ")).map(l => l.slice(2)), m.RECIPE_RULES);
   for (const e of m.EXAMPLES) assert.ok(readme.includes(e.title), `README lists ${e.title}`);
 });
 

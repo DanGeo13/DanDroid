@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { escalation, type Answer } from "./routing/validate.ts";
 import { AUTO, markEffortUnsupported, pickModel } from "./model-router.ts";
 import { HUMAN_STYLE } from "./speech-style.ts";
@@ -23,7 +24,11 @@ import { outputCap, sanitiseError, ShownError, taskKind, type TaskKind } from ".
 import { config } from "./config.ts";
 import { fmtLong, localParts } from "./time.ts";
 import { calendarDays, quickFollowUp, quickRequest, routineRequest, type Quick } from "./quick-answers.ts";
-import { looksLikeCode, looksSecret } from "./audit.ts";
+import { safe } from "./quick/safe.ts";
+import { list as listRecipes } from "./recipes/store.ts";
+import { findRecipe } from "./recipes/match.ts";
+import { learnRecipe } from "./recipes/learn.ts";
+import { runRecipe } from "./recipes/run.ts";
 import { mcpTokenFor } from "./mcp-server.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import type { Block, ModelTurn, Msg } from "./types.ts";
@@ -33,13 +38,13 @@ import { estimateTokens, logRequest, prepareRequest } from "./request-size.ts";
 import { getRoutine, getRun, listRoutines, listRuns } from "./routines.ts";
 import { usesScript } from "./routine-scripts.ts";
 import { feature, cacheTTLSeconds, FEATURES, type FeatureName } from "./features.ts";
-import { recordUsage } from "./usage-ledger.ts";
+import { countSaved, recordUsage } from "./usage-ledger.ts";
 import { cacheKey, cachedTurn, rememberTurn } from "./savings/response-cache.ts";
 import { compactToolResults } from "./savings/tool-compact.ts";
 import { randomBytes } from "node:crypto";
 import { beginChatTurn, catchUp, hasMark, otherChats } from "./shared-context.ts";
 import { coreBlock } from "./memory-layers/core.ts";
-import { localAnswer } from "./intelligence/routines.ts";
+import { runIntent } from "./quick/registry.ts";
 import { countUsage, describeTool, endTask, startTask, step as activityStep, update as activityUpdate, currentTask } from "./activity.ts";
 import { domainForSource, providerClass, type Domain } from "./policy.ts";
 
@@ -186,6 +191,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
 const capFor = (p: ProviderConfig, kind: TaskKind) => (p.baseUrl?.includes("openrouter.ai") ? outputCap(kind) : undefined);
 
 interface TurnMeta {
+  onReuse?: () => void;
   bot: string;
   turnId: string;
   tier?: string;
@@ -249,6 +255,7 @@ async function modelTurnInner(p: ProviderConfig, model: string, system: string, 
       const text = hit.turn.blocks.map((b: any) => b.text ?? "").join("");
       if (text) onText(text);
       recordUsage({ ...base, responseCacheHit: true, savings: { ...meta.saved, responseCache: hit.tokensIn } });
+      meta.onReuse?.();
       return hit.turn;
     }
   }
@@ -372,7 +379,12 @@ async function drain(botId: string) {
         // follow-ups to the last one ("Tomorrow?", "And Saturday?"): plain code answers in about a second, no AI, and
         // before any model is chosen or started.
         const prevQuick = takeLastQuick(botId, batch[0]?.msgId);
-        const quick = said && !batch[0].attachments?.length ? plainCodeRequest(bot, said, prevQuick) : null;
+        const recent = said ? messages(botId, undefined, 3) : [];
+        const [question, answer, current] = recent;
+        const repeat = current?.id === batch[0]?.msgId && answer?.recipe && Date.now() - Date.parse(answer.at) < 120_000
+          && question.role === "user" && question.text.trim().toLowerCase() === said.toLowerCase();
+        const eligible = said && !repeat && !batch[0].attachments?.length;
+        const quick = eligible ? plainCodeRequest(bot, said, prevQuick) : null;
         if (quick) {
           try {
             await runQuick(bot, quick, said, ctl.signal);
@@ -381,7 +393,36 @@ async function drain(botId: string) {
             if (ctl.signal.aborted) throw e;
           }
         }
-        if (usual) await runWithBackups(bot, chainFor(resolveProvider(bot)), batch, ctl.signal);
+        if (eligible && !quick) {
+          try {
+            const hit = findRecipe(said, listRecipes(botId));
+            if (hit) {
+              const started = Date.now();
+              const tools = await toolsFor(bot, true);
+              const text = await runRecipe(hit.recipe, hit.slots, {
+                signal: ctl.signal,
+                canUse: name => bot.approvalMode !== "ask-all" && !mayAct(tools, name),
+              });
+              ctl.signal.throwIfAborted();
+              if (text) {
+                const { id, title } = hit.recipe;
+                finishPlain(bot, beginChatTurn(botId), said, text, started, { id, title });
+                if (text.trim()) countSaved("saved");
+                usual = false;
+              }
+            }
+          } catch (e) {
+            if (ctl.signal.aborted) throw e;
+          }
+        }
+        if (usual) {
+          const boundary = eligible ? messages(botId, undefined, 1)[0]?.id : undefined;
+          const final = await runWithBackups(bot, chainFor(resolveProvider(bot)), batch, ctl.signal);
+          if (boundary && final && !ctl.signal.aborted && !lastFailed.has(botId)) {
+            const end = messages(botId, undefined, 1)[0]?.id;
+            setImmediate(() => void learnFromChat(bot, batch[0], boundary, end, final).catch(() => {}));
+          }
+        }
       } catch (e) {
         if (ctl.signal.aborted) break;
         // One alert per failed turn: an API turn has already shown its error in the chat.
@@ -429,6 +470,7 @@ function chainFor(primary: ProviderConfig): ProviderConfig[] {
 
 /** What one try with one AI has done so far, shared across the tries of a request. */
 interface Attempt {
+  answer?: Answer;
   acted?: boolean;
   escalated?: boolean;
   apiChat?: ReturnType<typeof beginChatTurn>;
@@ -502,88 +544,31 @@ function plainCodeRequest(bot: Bot, said: string, prev: Quick | null): Quick | n
 
 /** Answers a quick request with plain code through the bot's real tools (same approvals and log), no AI. */
 async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
+  let failed = false;
   const chat = beginChatTurn(bot.id);
   const started = Date.now();
-  let text: string;
-  if (q.kind === "clock") text = `It's ${localAnswer("clock")}.`;
-  else {
-    const tools = await toolsFor(bot, true);
-    const use = async (name: string, input: Record<string, unknown>) => {
-      if (!tools.some((t) => t.spec.name === name)) throw new Error(`This bot can't use ${name}.`);
-      const r = await runTool(bot, tools, { type: "tool_use", id: newTurnId(), name, input }, signal, chat.add);
-      if (r.type !== "tool_result") throw new Error("no result");
-      return { text: String(r.content ?? ""), isError: Boolean(r.isError) };
-    };
-    if (q.kind === "weather") {
-      const r = await use("weather_forecast", { day: q.day, ...(q.place ? { place: q.place } : {}) });
-      // "Which suburb?" and similar are answers too: plain and quick. Only a broken service goes to the AI, and so does
-      // a guessed place that isn't one ("what about Parramatta?" is; "what about Jordan's?" may not be).
-      if (r.isError && (q.guess || !/suburb|couldn't find|no forecast|day must/i.test(r.text))) throw new Error(r.text);
-      text = r.text.replace(/^ERROR:\s*/, "");
-    } else if (q.kind === "check") {
-      const r = await use(q.tool, {});
-      if (r.isError || !r.text.trim()) throw new Error(r.text || "The check did not return a result.");
-      text = r.text;
-    } else if (q.kind === "routine") {
-      text = await runScriptedRoutine(q, use, signal);
-    } else if (q.kind === "tasks") text = (await use("task_list", {})).text || "Your Tasks list is empty.";
-    else if (q.kind === "add-task") {
-      const r = await use("task_add", { title: q.title });
-      if (r.isError) throw new Error(r.text);
-      text = r.text;
-    } else if (q.kind === "calendar") text = await calendarText(q.day, use);
-    else if (q.kind === "my-day") {
-      // Each part is optional: a bot without calendar or weather still gets the rest.
-      const parts: string[] = [];
-      const tryPart = async (f: () => Promise<string>) => { try { parts.push(await f()); } catch (e) { if (signal.aborted) throw e; } };
-      await tryPart(() => calendarText("today", use));
-      await tryPart(async () => { const r = await use("weather_forecast", { day: "today" }); if (r.isError) throw new Error(r.text); return r.text; });
-      await tryPart(async () => `Tasks:\n${(await use("task_list", {})).text || "Your Tasks list is empty."}`);
-      if (!parts.length) throw new Error("No part of today's summary could be read.");
-      text = parts.join("\n\n");
-    } else if (q.kind === "replies") {
-      const r = await use("reply_desk_list", { status: "pending" });
-      if (r.isError) throw new Error(r.text);
-      const items = JSON.parse(r.text) as { sender?: string; service?: string; subject?: string; preview?: string; text?: string; at?: string }[];
-      text = items.length
-        ? `Waiting for your reply (${items.length}):\n${items.slice(0, 8).map((i) => `- ${i.sender || "Someone"} (${i.service || "message"}): ${safe(i.subject || i.preview || i.text || "", 90)}`).join("\n")}${items.length > 8 ? `\n…and ${items.length - 8} more on the Reply Desk.` : ""}`
-        : "Nothing on the Reply Desk is waiting for a reply.";
-    } else if (q.kind === "missed-calls") {
-      const r = await use("phone_notifications", { since_hours: 24, limit: 200 });
-      if (r.isError) throw new Error(r.text);
-      const calls = (JSON.parse(r.text) as { title: string; text: string; postedAt: string }[]).filter((n) => /missed call/i.test(`${n.title} ${n.text}`));
-      text = calls.length
-        ? `Missed calls in the last 24 hours:\n${calls.slice(0, 10).map((c) => `- ${localParts(new Date(c.postedAt)).hm} ${safe((c.text.match(/missed call from\s+(.+)/i)?.[1] ?? c.title.replace(/missed call/i, "")).trim() || "Unknown caller", 60)}`).join("\n")}`
-        : "No missed calls in the last 24 hours (that the phone showed DanDroid).";
-    } else if (q.kind === "routines") {
-      const r = await use("routine_list", {});
-      if (r.isError) throw new Error(r.text);
-      const list = JSON.parse(r.text) as { title: string; scheduleText: string; enabled: boolean; mode: string; nextRunAt: string | null }[];
-      text = list.length
-        ? `Your routines (${list.length}):\n${list.map((x) => `- ${x.title}: ${x.scheduleText}${x.enabled ? "" : " (paused)"} · ${x.mode === "script" ? "saved code, no AI" : "AI"}`).join("\n")}`
-        : "This bot has no routines yet.";
-    } else if (q.kind === "what-i-did") {
-      const r = await use("what_i_did", { days: 1 });
-      if (r.isError) throw new Error(r.text);
-      text = r.text;
-    } else if (q.kind === "journeys") {
-      const r = await use("journeys_today", {});
-      if (r.isError) throw new Error(r.text);
-      const list = JSON.parse(r.text) as { title: string; start: string; place: string | null; onMyWay: boolean; leaveBy: string | null }[];
-      if (!Array.isArray(list)) throw new Error("Journeys didn't return a list.");
-      text = list.length
-        ? `Today's journeys:\n${list.map((j) => `- ${localParts(new Date(j.start)).hm} ${j.title}${j.place ? ` at ${j.place}` : ""}${j.onMyWay ? " (on your way)" : j.leaveBy ? `: leave by ${localParts(new Date(j.leaveBy)).hm}` : ""}`).join("\n")}${list.some((j) => !j.leaveBy && !j.onMyWay) ? "\n(Ask \"how long to drive there?\" for live traffic.)" : ""}`
-        : "No journeys today.";
-    } else throw new Error("No plain-code answer for this.");
-  }
+  const tools = q.kind === "clock" ? [] : await toolsFor(bot, true);
+  const use = async (name: string, input: Record<string, unknown>) => {
+    if (!tools.some((t) => t.spec.name === name)) throw new Error(`This bot can't use ${name}.`);
+    const r = await runTool(bot, tools, { type: "tool_use", id: newTurnId(), name, input }, signal, chat.add);
+    if (r.type !== "tool_result") throw new Error("no result");
+    failed ||= !!r.isError;
+    return { text: String(r.content ?? ""), isError: Boolean(r.isError) };
+  };
+  const text = await runIntent(q, { use, signal, safe, calendarText, runScriptedRoutine });
   signal.throwIfAborted();
-  const m = chat.add(bot.id, { role: "assistant", text, status: "done" });
-  emit("message", { botId: bot.id, message: m });
-  activityStep(bot.id, { stage: "respond", capability: "rules", status: "completed", summary: `Answered by plain code in ${((Date.now() - started) / 1000).toFixed(1)} s (no AI)` });
   if (q.kind === "weather" || q.kind === "calendar") {
     const { guess, ...kept } = q as Extract<Quick, { kind: "weather" }>;
     lastQuick.set(bot.id, { q: kept as Quick, at: Date.now() });
   }
+  finishPlain(bot, chat, said, text, started);
+  if (!failed && q.kind !== "routine" && text.trim()) countSaved("quick");
+}
+
+function finishPlain(bot: Bot, chat: ReturnType<typeof beginChatTurn>, said: string, text: string, started: number, recipe?: { id: string; title: string }) {
+  const m = chat.add(bot.id, { role: "assistant", text, recipe, status: "done" });
+  emit("message", { botId: bot.id, message: m });
+  activityStep(bot.id, { stage: "respond", capability: "rules", status: "completed", summary: `Answered by plain code in ${((Date.now() - started) / 1000).toFixed(1)} s (no AI)` });
   const h = history(bot.id);
   h.push({ role: "user", content: [{ type: "text", text: said }] }, { role: "assistant", content: [{ type: "text", text }] });
   setHistory(bot.id, h);
@@ -592,12 +577,6 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   const cur = getBot(bot.id);
   if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
 }
-
-/** Text shown in a quick answer (and kept in the chat history the AI reads later): codes and keys are never included. */
-const safe = (t: string, max: number) => {
-  const c = clip(t.replace(/\s+/g, " ").trim(), max);
-  return looksSecret(c) || looksLikeCode(c) ? "[hidden: looks like a code, key or password]" : c;
-};
 
 /** One day's or a few days' calendar, in plain code (calendar_day for each date, at most 7). */
 async function calendarText(phrase: string, use: (name: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>) {
@@ -685,7 +664,7 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
   updateSettings((s) => {
     s.lastProvider[bot.id] = { ...report, failed: report.failed.slice(-5), at: new Date().toISOString() };
   });
-  if (res.ok || signal.aborted) return;
+  if (res.ok || signal.aborted) return st.acted ? undefined : st.answer;
   for (const f of res.failed) void noteFailure(provider(f.provider), f.error).catch(() => {});
   if (!st.quiet) throw res.error;
   // Every AI failed: one plain message, naming who was tried.
@@ -782,6 +761,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
     }
     let text = "";
     let turn: ModelTurn;
+    let reused = false;
     const system = systemPrompt(bot);
     // Count before sending: older chat is summarised if it is too big; the latest message and this turn's tool work stay as they are.
     let req = shrink(prepareRequest({ system, history: h, tools }));
@@ -797,7 +777,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
       text += d;
       st.visible = true;
       emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
-    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { onReuse: () => { reused = true; }, bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
     try {
       let trimmed = false;
       for (;;) {
@@ -849,7 +829,8 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
     h.push({ role: "assistant", content: turn.blocks });
     const calls = turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[];
     if (cutOff || !calls.length) {
-      const next = escalation(choice, { text: finalText, stopReason: turn.stopReason, toolResults, toolsOffered: !!req.tools.length }, !!st.acted, signal.aborted || !!st.escalated);
+      st.answer = { text: finalText, stopReason: turn.stopReason, toolResults, toolsOffered: !!req.tools.length };
+      const next = escalation(choice, st.answer, !!st.acted, signal.aborted || !!st.escalated);
       if (next) {
         st.escalated = true;
         showRetry(bot.id, chat.add, next.note);
@@ -860,6 +841,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
         return runApiTurn(bot, p, batch, request, signal, st, primary, exclude, next);
       }
       if (cutOff) lastFailed.add(bot.id);
+      else if (reused && finalText.trim() && !signal.aborted) countSaved("reused");
       break;
     }
     const results: Block[] = [];
@@ -1022,7 +1004,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
   let model = bot.model ?? p.defaultModel;
   let effort: string | undefined;
   let choice: ReturnType<typeof pickModel> = null;
-  let offered: Tool[] = [];
+  const offered = await toolsFor(bot, false, true);
   let acted = !!o.st?.acted;
   let finalText = "";
   const toolResults: Answer["toolResults"] = [];
@@ -1030,7 +1012,6 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
     const routineId = currentRunTags(bot.id).map(t => getRun(t)?.routineId).find(Boolean);
     // Scoring must never wait for connected apps to fetch their tool list.
     const request = o.request ?? text;
-    offered = await toolsFor(bot, false, true);
     choice = pickModel(p, request, { ...routingContext(bot, request, o.source, routineId,
       estimateTokens(system + sentPrompt), offered, attachments), ...retry });
     model = choice?.model ?? p.defaultModel;
@@ -1150,7 +1131,9 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       if (streamed) lastReply.set(bot.id, streamed);
     }
   }
-  const next = escalation(choice, { text: streamed || finalText, toolResults, toolsOffered: !!offered.length }, acted, signal.aborted || !!o.st?.escalated);
+  const answer = { text: streamed || finalText, toolResults, toolsOffered: !!offered.length };
+  if (o.st) o.st.answer = answer;
+  const next = escalation(choice, answer, acted, signal.aborted || !!o.st?.escalated);
   if (next) {
     if (o.st) o.st.escalated = true;
     showRetry(bot.id, chat.add, next.note);
@@ -1182,4 +1165,32 @@ export async function isolatedSubscription(subId: "chatgpt", prompt: string, sys
     if (event.kind === "usage" && event.usage) void noteUsage(p, event.usage).catch(() => {});
   }
   return { text: text.trim(), provider: p.id, model: p.defaultModel };
+}
+
+export async function learnFromChat(bot: Bot, item: Queued, boundary: string, end: string, final: Answer, draft = writeDraft) {
+  const rows = messages(bot.id, undefined, Infinity);
+  const start = rows.findIndex(m => m.id === boundary);
+  const index = rows.findIndex(m => m.id === item.msgId);
+  const last = rows.findIndex(m => m.id === end);
+  if (index < 0 || start < index || last <= start) return;
+  const turn = rows.slice(start + 1, last + 1);
+  if (!turn.some(m => m.tool) || final.toolResults.some(t => t.isError)) return;
+  const tools = await toolsFor(bot, true);
+  const cards = turn.flatMap(m => m.role === "tool" && m.tool ? [m.tool] : []);
+  const direct = cards.filter(c => c.name !== gw.GATEWAY_NAME);
+  const unmatched = [...direct];
+  for (const card of cards) {
+    if (card.name !== gw.GATEWAY_NAME) continue;
+    const input = card.input as { action?: string; tool?: string; args?: unknown } | undefined;
+    if (input?.action === "discover") continue;
+    if (input?.action !== "execute" || !input.tool || card.isError || card.status !== "done") return;
+    const name = input.tool, args = input.args ?? {};
+    const duplicate = unmatched.findIndex(c => c.name === name && isDeepStrictEqual(c.input ?? {}, args));
+    if (duplicate >= 0) unmatched.splice(duplicate, 1);
+    else direct.push({ ...card, name, input: args });
+  }
+  const calls = direct.map(c => ({ ...c, mayAct: mayAct(tools, c.name, c.input) }));
+  await learnRecipe({ botId: bot.id, source: item.source, request: item.raw ?? item.text, attachments: item.attachments,
+    answer: final.text, stopReason: final.stopReason, calls, earlier: rows.slice(0, index), at: Date.parse(rows[index].at),
+    failed: turn.some(m => m.status === "error" || m.status === "stopped") }, draft);
 }

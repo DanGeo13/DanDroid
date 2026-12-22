@@ -272,6 +272,7 @@ function Home({ poll }: { poll: boolean }) {
         if (e.type === "alerts.read") setUnreadAlerts(e.unread ?? 0);
         if (["message", "message.updated", "settings.changed"].includes(e.type)) softRefresh();
         if (e.type === "reply-desk") setPendingReplies(e.pending ?? 0);
+        if (e.type === "learned.changed") window.dispatchEvent(new Event("dandroid-learned"));
         if (e.type === "todos") (setTasksNeedYou(e.count ?? 0), window.dispatchEvent(new Event("dandroid-todos")));
       }, s.seq, poll);
     });

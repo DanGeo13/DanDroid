@@ -73,6 +73,7 @@ test("no broken deep links: every link the engine and Android app send opens a s
   for (const f of walk("android/app/src/main/java", ".kt")) for (const m of read(f).matchAll(/putExtra\("link", "([a-z]+:)/g)) sent.add(m[1]);
   assert.ok(sent.has("settings:phone") && sent.has("improve:") && sent.has("call:"), [...sent].join(", "));
   for (const l of sent) assert.ok(nav.parseLink(l), `link "${l}" goes nowhere`);
+  assert.deepEqual(nav.parseLink("settings:things-i-ve-learned"), { kind: "settings", tab: "Things I've learned" });
   assert.deepEqual(nav.parseLink("settings:phone"), { kind: "settings", tab: "Phone" });
   assert.deepEqual(nav.parseLink("settings:ai-brain"), { kind: "settings", tab: "AI brain" });
   assert.deepEqual(nav.parseLink("settings:routines-alerts"), { kind: "settings", tab: "Routines & alerts" });

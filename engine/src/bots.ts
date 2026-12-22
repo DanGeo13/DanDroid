@@ -1,3 +1,4 @@
+import * as recipes from "./recipes/store.ts";
 import fs from "node:fs";
 import { collection, dataPath } from "./store.ts";
 import { id, now } from "./util.ts";
@@ -53,6 +54,7 @@ export interface HelperInfo {
 }
 
 export interface ChatMessage {
+  recipe?: { id: string; title: string };
   route?: Pick<import("./model-router.ts").ModelChoice, "tier" | "effort" | "reason" | "escalatedFrom" | "model"> & { why?: string };
   id: string;
   role: "user" | "assistant" | "tool" | "note";
@@ -150,6 +152,7 @@ export function updateBot(botId: string, patch: Partial<Bot>): Bot {
 }
 
 export function deleteBot(botId: string) {
+  for (const r of recipes.list(botId)) recipes.remove(r.id);
   botsFile.update((all) => {
     const i = all.findIndex((b) => b.id === botId);
     if (i >= 0) all.splice(i, 1);

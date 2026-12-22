@@ -61,12 +61,19 @@ export function addTodo(input: { title: string; note?: string; due?: string; imp
 }
 
 /** A bot noticed something the person probably needs to do. Duplicates (same title, still open) are ignored. */
-export function suggestTodo(input: { title: string; why: string; by: string; due?: string }, at = new Date()): Todo | null {
+type SuggestionInput = { title: string; why: string; by: string; due?: string };
+export function prepareSuggestion(input: SuggestionInput) {
   const title = cleanTitle(input.title);
   const why = clip(String(input.why ?? "").replace(/\s+/g, " ").trim(), 200);
   if (!title || !why) throw new Error("A suggestion needs a short title and why it's needed.");
   const same = store.get().find((x) => x.title.toLowerCase() === title.toLowerCase() && x.status === "open");
-  if (same) return null;
+  return same ? null : { ...input, title, why };
+}
+
+export function suggestTodo(input: SuggestionInput, at = new Date()): Todo | null {
+  const prepared = prepareSuggestion(input);
+  if (!prepared) return null;
+  const { title, why } = prepared;
   const t: Todo = { id: newId("todo"), title, why, source: "suggested", by: clip(input.by, 40), important: false, ...(checkDue(input.due) ? { due: checkDue(input.due) } : {}), status: "open", createdAt: at.toISOString() };
   store.update((l) => {
     l.push(t);
