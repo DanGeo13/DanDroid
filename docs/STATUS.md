@@ -55,7 +55,7 @@ it describes.
     the code (same code again after 1, 5 and 15 minutes, no AI), new code is tried out before it is trusted, code that
     breaks is rewritten and never given up on, and a restart or quiet hours no longer turn a run into an AI run. In a
     simulated 60 days, 253 successful runs needed 13 AI answers (`engine/test/repeat.test.mjs`). Rules:
-    [TASK-CODE.md](TASK-CODE.md). Desktop tests: 653 run, 650 pass, 3 skipped. Not tested on the phone.
+    [TASK-CODE.md](TASK-CODE.md). Desktop tests: 658 run, 655 pass, 3 skipped. Not tested on the phone.
   - In progress: more accurate dictation (branch `dictation`; the phone part needs a new app), then the other parts.
 
 ## Merged since 7 Dec 2026
