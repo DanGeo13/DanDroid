@@ -1,3 +1,4 @@
+import { AiBrain } from "./ai-brain.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { groupFeatures, shown } from "./feature-groups.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -511,7 +512,7 @@ function OldModelFiles() {
   );
 }
 
-function AiTab({ bots }: { bots: Bot[] }) {
+function AiTab({ bots, openBrain }: { openBrain: () => void;  bots: Bot[] }) {
   const [s, reload] = useLoad<any>("settings");
   const [subs, reloadSubs] = useLoad<any[]>("subs");
   useEffect(() => {
@@ -547,7 +548,7 @@ function AiTab({ bots }: { bots: Bot[] }) {
       ))}
       <AddEndpoint onAdded={reload} />
       <FallbackOrder s={s} bots={bots} reload={reload} />
-      <SmartModels providers={s.providers} />
+      <SmartModels openBrain={openBrain} providers={s.providers} />
       <TokenSavings />
       <OldModelFiles />
     </>
@@ -636,21 +637,15 @@ function FallbackOrder({ s, bots, reload }: { s: any; bots: Bot[]; reload: () =>
 }
 
 /** Smart model choice: ChatGPT thinks more or less by the request; every AI can use Dan's models (free ones optional). */
-function SmartModels({ providers }: { providers: Provider[] }) {
+function SmartModels({ providers, openBrain }: { openBrain: () => void;  providers: Provider[] }) {
   const [d, reload] = useLoad<any>("models/smart");
-  const others = providers.filter((p: any) => p.enabled || p.subId === "chatgpt");
+  const others = providers.filter((p: any) => p.enabled && p.id !== "chatgpt" && p.subId !== "chatgpt");
   if (!d) return null;
   return (
     <div class="section">
       <h2>Smart model choice</h2>
       <p class="help">Choose <b>Smart</b> as a bot's model and it picks a model for each request: quick requests and routines that have worked before use the cheapest; coding, research and long reports use the best. No extra AI call is made to decide.</p>
-      {d.chatgptEffort ? (
-        <>
-          <div class="ov-list"><span>ChatGPT: quick</span><strong>{d.chatgptEffort.light.label}</strong></div>
-          <div class="ov-list"><span>ChatGPT: everyday</span><strong>{d.chatgptEffort.standard.label}</strong></div>
-          <div class="ov-list"><span>ChatGPT: hardest</span><strong>{d.chatgptEffort.heavy.label}</strong></div>
-        </>
-      ) : null}
+      <button class="btn" onClick={openBrain}>ChatGPT's models: Settings → AI brain</button>
       {others.map((p: any) => (
         <LadderForm key={p.id} p={p} ladder={d.ladders?.[p.id] ?? {}} free={d.free?.[p.id] ?? []} onSaved={reload} />
       ))}
@@ -760,9 +755,9 @@ function LadderForm({ p, ladder, free, onSaved }: { p: any; ladder: any; free: s
       <summary>{p.label}{ladder.light || ladder.heavy || ladder.preferFree ? " · set" : ""}</summary>
       <p class="help">Type the exact model names this service offers, cheapest first (use Check on a bot to test one). Leave blank to keep its default.</p>
       <datalist id={list}>{[...(p.models ?? []), ...(p.customModels ?? [])].map((m: string) => <option value={m} />)}</datalist>
-      {row("light", "Quick requests (cheapest)", p.subId === "chatgpt" ? "e.g. the mini model" : "")}
+      {row("light", "Quick requests (cheapest)", "")}
       {row("standard", "Everyday", "")}
-      {row("heavy", "Hardest (your maximum)", p.subId === "chatgpt" ? "e.g. gpt-6.1" : "")}
+      {row("heavy", "Hardest (your maximum)", "")}
       <label class="toggle">
         <span>
           Use free models for quick and everyday requests
@@ -2221,7 +2216,7 @@ function MemoryTab() {
   );
 }
 
-export const SETTINGS_TABS = ["Overview", "AI", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
+export const SETTINGS_TABS = ["Overview", "AI", "AI brain", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
 
 /** Settings that need Dan's own hands: sign-ins and phone permissions. Everything else DanDroid sets when asked in chat. */
 const NEEDS_YOU = [
@@ -2336,7 +2331,7 @@ export function Settings({ tab, setTab, bots, onBack, openMain }: { tab: string;
         <h1>{overview ? "Settings" : tab}</h1>
       </div>
       <div class="page">
-        {overview ? <Overview setTab={setTab} openMain={openMain} /> : tab === "AI" ? <AiTab bots={bots} /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
+        {overview ? <Overview setTab={setTab} openMain={openMain} /> : tab === "AI" ? <AiTab bots={bots} openBrain={() => setTab("AI brain")} /> : tab === "AI brain" ? <AiBrain /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
       </div>
     </>
   );

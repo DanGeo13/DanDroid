@@ -702,10 +702,10 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
 
 type Retry = ReturnType<typeof escalation>;
 
-function replyRoute(choice: ReturnType<typeof pickModel>, model: string, effort?: string): ChatMessage["route"] {
+function replyRoute(choice: ReturnType<typeof pickModel>, model: string, effort?: string, why?: string): ChatMessage["route"] {
   if (!choice) return;
   const { tier, reason, escalatedFrom } = choice;
-  return { tier, reason, escalatedFrom, model, effort };
+  return { tier, reason, escalatedFrom, model, effort, why };
 }
 
 function mayAct(tools: Tool[], name?: string, input?: any) {
@@ -843,7 +843,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
     // Cut off by the length cap: say so, and don't treat it as a finished answer (no half-written action ran).
     const cutOff = turn.stopReason === "max_tokens";
     if (cutOff) finalText = `${finalText}${finalText ? "\n\n" : ""}⚠️ This reply was cut off because it hit the length limit. Ask me to continue or to do it in smaller parts.`;
-    patchMessage(bot.id, reply.id, { text: finalText, status: "done", route: replyRoute(choice, model) });
+    patchMessage(bot.id, reply.id, { text: finalText, status: "done", route: replyRoute(choice, model, undefined, retry?.why) });
     if (finalText.trim()) lastReply.set(bot.id, finalText);
     emit("message.updated", { botId: bot.id, messageId: reply.id, text: finalText, status: finalText ? "done" : "empty" });
     h.push({ role: "assistant", content: turn.blocks });
@@ -1070,7 +1070,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       saveSession(bot.id, p.subId!, primary, ev.sessionId);
     } else if (ev.kind === "delta" && ev.text) {
       if (!streaming) {
-        streaming = chat.add(bot.id, { route: replyRoute(choice, model, run.effort), role: "assistant", text: "", status: "streaming" });
+        streaming = chat.add(bot.id, { route: replyRoute(choice, model, run.effort, retry?.why), role: "assistant", text: "", status: "streaming" });
         emit("message", { botId: bot.id, message: streaming });
       }
       streamed += ev.text;
@@ -1085,7 +1085,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
         streaming = null;
         streamed = "";
       } else {
-        current = chat.add(bot.id, { route: replyRoute(choice, model, run.effort), role: "assistant", text: ev.text, status: "done" });
+        current = chat.add(bot.id, { route: replyRoute(choice, model, run.effort, retry?.why), role: "assistant", text: ev.text, status: "done" });
         emit("message", { botId: bot.id, message: current });
       }
       finalText = ev.text;

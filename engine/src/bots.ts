@@ -53,7 +53,7 @@ export interface HelperInfo {
 }
 
 export interface ChatMessage {
-  route?: Pick<import("./model-router.ts").ModelChoice, "tier" | "effort" | "reason" | "escalatedFrom" | "model">;
+  route?: Pick<import("./model-router.ts").ModelChoice, "tier" | "effort" | "reason" | "escalatedFrom" | "model"> & { why?: string };
   id: string;
   role: "user" | "assistant" | "tool" | "note";
   text: string;
