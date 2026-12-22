@@ -19,7 +19,7 @@ it describes.
   `engine/src/workflow/review-prefs.ts`. Also fixed a chat-sync race: a note that arrived while a reply was finishing
   never reached the AI. On-phone speech and voices stay. Desktop tests: 515, 512 pass, 0 fail, 3 skipped. The app
   (APK) was not built here (no Android SDK). Not tested on the phone.
-- **Stage 3, smart model choice** (branch `stage-3-smart-model-choice`, engine 0.17.91): each request from a bot
+- **Stage 3, smart model choice** (merged as #146, engine 0.17.91): each request from a bot
   set to Smart gets a slot (Quick, Everyday, Hard or Deep) picked by plain code in well under 5 ms
   (`engine/src/routing/`). Quick is a strict allow-list; everything else starts at Everyday, with floors for
   troubleshooting and research. Voice calls and the assistant pop-up step down a tier, and background work steps down
@@ -29,13 +29,17 @@ it describes.
   Also: a Settings button deletes the old on-phone AI model files (asks first), and the old Smart models box loads
   again (its route was shadowed). Golden set 136/136; private unseen requests about 85%, mostly erring high.
   Desktop tests: 541, 538 pass, 0 fail, 3 skipped. Not tested on the phone.
-- Next: Stage 4 (waits for Dan's go-ahead).
-
-## Also in progress
-
-- **Indexers** (PR #142, engine 0.17.92): More → Indexers. Your own Torznab list, and Prowlarr managed from DanDroid
-  (on another device, or inside DanDroid as an experiment that is off by default). Guide: [INDEXERS.md](INDEXERS.md).
-  The real Prowlarr has not been run on a phone; it may not start.
+- **Stage 4, AI-free repeat tasks** (branch `stage-4-ai-free-tasks`, engine 0.17.93): plain code does more, so fewer
+  requests need AI. Quick answers now come from one typed list of 13 kinds (`engine/src/quick/registry.ts`). When you ask
+  the same bot for the same thing twice in 30 days, DanDroid can save a short script that finds the answer
+  (`engine/src/recipes/`), but only if a test run gives the same facts as the AI did. Saved answers only read, match
+  strictly, can reach only the websites the first answer used, and never mix web pages with private data. Three failures in a row, or
+  asking again within 2 minutes, hands the request back to the AI. New page Settings → Things I've learned (switch off,
+  delete, see the code), a note under each such reply, and "AI calls saved" there and on Usage. In a desktop trial with
+  a real model and made-up web pages, 8 of 9 suitable requests were learned and 13 follow-up checks gave no wrong
+  answer; real pages will be harder. Calendar answers are not reused between requests. Desktop tests: 628, 625 pass, 0 fail, 3 skipped.
+  Not tested on the phone.
+- Next: Stage 5 (waits for Dan's go-ahead).
 
 ## Merged since 7 Dec 2026
 
@@ -71,12 +75,12 @@ From GitHub's merged pull requests. Check each PR for what was tested on the pho
 - [#139](https://github.com/DanGeo13/DanDroid/pull/139) (2026-12-13): Plain code first for follow-ups, checks and saved-code routines; one model per turn
 - [#140](https://github.com/DanGeo13/DanDroid/pull/140) (2026-12-13): More plain code: calendar for any day, everyday questions, alert routine scripts; online AI first
 - [#141](https://github.com/DanGeo13/DanDroid/pull/141) (2026-12-14): ChatGPT mode, Claude Code removed, smart thinking effort, TypeScript task code (engine 0.17.87)
+- [#142](https://github.com/DanGeo13/DanDroid/pull/142) (2026-12-22): Indexers: your own Torznab list, and Prowlarr managed from DanDroid (engine 0.17.92). Guide: [INDEXERS.md](INDEXERS.md). The real Prowlarr has not been run on a phone; it may not start.
 
 ## Open pull requests
 
 - [#26](https://github.com/DanGeo13/DanDroid/pull/26): Delivery plan: stage-by-stage expansion (TomTom, TfNSW, BoM)
 - [#28](https://github.com/DanGeo13/DanDroid/pull/28): Prefer Chrome for external websites and finish AMP review details
-- [#142](https://github.com/DanGeo13/DanDroid/pull/142): Indexers: your own Torznab list, and Prowlarr managed from DanDroid (engine 0.17.88)
 
 ## Notes from 7 Dec 2026
 
