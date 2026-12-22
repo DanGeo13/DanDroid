@@ -6,7 +6,9 @@ A one-page guide. The details and the safety design are in [RELEASING.md](RELEAS
 
 - The change is **merged into `main`** through a pull request.
 - `version.json` has a **higher `engine` number** than the one phones have now. The release refuses otherwise.
-- It's an **engine/screens** change. App (APK) releases aren't handled yet.
+- If `version.json` also has a higher `apk` number, the same run builds the **app** too. The preview shows it, and the
+  phone then asks you to tap to install it.
+- No older release run is still waiting for approval. **Reject** it first, or the new one may queue behind it.
 - If the release changes screens or navigation, tick the **manual checklist** in
   [NAVIGATION_RULES.md](../NAVIGATION_RULES.md#manual-checklist-every-release) after it reaches the phone.
 

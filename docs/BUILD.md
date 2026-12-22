@@ -28,7 +28,8 @@ cd engine && node build.mjs && ENGINE_NODE_ARGS="--no-expose-wasm -r ./test/phon
 ```
 
 - `test/phone-like.cjs` makes Node behave like the phone (no WebAssembly). Keep it on.
-- The full suite takes about 4 minutes. Expect **0 failures and 2 skipped**.
+- The full suite takes about 4 minutes. Expect **0 failures and 3 skipped** (the website relay twice, and signing
+  the app, which needs the Android tools).
 - To run one file: `node --test test/<name>.test.mjs`, with the same `ENGINE_NODE_ARGS`, after `node build.mjs`.
 - `test/selfupdate.test.mjs` compares `version.json` with the build. **Rebuild after changing `version.json`.**
 - Test helpers:
