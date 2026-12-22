@@ -1104,7 +1104,7 @@ function RoutinesTab({ bots }: { bots: Bot[] }) {
 }
 
 // ---------------- Phone: Tailscale, updates, background ----------------
-/** Notification reading: apps you choose (e.g. Meta's Muse), read-only. */
+/** Notification reading: your other assistants and apps you choose, read-only. */
 function NotificationReading() {
   const [d, reload] = useLoad<any>("notifications/phone");
   const [mw, reloadMw] = useLoad<any>("muse-watch");
@@ -1112,7 +1112,7 @@ function NotificationReading() {
   const n = d.native;
   const chosen: string[] = n?.packages ?? [];
   const seen: Record<string, string> = n?.seen ?? {};
-  const museGuess = Object.entries(seen).filter(([pkg, label]) => /muse/i.test(`${label} ${pkg}`)).map(([pkg]) => pkg);
+  const museGuess = Object.entries(seen).filter(([pkg, label]) => /\bmuse\b/i.test(`${label} ${pkg}`)).map(([pkg]) => pkg);
   const isOn = (pkg: string) => (chosen.length ? chosen.includes(pkg) : museGuess.includes(pkg));
   const toggle = (pkg: string) => run(async () => (await api("notifications/watch", { method: "PUT", body: { packages: isOn(pkg) ? (chosen.length ? chosen : museGuess).filter((p) => p !== pkg) : [...(chosen.length ? chosen : museGuess), pkg] } }), reload()))();
   const total = Object.values(d.counts ?? {}).reduce((a: number, b: any) => a + Number(b), 0);
@@ -1120,28 +1120,34 @@ function NotificationReading() {
     <div class="section">
       <h2>Notification reading</h2>
       <p class="help">
-        DanDroid reads notifications from the apps you choose — by default Meta's <b>Muse</b> — so it can learn what a good assistant anticipates, start routines, and let bots look at them. Read-only: it never acts in those apps. Android only lets apps read notifications still in your notification shade and new ones; dismissed ones can't be read by any app.
+        DanDroid reads notifications from your other assistants (<b>Muse</b>, <b>Duet</b> and <b>Dots</b>) and any other apps you choose. It learns what a good assistant anticipates, can start routines, and lets bots look at them. It only reads: it never acts in those apps. When your bots review them, the text goes to your online AI. Android only lets apps read notifications still in your notification shade and new ones; dismissed ones can't be read by any app.
       </p>
       {mw ? (
         <div class="subsection">
-          <div class="toggle">
+          <div class="toggle" style={{ flexWrap: "wrap" }}>
             <span>
-              <b>Muse watch</b> <span class={`pill ${mw.enabled ? "ok" : ""}`}>{mw.enabled ? "on" : "off"}</span>
+              <b>Learn from your other assistants</b> <span class={`pill ${mw.enabled ? "ok" : ""}`}>{mw.enabled ? "on" : "off"}</span>
             </span>
-            <button class="btn secondary small" onClick={run(async () => (await api("muse-watch", { method: "PUT", body: { enabled: !mw.enabled } }), reloadMw()))}>
+            <button class="btn secondary small" style={{ flex: "none" }} onClick={run(async () => (await api("muse-watch", { method: "PUT", body: { enabled: !mw.enabled } }), reloadMw()))}>
               {mw.enabled ? "Turn off" : "Turn on"}
             </button>
           </div>
           <p class="help">
-            Once a day (about {mw.time}) DanDroid looks at what Muse did for you and, when it can do the same safely, sets it up itself. It only reads and tells you; anything that would send, post, pay or change something becomes a suggestion for you to approve. Every change shows in Improvements with an Undo.
+            Once a day (about {mw.time}) DanDroid looks at what they did for you and, when it can do the same safely, sets it up itself. It only reads and tells you; anything that would send, post, pay or change something becomes a suggestion for you to approve. Every change shows in Improvements with an Undo.
           </p>
-          <p class="help">Last watch: {mw.lastWatchAt ? new Date(mw.lastWatchAt).toLocaleString() : "not yet"}.</p>
+          {mw.enabled ? mw.assistants.map((a: any) => (
+            <label class="toggle" key={a.id}>
+              <span>{a.name}{a.id === "dots" ? " (in the ChatGPT app)" : ""}</span>
+              <input type="checkbox" style={{ flex: "none" }} checked={a.on} onChange={run(async () => (await api("muse-watch", { method: "PUT", body: { assistant: a.id, on: !a.on } }), reloadMw(), reload()))} />
+            </label>
+          )) : null}
+          <p class="help">Last look: {mw.lastWatchAt ? new Date(mw.lastWatchAt).toLocaleString() : "not yet"}.</p>
           {mw.setUp?.length ? (
             <>
-              <p class="help">Set up from Muse watch:</p>
+              <p class="help">What it learned:</p>
               <ul>
                 {mw.setUp.map((x: any) => (
-                  <li class="help">{x.description}</li>
+                  <li class="help">{x.description} (from {x.from})</li>
                 ))}
               </ul>
             </>
@@ -1154,7 +1160,7 @@ function NotificationReading() {
         <p class="help">Notification reading needs the Android app.</p>
       ) : (
         <>
-          <div class="toggle">
+          <div class="toggle" style={{ flexWrap: "wrap" }}>
             <span>Access {n.access ? <span class="pill ok">allowed</span> : <span class="pill warn">not allowed yet</span>}</span>
             {!n.access ? (
               <button class="btn small" onClick={run(async () => api("notifications/allow", { body: {} }))}>
@@ -1167,7 +1173,7 @@ function NotificationReading() {
             )}
           </div>
           {!n.access ? <p class="help">Tap Allow, find <b>DanDroid (notifications you choose)</b> in the list and switch it on, then come back.</p> : null}
-          <p class="help" style={{ marginTop: ".5rem" }}>Apps to read {chosen.length ? "" : "(none chosen: any app called Muse)"}:</p>
+          <p class="help" style={{ marginTop: ".5rem" }}>Apps to read {chosen.length ? "" : "(none chosen: Muse only)"}:</p>
           <div class="seg" style={{ flexWrap: "wrap" }}>
             {Object.entries(seen)
               .sort((a, b) => a[1].localeCompare(b[1]))
@@ -1182,8 +1188,8 @@ function NotificationReading() {
             Read so far: {total || "none"}
             {Object.entries(d.counts ?? {}).length ? ` (${Object.entries(d.counts).map(([a, c]) => `${a}: ${c}`).join(", ")})` : ""}.
           </p>
-          <button class="btn secondary small" disabled={!Object.keys(d.counts ?? {}).some((a) => /muse/i.test(a))} onClick={run(async () => api("notifications/review", { body: {} }), "Improver is reviewing them — see its chat")}>
-            Review Muse notifications with Improver
+          <button class="btn secondary small" disabled={!d.help} onClick={run(async () => api("notifications/review", { body: {} }), "Improver is reviewing them — see its chat")}>
+            Review their notifications with Improver
           </button>
           {d.recent?.length ? (
             <details style={{ marginTop: ".5rem" }}>

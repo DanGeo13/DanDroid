@@ -2,7 +2,8 @@ import { collection } from "./store.ts";
 import { clip, now } from "./util.ts";
 import { localParts } from "./time.ts";
 import { notifyUser, inQuietHours } from "./notify.ts";
-import { receivedSince, recent, type PhoneNotification } from "./phone-notifications.ts";
+import { assistantHelp, recent, type PhoneNotification } from "./phone-notifications.ts";
+import { assistantsView, names, watchAssistants, type AssistantId } from "./assistants.ts";
 import { createRoutine, deleteRoutine, getRoutine, listRoutines, type Routine } from "./routines.ts";
 import { getMainBotId } from "./playbook.ts";
 import * as improve from "./improve.ts";
@@ -10,8 +11,8 @@ import { emit } from "./events.ts";
 import { needDevicePermission } from "./needs.ts";
 
 /**
- * Muse watch: once a day DanDroid looks at the Muse notifications it read
- * since the last watch, works out what kinds of proactive help Muse gives
+ * Learning from other assistants (first built for Muse, hence the file name): once a day DanDroid looks at the
+ * notifications it read from Muse, Duet and Dots since the last look, works out what kinds of proactive help they give
  * (a reminder at a set time, a check, a reply watch, a nudge, a plan), and
  * does the same itself — but only when that's safe:
  *   - notify-only / read-only jobs become a DanDroid routine (read-only tools
@@ -37,6 +38,8 @@ export interface KindRec {
   at: string;
   routineId?: string;
   proposalId?: string;
+  /** Which assistants showed it (missing: Muse, from before Duet and Dots were read). */
+  from?: AssistantId[];
   undone?: boolean;
 }
 
@@ -98,10 +101,11 @@ interface Classified {
   ymd: string;
   wd: number;
   fresh: boolean;
+  from: AssistantId;
 }
 
 /** In memory only; the words are looked at, never stored. */
-function classify(n: PhoneNotification, fresh: boolean): Classified | null {
+function classify(n: PhoneNotification & { from: AssistantId }, fresh: boolean): Classified | null {
   const words = `${n.title} ${n.text}`;
   const type = TYPES.find(([, re]) => re.test(words))?.[0];
   if (!type) return null;
@@ -110,7 +114,7 @@ function classify(n: PhoneNotification, fresh: boolean): Classified | null {
   const cls = ACTS.test(words) ? "act" : gap ? "gap" : "safe";
   const at = new Date(n.postedAt);
   const p = localParts(at);
-  return { type, topic, cls, gap, at, minutes: at.getHours() * 60 + at.getMinutes(), ymd: p.ymd, wd: p.wd, fresh };
+  return { type, topic, cls, gap, at, minutes: at.getHours() * 60 + at.getMinutes(), ymd: p.ymd, wd: p.wd, fresh, from: n.from };
 }
 
 export interface Pattern {
@@ -123,13 +127,14 @@ export interface Pattern {
   days: string[];
   times: number[];
   fresh: boolean;
+  from: AssistantId[];
 }
 
 const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 export const fmtMinutes = (m: number) => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, "0")} ${m < 720 ? "am" : "pm"}`;
 const dayNum = (ymd: string) => Date.parse(`${ymd}T12:00:00Z`) / 86400_000;
 
-/** Kinds Muse repeats: seen on at least two different days around the same time, at least one of them new since the last watch. */
+/** Kinds the assistants repeat (two of them doing the same thing counts together): seen on at least two different days around the same time, at least one of them new since the last watch. */
 export function findPatterns(items: Classified[]): Pattern[] {
   const groups = new Map<string, Classified[]>();
   for (const c of items) {
@@ -153,7 +158,7 @@ export function findPatterns(items: Classified[]): Pattern[] {
       const weekdays = new Set(cl.map((c) => c.wd));
       const weekly = weekdays.size === 1 && dayNum(days[days.length - 1]) - dayNum(days[0]) >= 7;
       const f = cl[0];
-      out.push({ type: f.type, topic: f.topic, cls: f.cls, gap: f.gap, freq: weekly ? "weekly" : "daily", minutes: Math.round(median / 5) * 5 % 1440, days, times: mins, fresh: true });
+      out.push({ type: f.type, topic: f.topic, cls: f.cls, gap: f.gap, freq: weekly ? "weekly" : "daily", minutes: Math.round(median / 5) * 5 % 1440, days, times: mins, fresh: true, from: [...new Set(cl.map((c) => c.from))] });
     }
   }
   return out.sort((a, b) => a.minutes - b.minutes || a.type.localeCompare(b.type));
@@ -165,10 +170,12 @@ const sameKind = (a: Pick<KindRec, "type" | "topic" | "freq" | "minutes">, b: Pi
 export const describe = (p: Pick<Pattern, "type" | "topic" | "freq" | "minutes" | "gap" | "cls">) =>
   `${TYPE_TEXT[p.type][0].toUpperCase()}${TYPE_TEXT[p.type].slice(1)} about ${p.cls === "gap" && p.gap ? GAP_TEXT[p.gap] : TOPIC_TEXT[p.topic]}, ${p.freq === "weekly" ? "every week" : "every day"} around ${fmtMinutes(p.minutes)}`;
 
-/** A short, generic description of what Muse did, from dates and times only. */
+const does = (p: Pattern) => (p.from.length > 1 ? "do" : "does");
+
+/** A short, generic description of what they did, from dates and times only. */
 function examples(p: Pattern): string {
   const shown = p.days.slice(-3).map((d) => d.slice(5).replace("-", "/"));
-  return `Muse sent ${p.days.length} of these (${shown.join(", ")}), usually around ${fmtMinutes(p.minutes)}.`;
+  return `${names(p.from)} did this on ${p.days.length} days (${shown.join(", ")}), usually around ${fmtMinutes(p.minutes)}.`;
 }
 
 /** Does a routine already do this (compare the routine's words and time)? */
@@ -195,7 +202,7 @@ const TASK: Record<Kind, string> = {
   "follow-up": "Gently nudge the person about anything they said they would follow up on, concerning {topic} (calendar_list, file_read, reply_desk_list).",
   plan: "Prepare a short plan for {topic}: what is coming up and what to get ready (calendar_list, file_read, web_search). Send it as one short note.",
 };
-const SAFE_LINE = "Only read, and tell the person with notify_user. Never send, post, pay, buy, delete, accept or change anything outside DanDroid. Set up from Muse watch.";
+const SAFE_LINE = "Only read, and tell the person with notify_user. Never send, post, pay, buy, delete, accept or change anything outside DanDroid. Set up by learning from the person's other assistants.";
 
 export function routinePrompt(p: Pattern): string {
   const topic = TOPIC_TEXT[p.topic];
@@ -208,17 +215,17 @@ function setUpRoutine(p: Pattern, botId: string): { routine: Routine; proposalId
   const wd = new Date(`${p.days[p.days.length - 1]}T12:00:00Z`).getUTCDay();
   const routine = createRoutine({
     botId,
-    title: clip(`Muse watch: ${description}`, 100),
+    title: clip(`Learned from ${names(p.from)}: ${description}`, 100),
     prompt: routinePrompt(p),
     schedule: p.freq === "weekly" ? { kind: "weekly", time, days: [wd] } : { kind: "daily", time },
     // Read-only tools plus notifications only.
     allowedTools: [...WATCH_TOOLS],
   });
   const prop = improve.recordApplied(
-    `Set up from Muse watch: ${description}`,
-    `Set up from Muse watch. DanDroid now does this itself with a read-only routine "${routine.title}". It only reads and tells you; it never sends, posts, pays, buys, deletes or changes anything outside DanDroid. ${examples(p)} Undo removes just this routine.`,
+    `Learned from ${names(p.from)}: ${description}`,
+    `DanDroid saw ${names(p.from)} doing this for you. DanDroid now does this itself with a read-only routine "${routine.title}". It only reads and tells you; it never sends, posts, pays, buys, deletes or changes anything outside DanDroid. ${examples(p)} Undo removes just this routine.`,
     "routine",
-    { evidence: examples(p), result: "Set up from Muse watch.", museWatch: { routineId: routine.id } },
+    { evidence: examples(p), result: `Learned from ${names(p.from)}.`, museWatch: { routineId: routine.id } },
   );
   return { routine, proposalId: prop.id, description };
 }
@@ -233,7 +240,7 @@ export interface WatchResult {
 }
 let running = false;
 
-/** One watch. Reads Muse notifications received since the last watch; does nothing (and sends nothing) if there are none. */
+/** One look at what the assistants did since the last one; does nothing (and sends nothing) if there are none. */
 export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promise<WatchResult> {
   const res: WatchResult = { ran: false, routines: 0, cards: 0, builds: 0 };
   if (!state().enabled) return { ...res, reason: "off" };
@@ -247,19 +254,20 @@ export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promi
       s.lastWatchDate = localParts(at).ymd;
     });
     emit("muse-watch.changed", {});
-    const fresh = receivedSince(since, "muse");
+    const fresh = assistantHelp({ receivedAfter: since });
     if (!fresh.length) {
       // Nothing from ANY app for two weeks usually means notification access is off: say so once, on a card.
-      if (!recent({ sinceHours: WATCH_DAYS * 24, limit: 1 }).length) needDevicePermission("Muse watch", "see notifications", "Settings → Phone → Notification reading", "settings:phone");
+      if (!recent({ sinceHours: WATCH_DAYS * 24, limit: 1 }).length) needDevicePermission("Learning from your other assistants", "see notifications", "Settings → Phone → Notification reading", "settings:phone");
       return { ...res, ran: true, reason: "none" };
     }
     const freshIds = new Set(fresh.map((n) => n.id));
-    const history = recent({ app: "muse", sinceHours: WATCH_DAYS * 24, limit: 3000 });
+    const history = assistantHelp({ days: WATCH_DAYS });
     const classified = history.map((n) => classify(n, freshIds.has(n.id))).filter((c): c is Classified => !!c);
     const patterns = findPatterns(classified).filter((p) => !state().kinds.some((k) => sameKind(k, p)));
     const ymd = localParts(at).ymd;
     const botId = getMainBotId();
     const setUp: string[] = [];
+    const learned: AssistantId[] = [];
     const cards: Pattern[] = [];
     const gaps: Pattern[] = [];
 
@@ -268,8 +276,9 @@ export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promi
       else if (p.cls === "gap") gaps.push(p);
       else if (botId && !covered(p)) {
         const made = setUpRoutine(p, botId);
-        file.update((s) => void s.kinds.push({ type: p.type, topic: p.topic, freq: p.freq, minutes: p.minutes, outcome: "routine", description: made.description, at: now(), routineId: made.routine.id, proposalId: made.proposalId }));
+        file.update((s) => void s.kinds.push({ type: p.type, topic: p.topic, freq: p.freq, minutes: p.minutes, from: p.from, outcome: "routine", description: made.description, at: now(), routineId: made.routine.id, proposalId: made.proposalId }));
         setUp.push(made.description);
+        learned.push(...p.from);
         res.routines++;
       }
     }
@@ -279,8 +288,8 @@ export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promi
       const description = describe(p);
       const r = improve.addSuggestions(`muse-watch-${ymd}`, [
         {
-          title: `Muse does this for you: ${description}`.slice(0, 120),
-          problem: "Muse does this for you by itself, but doing it would send, post, pay, buy, change or delete something outside DanDroid, so DanDroid has not set it up.",
+          title: `${names(p.from)} ${does(p)} this for you: ${description}`.slice(0, 120),
+          problem: `${names(p.from)} ${does(p)} this for you, but it would send, post, pay, buy, change or delete something outside DanDroid, so DanDroid has not set it up.`,
           change: `Set up a DanDroid routine for this, asking for your OK before each action. ${examples(p)}`,
           area: "other",
           risk: "medium",
@@ -288,7 +297,7 @@ export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promi
         },
       ]);
       if (r.added.length) {
-        file.update((s) => void s.kinds.push({ type: p.type, topic: p.topic, freq: p.freq, minutes: p.minutes, outcome: "card", description, at: now(), proposalId: r.added[0].id }));
+        file.update((s) => void s.kinds.push({ type: p.type, topic: p.topic, freq: p.freq, minutes: p.minutes, from: p.from, outcome: "card", description, at: now(), proposalId: r.added[0].id }));
         res.cards++;
       }
     }
@@ -301,11 +310,11 @@ export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promi
       file.update((s) => void (s.lastBuildDate = ymd));
       try {
         const b = await build(
-          `Muse watch: ${GAP_TEXT[gap.gap ?? ""] ?? "a new ability"}`,
-          `Meta's Muse proactively helps with this and DanDroid can't yet: ${description}. Add the read-only ability DanDroid needs to do the same job itself: it must only read information and tell the person with a notification, and must never send, post, pay, buy, delete, accept or change anything outside DanDroid. Add a test. Do not store or log message text.`,
+          `Learned from ${names(gap.from)}: ${GAP_TEXT[gap.gap ?? ""] ?? "a new ability"}`,
+          `${names(gap.from)} proactively ${gap.from.length > 1 ? "help" : "helps"} with this and DanDroid can't yet: ${description}. Add the read-only ability DanDroid needs to do the same job itself: it must only read information and tell the person with a notification, and must never send, post, pay, buy, delete, accept or change anything outside DanDroid. Add a test. Do not store or log message text.`,
         );
         if (b?.status !== "failed") {
-          file.update((s) => void s.kinds.push({ type: gap.type, topic: gap.topic, freq: gap.freq, minutes: gap.minutes, outcome: "build", description, at: now(), proposalId: b?.id }));
+          file.update((s) => void s.kinds.push({ type: gap.type, topic: gap.topic, freq: gap.freq, minutes: gap.minutes, from: gap.from, outcome: "build", description, at: now(), proposalId: b?.id }));
           res.builds++;
         }
       } catch {
@@ -316,11 +325,11 @@ export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promi
     if (setUp.length) {
       file.update((s) => void (s.lastSetUp = { at: now(), items: setUp }));
       await notifyUser({
-        title: `DanDroid now does ${setUp.length} thing${setUp.length === 1 ? "" : "s"} Muse was doing`,
+        title: `DanDroid now does ${setUp.length} thing${setUp.length === 1 ? "" : "s"} ${names(learned)} ${learned.length > 1 ? "were" : "was"} doing`,
         body: setUp.join("; ").slice(0, 400),
         priority: "normal",
         type: "muse-watch",
-        source: "Muse watch",
+        source: "Learning from your assistants",
         link: "improve:",
       });
     }
@@ -332,14 +341,14 @@ export async function runWatch(opts: { at?: Date; build?: BuildFn } = {}): Promi
   }
 }
 
-/** Undo: removes (or has already lost) exactly the routine Muse watch made, and remembers not to make it again. */
+/** Undo: removes (or has already lost) exactly the routine this made, and remembers not to make it again. */
 export function undo(proposalId: string) {
   const rec = state().kinds.find((k) => k.proposalId === proposalId && k.outcome === "routine");
-  if (!rec) throw new Error("That isn't something Muse watch set up.");
+  if (!rec) throw new Error("That isn't something DanDroid learned from another assistant.");
   if (rec.undone) throw new Error("Already undone.");
   if (rec.routineId && getRoutine(rec.routineId)) deleteRoutine(rec.routineId);
   file.update(() => void (rec.undone = true));
-  improve.markMuseUndone(proposalId, "Undone. The routine was removed and Muse watch won't set this up again.");
+  improve.markMuseUndone(proposalId, "Undone. The routine was removed and DanDroid won't set this up again.");
   emit("muse-watch.changed", {});
   return { ok: true };
 }
@@ -354,10 +363,11 @@ export function status() {
   const s = state();
   return {
     enabled: s.enabled,
+    assistants: assistantsView(),
     time: s.time,
     lastWatchAt: s.lastWatchAt ?? null,
     lastSetUp: s.lastSetUp ?? null,
-    setUp: s.kinds.filter((k) => k.outcome === "routine" && !k.undone).map((k) => ({ description: k.description, at: k.at, proposalId: k.proposalId })),
+    setUp: s.kinds.filter((k) => k.outcome === "routine" && !k.undone).map((k) => ({ description: k.description, from: names(k.from ?? ["muse"]), at: k.at, proposalId: k.proposalId })),
   };
 }
 
@@ -365,12 +375,16 @@ export function status() {
 let ticker: NodeJS.Timeout | null = null;
 export function startMuseWatch() {
   if (ticker) return;
+  let checks = 0;
   const tick = () => {
     const s = state();
+    // Every ten minutes: has one of the assistants sent its first notification? Then start reading it.
+    if (s.enabled && checks++ % 10 === 0) void watchAssistants();
     const p = localParts(new Date());
     if (!s.enabled || p.hm < s.time || s.lastWatchDate === p.ymd || inQuietHours()) return;
     void runWatch().catch(() => {});
   };
   ticker = setInterval(tick, 60_000);
   ticker.unref?.();
+  if (state().enabled) void watchAssistants();
 }
