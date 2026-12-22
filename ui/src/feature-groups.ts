@@ -28,6 +28,7 @@ export const FEATURE_GROUPS: FeatureGroup[] = [
   },
   { id: "compare", title: "Comparing options", about: "Bots compare options against your budget, with the working shown.", names: ["decisions.compare", "decisions.paydayBudget"] },
   { id: "memory", title: "Memory", about: "How much of what your bots know is sent with each message, and where it's kept.", names: ["memory.eidetic", "memory.lettaCoreBlock", "memory.gbrain", "memory.mcpService"] },
+  { id: "experiments", title: "Experiments", about: "Things that may not work on every phone. Off unless you switch them on.", names: ["prowlarr.builtin"] },
   { id: "savings", title: "Saving AI use", about: "Ways to send the AI less. With these off, DanDroid works exactly as before.", names: ["mastra.responseCache", "compress.contextGuru", "compress.layerCache"] },
 ];
 

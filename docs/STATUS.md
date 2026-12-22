@@ -31,6 +31,12 @@ it describes.
   Desktop tests: 541, 538 pass, 0 fail, 3 skipped. Not tested on the phone.
 - Next: Stage 4 (waits for Dan's go-ahead).
 
+## Also in progress
+
+- **Indexers** (PR #142, engine 0.17.92): More → Indexers. Your own Torznab list, and Prowlarr managed from DanDroid
+  (on another device, or inside DanDroid as an experiment that is off by default). Guide: [INDEXERS.md](INDEXERS.md).
+  The real Prowlarr has not been run on a phone; it may not start.
+
 ## Merged since 7 Dec 2026
 
 From GitHub's merged pull requests. Check each PR for what was tested on the phone.
