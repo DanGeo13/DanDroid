@@ -1,6 +1,5 @@
-// Live activity, who did the work, and "Local AI only" (activity.ts, policy.ts, ui/src/activity.tsx, ui/src/follow.ts).
+// Live activity, who did the work (activity.ts, policy.ts, ui/src/activity.tsx, ui/src/follow.ts).
 //  - Steps come only from real work: one per model call and one per tool call, nothing on a timer.
-//  - Local AI only: everyday requests never reach an online AI, and there's no quiet fallback to one.
 //  - Chat scrolling: the activity is in view straight after sending; reading back is respected; "Back to live activity".
 // The browser part runs only where Playwright is installed (it is skipped, not failed, elsewhere).
 import { test } from "node:test";
@@ -40,7 +39,7 @@ test("live activity: a step per real model call and tool call, ended with the re
     assert.equal(tools.length, 1, "exactly one step for the one tool call");
     assert.equal(task.steps.length, models.length + tools.length, "no step that didn't come from real work");
     assert.equal(tools[0].summary, "Looking back through your chats");
-    assert.ok(models.every((s) => s.provider === "local-model"), "the stand-in model runs on this machine");
+    assert.ok(models.every((s) => s.provider === "local-model"));
     assert.deepEqual(task.providers.sort(), ["local-model", "native"]);
     assert.ok(task.steps.every((s) => s.status === "completed" && s.endedAt));
     const last = (await e.call(`/api/bots/${bot.id}/messages`)).data.filter((m) => m.role === "assistant").at(-1);
@@ -75,60 +74,7 @@ test("live activity: a task left running when DanDroid stopped isn't shown as ru
   }
 });
 
-test("Local AI only: an everyday request is answered by the AI on this device, never the online one", { timeout: 60000 }, async () => {
-  const model = await fakeModel(() => ({ text: "Answered locally." }));
-  const e = await startEngine();
-  try {
-    await useModel(e, model.url);
-    // The bot's own AI is an online service (it can't be reached here, so any attempt would show as an error).
-    await e.call("/api/settings/providers/openrouter", "PUT", { enabled: true, baseUrl: "http://remote-ai.invalid/v1", defaultModel: "x" });
-    await e.call("/api/settings/general", "PUT", { defaultProvider: "openrouter" });
-    const on = (await e.call("/api/policy", "PUT", { localOnly: true })).data;
-    assert.equal(on.localOnly, true);
-    const bot = (await e.call("/api/state")).data.bots[0];
-    await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "What's for dinner?" });
-    const task = await e.until(async () => {
-      const t = (await e.call(`/api/live-activity?botId=${bot.id}`)).data.at(-1);
-      return t && DONE.includes(t.status) ? t : null;
-    }, "task finished", 20000);
-    assert.equal(task.status, "completed");
-    assert.deepEqual(task.providers, ["local-model"]);
-    const reply = (await e.call(`/api/bots/${bot.id}/messages`)).data.filter((m) => m.role === "assistant").at(-1);
-    assert.equal(reply.text, "Answered locally.");
-    const usage = (await e.call("/api/policy")).data.usage;
-    assert.equal(usage["remote-ai"] ?? 0, 0, "no online AI call was made");
-  } finally {
-    await e.stop().catch(() => {});
-    model.close();
-  }
-});
-
-test("Local AI only: with no AI on this device the request stops with a clear message instead of going online", { timeout: 60000 }, async () => {
-  const e = await startEngine();
-  try {
-    await e.call("/api/settings/providers/openrouter", "PUT", { enabled: true, baseUrl: "http://remote-ai.invalid/v1", defaultModel: "x" });
-    await e.call("/api/settings/general", "PUT", { defaultProvider: "openrouter" });
-    await e.call("/api/policy", "PUT", { localOnly: true });
-    const bot = (await e.call("/api/state")).data.bots[0];
-    await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "Summarise my week" });
-    const task = await e.until(async () => {
-      const t = (await e.call(`/api/live-activity?botId=${bot.id}`)).data.at(-1);
-      return t && DONE.includes(t.status) ? t : null;
-    }, "task finished", 20000);
-    assert.equal(task.status, "blocked");
-    assert.ok(task.steps.some((s) => s.status === "input" && s.capability === "security"), "says it needs the person");
-    const reply = (await e.call(`/api/bots/${bot.id}/messages`)).data.filter((m) => m.role === "assistant").at(-1);
-    assert.match(reply.text, /Local AI only is on/);
-    assert.doesNotMatch(reply.text, /remote-ai\.invalid|ENOTFOUND|fetch failed/, "it never tried the online AI");
-    const usage = (await e.call("/api/policy")).data.usage;
-    assert.equal(usage["remote-ai"] ?? 0, 0);
-    assert.ok(usage.blocked >= 1, "the refusal is counted");
-  } finally {
-    await e.stop().catch(() => {});
-  }
-});
-
-test("policy: online AI is refused for everyday work only, and own devices count as local", async () => {
+test("policy: own devices count as local", async () => {
   process.env.MAUSDROID_DATA_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), "md-pol-"));
   const p = await load("src/policy.ts");
   for (const u of ["http://127.0.0.1:8080/v1", "http://localhost:11434/v1", "http://100.101.2.3:11434/v1", "http://pc.tail1234.ts.net/v1", "http://192.168.1.20/v1"]) assert.ok(p.isOwnDevice(u), u);
@@ -140,37 +86,17 @@ test("policy: online AI is refused for everyday work only, and own devices count
   for (const src of ["you", "routine", "call", undefined]) assert.equal(p.domainForSource(src), "operational");
 });
 
-test("policy enforcement: every online-AI call in the engine passes the Local AI only check first", () => {
-  // Only these files may talk to an AI program or API directly. models.ts is the Settings connection check
-  // (setup); intelligence/lifecycle.ts talks only to the phone's own model runner; agent.ts holds the guarded paths.
-  const allowed = new Set(["agent.ts", "models.ts", "intelligence/lifecycle.ts"]);
+test("only designated modules call providers directly", () => {
+  const allowed = new Set(["agent.ts", "models.ts", "decision/decide.ts"]);
   const src = path.join(root, "engine/src");
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? walk(path.join(d, x.name)) : x.name.endsWith(".ts") ? [path.join(d, x.name)] : []));
   for (const f of walk(src)) {
     const rel = path.relative(src, f);
     if (rel.startsWith("providers/")) continue;
     const text = fs.readFileSync(f, "utf8");
-    if (/import \{[^}]*\b(runCli|anthropicTurn|openaiTurn)\b[^}]*\} from "[./]+providers\//.test(text)) assert.ok(allowed.has(rel), `${rel} calls an AI directly; route it through agent.ts so Local AI only applies`);
-  }
-  assert.doesNotMatch(read("engine/src/intelligence/lifecycle.ts"), /runCli\(|anthropicTurn\(/, "the specialists use only the local runner");
-  assert.match(read("engine/src/intelligence/lifecycle.ts"), /http:\/\/127\.0\.0\.1:\$\{port\}\/v1/, "…on this phone");
-  // In agent.ts, each function that calls an AI either checks first or is only reached through one that does.
-  const agent = read("engine/src/agent.ts");
-  const fns = agent.split(/\n(?=(?:export )?(?:async )?function )/);
-  const inner = new Set(["modelTurnInner", "runCliTurnInner"]);
-  for (const fn of fns) {
-    const name = /function (\w+)/.exec(fn)?.[1];
-    if (!/runCli\(|anthropicTurn\(|openaiTurn\(/.test(fn)) continue;
-    if (inner.has(name)) continue;
-    assert.match(fn, /checkInference\(/, `${name} calls an AI without the Local AI only check`);
-  }
-  for (const name of inner) {
-    const callers = fns.filter((fn) => fn.includes(`${name}(`) && !new RegExp(`function ${name}\\b`).test(fn));
-    assert.ok(callers.length >= 1);
-    for (const fn of callers) assert.match(fn, /checkInference\(/, `${name} is reached without the check`);
+    if (/import \{[^}]*\b(runCli|anthropicTurn|openaiTurn)\b[^}]*\} from "[./]+providers\//.test(text)) assert.ok(allowed.has(rel), `${rel} calls an AI directly; route it through agent.ts`);
   }
 });
-
 test("live activity UI: events build the stream in order, and every capability has a pictogram and a spoken name", async () => {
   const ui = await load("../ui/src/activity.tsx");
   const task = { id: "t1", botId: "b", title: "x", at: "", status: "running", providers: [] };

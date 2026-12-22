@@ -76,7 +76,7 @@ export function ModelPicker({ providerId, value, onChange }: { providerId: strin
   );
 }
 
-/** Add your own endpoint: a model server on this phone, your PC (over Tailscale), or any OpenAI-compatible API. */
+/** Add your own endpoint: a model server on your PC (over Tailscale), or any OpenAI-compatible API. */
 export function AddEndpoint({ onAdded }: { onAdded: () => void }) {
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState("");
@@ -86,13 +86,13 @@ export function AddEndpoint({ onAdded }: { onAdded: () => void }) {
   if (!open)
     return (
       <button class="btn secondary" onClick={() => setOpen(true)}>
-        + Add an endpoint (local, PC or API)
+        + Add an endpoint (PC or API)
       </button>
     );
   return (
     <div class="section">
       <h2>Add an endpoint</h2>
-      <p class="help">Any OpenAI-compatible server: Ollama or LM Studio on your PC (e.g. http://my-pc:11434 over Tailscale), a model app on this phone (http://127.0.0.1:port), or a hosted API.</p>
+      <p class="help">Any OpenAI-compatible server: Ollama or LM Studio on your PC (e.g. http://my-pc:11434 over Tailscale), another device, or a hosted API.</p>
       <div class="field">
         <label>Name</label>
         <input value={label} onInput={(e) => setLabel((e.target as HTMLInputElement).value)} placeholder="e.g. PC Ollama" />

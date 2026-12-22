@@ -84,8 +84,8 @@ export async function startEngine({ dir, port, env = {} } = {}) {
 }
 
 export async function useModel(e, url) {
-  await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: url, defaultModel: "fake" });
-  await e.call("/api/settings/general", "PUT", { defaultProvider: "local" });
+  await e.call("/api/settings/providers/standin", "PUT", { kind: "openai", enabled: true, baseUrl: url, defaultModel: "fake" });
+  await e.call("/api/settings/general", "PUT", { defaultProvider: "standin" });
 }
 
 /**

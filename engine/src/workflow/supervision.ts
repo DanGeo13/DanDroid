@@ -2,7 +2,7 @@ import { collection } from "../store.ts";
 import { emit } from "../events.ts";
 import { clip, now } from "../util.ts";
 import { isolatedSubscription } from "../agent.ts";
-import { prefs } from "../intelligence/lifecycle.ts";
+import { reviewPrefs } from "./review-prefs.ts";
 import { listAudit } from "./auditLog.ts";
 import { getWorkflow, loadVersion, recordReview, supervisionOf, suspendVersion, REVIEW_RUNS } from "./registry.ts";
 import { pendingItems, resolveItem } from "./approvalQueue.ts";
@@ -51,7 +51,7 @@ const evidence = (runId: string) => listAudit(2000).filter((row) => row.runId ==
 /** ChatGPT reviews (Claude Code was removed in 0.17.87: an old "claude" choice also means ChatGPT). */
 function reviewer(value: unknown): "chatgpt" {
   if (value !== "claude" && value !== "chatgpt") throw new Error("Choose your ChatGPT subscription.");
-  if (prefs().external === "blocked") throw new Error("External inference is blocked in specialist settings.");
+  if (reviewPrefs().external === "blocked") throw new Error("Outside AI is blocked in review settings.");
   return "chatgpt";
 }
 
@@ -115,7 +115,7 @@ export async function investigateFailure(wfId: string, description: string, exte
 }
 
 export async function reviewAutomatically(wfId: string, runId: string) {
-  const { workflowReviewer, external } = prefs();
+  const { workflowReviewer, external } = reviewPrefs();
   if (!workflowReviewer || external === "blocked") return;
   try { await superviseRun(wfId, runId, workflowReviewer); } catch { /* The run stays uncredited and can be reviewed in Goals. */ }
 }

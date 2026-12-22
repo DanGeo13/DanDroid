@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { collection, dataPath } from "../store.ts";
 import { now } from "../util.ts";
 import { generate, hashOf } from "./codegen.ts";
-import { settings } from "../settings.ts";
+import { superviseNew } from "./review-prefs.ts";
 import type { WorkflowJson } from "./types.ts";
 
 /**
@@ -46,7 +46,7 @@ export function saveVersion(json: WorkflowJson): { record: WorkflowRecord; code:
   const code = generate(wf);
   fs.writeFileSync(file(wf.id, version, "json"), JSON.stringify(wf, null, 2));
   fs.writeFileSync(file(wf.id, version, "js"), code);
-  const supervised = settings().experts?.enabled || existing?.versions.some((entry) => entry.supervision);
+  const supervised = superviseNew() || existing?.versions.some((entry) => entry.supervision);
   const entry = { version, hash: hashOf(code), approvedAt: now(), ...(supervised ? { supervision: { reviews: [] } } : {}) };
   reg.update((all) => {
     const r = all.find((x) => x.id === wf.id);

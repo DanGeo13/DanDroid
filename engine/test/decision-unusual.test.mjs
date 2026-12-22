@@ -1,5 +1,5 @@
 // Decision Stage D: new purchases from an import are checked. Plain code flags likely duplicates and works out the
-// usual amount at each place; the Decision model judges "unusual". One low-priority notification. Off by default.
+// usual amount at each place; ChatGPT judges "unusual". One low-priority notification. Off by default.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -74,14 +74,14 @@ test("re-importing the same export adds nothing and doesn't notify again", { tim
   assert.equal(alerts().length, before);
 });
 
-test("old history isn't news; no answer, unsure, errors or slow: not flagged", { timeout: 20000 }, async () => {
+test("old history isn't news; no answer, invalid answers, errors or slow: not flagged", { timeout: 20000 }, async () => {
   const before = alerts().length;
   const n = asked.length;
   m.importFrollo(csv([row("o1", "OldShop", "900.00", 60)]), true);
   await settle();
   assert.equal(asked.length, n, "a 60-day-old purchase isn't checked");
   m.setSpendDeciderForTests(async (s) => {
-    if (s.merchant === "A") return { key: "yes", fallback: "unsure" };
+    if (s.merchant === "A") return { key: "yes", fallback: "invalid-output" };
     if (s.merchant === "B") throw new Error("crash");
     return new Promise((r) => setTimeout(() => r({ key: "yes" }), 2000));
   }, 300);

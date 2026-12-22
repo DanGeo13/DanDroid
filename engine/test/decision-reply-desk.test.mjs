@@ -1,4 +1,4 @@
-// Decision Stage D: Reply Desk asks the Decision model for a second opinion when its word rules are only guessing.
+// Decision Stage D: Reply Desk asks ChatGPT for a second opinion when its word rules are only guessing.
 // Off by default; Advisory only shows the opinion; Assisted/Proactive can move a soft card; firm rules never change.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -74,9 +74,9 @@ test("firm rules are never asked about or changed", { timeout: 20000 }, async ()
   assert.equal(m.getItem(thanks.id).attention, 0);
 });
 
-test("no answer, unsure, errors or too slow: the card stays as the word rules left it, and still reminds", { timeout: 20000 }, async () => {
+test("no answer, invalid answers, errors or too slow: the card stays as the word rules left it, and still reminds", { timeout: 20000 }, async () => {
   let last;
-  for (const decider of [async () => ({ key: "no", fallback: "no-model" }), async () => { throw new Error("crash"); }, () => new Promise((r) => setTimeout(() => r({ key: "no" }), 2000))]) {
+  for (const decider of [async () => ({ key: "no", fallback: "no-ai" }), async () => { throw new Error("crash"); }, () => new Promise((r) => setTimeout(() => r({ key: "no" }), 2000))]) {
     m.setReplyDeciderForTests(decider, 300);
     const it = await msg("Lee", "Are you free for lunch Thursday?");
     last = it;

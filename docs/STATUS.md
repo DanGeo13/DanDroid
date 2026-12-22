@@ -10,7 +10,16 @@ it describes.
   messages that named the wrong Settings path, removed 14 feature entries that could never be turned on, removed
   unused code, and made deleting a bot also clear its chat-sync marks. Report: [AUDIT-2026-12-21.md](AUDIT-2026-12-21.md).
   Desktop tests: 536, 533 pass, 0 fail, 3 skipped. Not tested on the phone.
-- Next: Stage 2 removes the on-phone language models and moves everything to ChatGPT (needs an app update).
+- **Stage 2, remove the on-phone AI** (branch `stage-2-remove-local-llms`, engine 0.17.90, app 0.19.9): every
+  on-phone language model is gone. Removed the phone model and its runner (`LocalModel.kt`, llama.cpp), the
+  specialists team, the model wizard and benchmarks, phone-model-first, Local AI only, the gateway's "local" mode and
+  the "local" provider preset. A one-time start-up move (`engine/src/migrate-local-ai.ts`) switches bots that used the
+  phone's AI to ChatGPT with smart model choice, logs each change in What I did and sends one notification. Decision
+  Intelligence now uses plain rules first, then ChatGPT (quick). Workflow review choices moved to
+  `engine/src/workflow/review-prefs.ts`. Also fixed a chat-sync race: a note that arrived while a reply was finishing
+  never reached the AI. On-phone speech and voices stay. Desktop tests: 515, 512 pass, 0 fail, 3 skipped. The app
+  (APK) was not built here (no Android SDK). Not tested on the phone.
+- Next: Stage 3 (waits for Dan's go-ahead).
 
 ## Merged since 7 Dec 2026
 

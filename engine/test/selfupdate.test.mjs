@@ -85,7 +85,7 @@ test("cloud builds: direct request installs itself; nightly code card builds the
     await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
     await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
     const imp = (await e.call("/api/state")).data.bots.find((b) => b.name === "Improver");
-    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake" });
+    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "standin", model: "fake" });
 
     // 1. Asked directly: Improver starts a cloud build; when it's ready (tests passed) it installs by itself.
     script = [{ tool: "improve_build", args: { title: "Add a tools page", spec: "Settings → Tools lists every tool with on/off per bot." } }, { text: "Building it now." }];
@@ -169,7 +169,7 @@ test("cloud builds: progress lines, a question comes back, answers carry it on; 
     await e.call("/api/improve/settings", "PUT", { autoApplySafe: false }); // this test checks suggestions that wait as cards
     await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
     const imp = (await e.call("/api/state")).data.bots.find((b) => b.name === "Improver");
-    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake" });
+    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "standin", model: "fake" });
     const msgs = async () => (await e.call(`/api/bots/${imp.id}/messages`)).data;
 
     // An old "GitHub + Claude Code" choice is saved as GitHub + ChatGPT.

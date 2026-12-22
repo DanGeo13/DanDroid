@@ -38,9 +38,7 @@ class MainActivity : Activity() {
         private const val DICTATE = 4712
         private const val INSTRUCTION_MIC = 4713
         const val PICK_FILES = 41
-        private const val PICK_MODEL = 4714
         private const val PICK_VOICE = 4715
-        private const val PICK_MODEL_FOLDER = 4716
     }
 
     private lateinit var web: WebView
@@ -339,11 +337,6 @@ class MainActivity : Activity() {
     private fun jsScan(text: String?, error: String?) = web.evaluateJavascript(
         "window.mausdroidScan && window.mausdroidScan(${if (text == null) "null" else org.json.JSONObject.quote(text)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
 
-    private fun jsFolderPicked(uri: String?, error: String?) = web.evaluateJavascript(
-        "window.mausdroidFolderPicked && window.mausdroidFolderPicked(${if (uri == null) "null" else org.json.JSONObject.quote(uri)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
-    private fun jsModelPicked(uri: String?, error: String?) = web.evaluateJavascript(
-        "window.mausdroidModelPicked && window.mausdroidModelPicked(${if (uri == null) "null" else org.json.JSONObject.quote(uri)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
-
     private fun jsVoicePicked(uris: List<String>, error: String?) = web.evaluateJavascript(
         "window.mausdroidVoicePicked && window.mausdroidVoicePicked(${org.json.JSONArray(uris)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
 
@@ -391,39 +384,6 @@ class MainActivity : Activity() {
             instructionDictation.cancel(id)
         }
 
-        /** The phone's file picker for an AI model file (.gguf); the choice comes back through window.mausdroidModelPicked(uri, error). */
-        @JavascriptInterface
-        fun pickModelFile(): Boolean {
-            runOnUiThread {
-                try {
-                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                    @Suppress("DEPRECATION") startActivityForResult(i, PICK_MODEL)
-                } catch (e: Exception) {
-                    jsModelPicked(null, "The file picker couldn't open: ${e.message}")
-                }
-            }
-            return true
-        }
-
-        /**
-         * Android's folder picker, opened at /storage/emulated/0/AIModels where it exists, so DanDroid can list model
-         * files there (read only, that folder only). The choice comes back through window.mausdroidFolderPicked(uri, error).
-         */
-        @JavascriptInterface
-        fun pickModelFolder(): Boolean {
-            runOnUiThread {
-                try {
-                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                    if (android.os.Build.VERSION.SDK_INT >= 26) i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
-                        android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:AIModels"))
-                    @Suppress("DEPRECATION") startActivityForResult(i, PICK_MODEL_FOLDER)
-                } catch (e: Exception) {
-                    jsFolderPicked(null, "The folder picker couldn't open: ${e.message}")
-                }
-            }
-            return true
-        }
-
         /** The phone's file picker for on-phone voice files (several at once); they come back through window.mausdroidVoicePicked(uris, error). */
         @JavascriptInterface
         fun pickVoiceFiles(): Boolean {
@@ -464,20 +424,6 @@ class MainActivity : Activity() {
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             val error = if (resultCode == RESULT_OK || resultCode == RESULT_CANCELED) null else "Speech input failed (code $resultCode)."
             web.evaluateJavascript("window.mausdroidDictation && window.mausdroidDictation(${if (text == null) "null" else org.json.JSONObject.quote(text)}, ${if (error == null) "null" else org.json.JSONObject.quote(error)})", null)
-            return
-        }
-        if (requestCode == PICK_MODEL) {
-            val uri = if (resultCode == RESULT_OK) data?.data else null
-            // Keep read access so the engine side of the app can copy it (it runs in its own process).
-            uri?.let { runCatching { contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            jsModelPicked(uri?.toString(), null)
-            return
-        }
-        if (requestCode == PICK_MODEL_FOLDER) {
-            val uri = if (resultCode == RESULT_OK) data?.data else null
-            // A lasting read grant for that folder only (no "All files access").
-            val err = uri?.let { runCatching { contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.exceptionOrNull()?.message }
-            jsFolderPicked(uri?.toString(), err)
             return
         }
         if (requestCode == PICK_VOICE) {

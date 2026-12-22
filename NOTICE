@@ -11,7 +11,6 @@ skills format follow OpenMausBot. OpenMausBot's `enterprise/` folder
 Bundled third-party components:
 - nodejs-mobile 18.20.4 (MIT and Node.js licenses) — JavaScript runtime
 - Tailscale tsnet (BSD-3-Clause) — built-in Tailscale (tsbridge)
-- llama.cpp / ggml (MIT, © The ggml authors) — on-phone AI model runner (libllamaserver.so, built by scripts/build-llama.sh)
 - sherpa-onnx v1.12.30 (Apache-2.0, © Xiaomi Corporation and contributors, https://github.com/k2-fsa/sherpa-onnx) — on-phone speech; native libraries by scripts/fetch-sherpa.sh, Kotlin API copied unchanged into android/app/src/main/java/com/k2fsa/sherpa/onnx/
 - ONNX Runtime (MIT, © Microsoft Corporation) — libonnxruntime.so, shipped inside the sherpa-onnx release
 - Apache Commons Compress (Apache-2.0) — unpacks the voice model downloads

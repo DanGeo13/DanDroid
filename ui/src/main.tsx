@@ -652,7 +652,7 @@ function Onboarding({ onDone }: { onDone: (chooseAi: boolean) => void }) {
     },
     {
       title: "1. Give your bots a brain",
-      body: "Next you'll choose an AI. Free options: a Gemini key from aistudio.google.com, or OpenRouter's free models. You can also sign in with your ChatGPT subscription, or use local models.",
+      body: "Next you'll choose an AI. Free options: a Gemini key from aistudio.google.com, or OpenRouter's free models. You can also sign in with your ChatGPT subscription or connect to a model on your PC.",
     },
     {
       title: "2. Let them work in the background",

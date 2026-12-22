@@ -121,7 +121,7 @@ test("Improver tests new features: switches a feature on and off, and starts a r
     await useModel(e, m.url);
     await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
     const imp = (await e.call("/api/state")).data.bots.find((b) => b.name === "Improver");
-    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: null });
+    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "standin", model: null });
     const done = (name) => e.until(async () => (await e.call(`/api/bots/${imp.id}/messages`)).data.filter((x) => x.tool?.name === name && x.tool.status === "done").at(-1)?.tool.result, `${name} result`);
 
     queue.push({ tool: "improve_features", args: { action: "set", name: "compress.contextGuru", on: true } }, { text: "On." });

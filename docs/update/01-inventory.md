@@ -11,7 +11,7 @@ Scanned `main` at bdad152 on 2026-12-03. This page records what is actually in t
 | Android shell in Compose | Kotlin with **Views** (`MainActivity.kt` uses `setContentView`) | Phase 5 Compose work starts from Views |
 | Go "networking/aux" helpers | One Go binary: `tsbridge/` (Tailscale tsnet) | — |
 | Don't add Composio / Tailscale | Both are **already in**: `engine/src/composio.ts`, `TailscaleManager.kt`, `tsbridge/` | Nothing to add. Removing them was not asked |
-| llama.cpp built locally | **Not present** | BeeLlama.cpp "switch the build" has no build to switch. It would be a new local-model feature (Phase 6) |
+| On-phone language model | Removed | The app no longer builds or runs one. |
 | `MEMORY.md` memory | `engine/src/memory.ts` (notes: shared "about-me" + per bot) and `engine/src/workflow/facts.ts` (facts, run summaries, Forget) | MEMORY.md would be a new export/format |
 
 ## Entry points
@@ -59,7 +59,6 @@ From public listings, not tested:
 | Mastra ResponseCache | Real Mastra input processor (TTL 300 s) | Only with Mastra (Node 20+) |
 | Mastra ToolSearchProcessor | No documentation found | — |
 | OpenDuet | CopilotKit project (not Mastra); needs CopilotKit Intelligence for memory | Conflicts with "self-hosted" |
-| BeeLlama.cpp | Real llama.cpp fork (KV-cache quantisation) | Only once there's a local model build (Phase 6) |
 | "Eidetic" 5-layer SQLite memory | No exact match; closest is Mnemosyne (SQLite + sqlite-vec) | Needs SQLite: not available in Node 18 without an APK change |
 
-Not yet checked: llm-router, context-router-cli, snip/rtk, bocconcini, Codo, n8n-claw, GAIA, Cognee, GBrain, MCP Memory Service, Letta, Agent Zero, preact-nebula-ui, pant, ADK for Android, Koog, AgentsKit, termux-llamacpp, slim-framework.
+Not yet checked: llm-router, context-router-cli, snip/rtk, bocconcini, Codo, n8n-claw, GAIA, Cognee, GBrain, MCP Memory Service, Letta, Agent Zero, preact-nebula-ui, pant, ADK for Android, Koog, AgentsKit, slim-framework.

@@ -10,12 +10,10 @@ const g = await load("test/_goals-entry.ts");
 
 test("DanDroid's own goals are set up from the start and each is checked against what it records", () => {
   const fresh = g.goalReport();
-  assert.deepEqual(fresh.goals.map((x) => x.id), ["secrets", "approval", "paid-ai", "errors", "on-time", "code-for-repeats", "local-first", "tested-team", "supervised"]);
+  assert.deepEqual(fresh.goals.map((x) => x.id), ["secrets", "approval", "paid-ai", "errors", "on-time", "code-for-repeats", "on-device-work", "supervised"]);
   for (const goal of fresh.goals) assert.ok(goal.title && goal.why && goal.detail, goal.id);
   assert.equal(fresh.goals.find((x) => x.id === "secrets").state, "rule");
   assert.equal(fresh.goals.find((x) => x.id === "errors").state, "ok");
-  // No benchmark yet: the team jobs still use the default models.
-  assert.equal(fresh.goals.find((x) => x.id === "tested-team").state, "attention");
 
   // A routine that fails and missed a run, and one that repeats without code.
   const daily = { kind: "daily", time: "07:00" };
@@ -34,7 +32,7 @@ test("DanDroid's own goals are set up from the start and each is checked against
   assert.match(byId["on-time"].items[0], /^Morning brief: missed \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   assert.equal(byId["code-for-repeats"].state, "attention");
   assert.deepEqual(byId["code-for-repeats"].items, ["Bill check (3 runs)"]);
-  assert.ok(report.attention >= 4);
+  assert.ok(report.attention === 3);
 
   // It works again on its next run: the error goal is back on track.
   g.addRun({ routineId: brief.id, botId: "b1", key: "c", trigger: "retry", status: "succeeded", attempt: 2, finishedAt: at(1) });

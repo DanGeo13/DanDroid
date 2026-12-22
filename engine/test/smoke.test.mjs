@@ -68,7 +68,7 @@ test("chat, tools and approvals work end to end", async () => {
     assert.deepEqual(st.data.bots.map((b) => b.name), ["Main", "Researcher", "Inbox", "Improver"]);
     const bot = st.data.bots[0];
 
-    await call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: modelUrl, defaultModel: "fake" });
+    await call("/api/settings/providers/standin", "PUT", { kind: "openai", enabled: true, baseUrl: modelUrl, defaultModel: "fake" });
     await call(`/api/bots/${bot.id}/messages`, "POST", { text: "remember I like tea, then post to my PC" });
 
     // Wait for the approval card for the risky tailnet POST.
