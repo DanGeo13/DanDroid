@@ -39,17 +39,19 @@ export function classify(s: RequestSignals, chatgpt = true) {
 const efforts = ["minimal", "low", "medium", "high", "xhigh"];
 function checkedEffort(model: string, wanted: string) {
   if (store.get().chatgptEffortOff) return;
-  if (model === "default" || !modelListStatus().models.some(m => m.id === model)) {
-    return wanted === "xhigh" ? "high" : ["low", "medium", "high"].includes(wanted) ? wanted : undefined;
-  }
-  if (supportsEffort(model, wanted)) return wanted;
+  const listed = model !== "default" && modelListStatus().models.some(m => m.id === model);
+  const available = (effort: string) =>
+    !store.get().refused?.some(r => r.model === model && r.effort === effort)
+    && (listed ? supportsEffort(model, effort) : ["low", "medium", "high"].includes(effort));
+  if (available(wanted)) return wanted;
   for (let i = efforts.indexOf(wanted) - 1; i >= 0; i--) {
-    if (supportsEffort(model, efforts[i])) return efforts[i];
+    if (available(efforts[i])) return efforts[i];
   }
 }
 
-export function route(s: RequestSignals, defaultModel?: string): RouteChoice {
+export function route(s: RequestSignals, defaultModel?: string, target?: RouteChoice["tier"]): RouteChoice {
   const result = classify(s);
+  if (target) result.tier = target;
   const i = tiers.indexOf(result.tier);
   const slots = slotsStatus();
   const order = [...tiers.slice(0, i + 1).reverse(), ...tiers.slice(i + 1)];

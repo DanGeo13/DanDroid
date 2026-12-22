@@ -105,7 +105,7 @@ export function parseCliLine(_engine: CliRun["engine"], line: string, acc: { tex
       if (ev.type === "item.started") out.push({ kind: "tool", name: it.tool, input: it.arguments, toolId: it.id });
       else {
         const result = it.result?.content?.filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n");
-        out.push({ kind: "tool_result", toolId: it.id, isError: it.status === "failed" || Boolean(it.error), text: (it.error?.message || result || "").slice(0, 2000) });
+        out.push({ kind: "tool_result", toolId: it.id, isError: it.status === "failed" || Boolean(it.error || it.result?.isError || it.result?.is_error), text: (it.error?.message || result || "").slice(0, 2000) });
       }
     }
     if (ev.type === "item.completed") {

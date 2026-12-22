@@ -79,8 +79,8 @@ test("smart models: ChatGPT gets its thinking effort only when set, in ChatGPT m
   }
   assert.equal(cli.cliPermission("mcp__mausdroid__calendar_day"), "allow");
   assert.equal(cli.cliPermission("Bash"), "ask");
-  r.markEffortUnsupported();
-  assert.equal(eff("write code for an app"), undefined, "ChatGPT refused the setting: not sent again");
+  r.markEffortUnsupported(r.pickModel(chatgpt, "write code for an app").model, "high");
+  assert.equal(eff("write code for an app"), "medium", "ChatGPT refused the setting: not sent again");
 });
 
 test("smart models: OpenRouter-style free models for quick and everyday requests, paid for the hardest", () => {

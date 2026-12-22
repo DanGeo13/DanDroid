@@ -1,3 +1,4 @@
+import { escalation, type Answer } from "./routing/validate.ts";
 import { AUTO, markEffortUnsupported, pickModel } from "./model-router.ts";
 import { HUMAN_STYLE } from "./speech-style.ts";
 import { speechPrefs } from "./settings.ts";
@@ -428,6 +429,8 @@ function chainFor(primary: ProviderConfig): ProviderConfig[] {
 
 /** What one try with one AI has done so far, shared across the tries of a request. */
 interface Attempt {
+  acted?: boolean;
+  escalated?: boolean;
   apiChat?: ReturnType<typeof beginChatTurn>;
   /** More than one AI is in play: a failed try says nothing in the chat; the switch note or the final message does. */
   quiet: boolean;
@@ -697,7 +700,31 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
   throw new ShownError(msg);
 }
 
-async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request: string, signal: AbortSignal, st: Attempt, primary: boolean, exclude: string[] = []) {
+type Retry = ReturnType<typeof escalation>;
+
+function replyRoute(choice: ReturnType<typeof pickModel>, model: string, effort?: string): ChatMessage["route"] {
+  if (!choice) return;
+  const { tier, reason, escalatedFrom } = choice;
+  return { tier, reason, escalatedFrom, model, effort };
+}
+
+function mayAct(tools: Tool[], name?: string, input?: any) {
+  if (name === gw.GATEWAY_NAME) {
+    if (input?.action === "discover") return false;
+    if (input?.action !== "execute") return true;
+    name = input.tool;
+  }
+  const tool = tools.find(t => t.spec.name === name);
+  return !tool || !!tool.risk || !!tool.alwaysAsk;
+}
+
+function showRetry(botId: string, add: typeof addMessage, text: string) {
+  const message = add(botId, { role: "note", text, status: "done" });
+  emit("message", { botId, message });
+}
+
+async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request: string, signal: AbortSignal, st: Attempt, primary: boolean, exclude: string[] = [], retry?: Retry): Promise<void> {
+  const toolResults: Answer["toolResults"] = [];
   const h = history(bot.id);
   const chat = st.apiChat ??= beginChatTurn(bot.id);
   let stopNoted = false;
@@ -760,7 +787,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
     let req = shrink(prepareRequest({ system, history: h, tools }));
     if (!step && bot.model === AUTO) {
       choice = pickModel(p, request,
-        routingContext(bot, request, batch[0]?.source, routineId, req.tokens.total, allTools, batch.flatMap(b => b.attachments ?? [])));
+        { ...routingContext(bot, request, batch[0]?.source, routineId, req.tokens.total, allTools, batch.flatMap(b => b.attachments ?? [])), ...retry });
       model = choice?.model ?? p.defaultModel;
     }
     st.model = model;
@@ -816,19 +843,32 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
     // Cut off by the length cap: say so, and don't treat it as a finished answer (no half-written action ran).
     const cutOff = turn.stopReason === "max_tokens";
     if (cutOff) finalText = `${finalText}${finalText ? "\n\n" : ""}⚠️ This reply was cut off because it hit the length limit. Ask me to continue or to do it in smaller parts.`;
-    patchMessage(bot.id, reply.id, { text: finalText, status: "done" });
+    patchMessage(bot.id, reply.id, { text: finalText, status: "done", route: replyRoute(choice, model) });
     if (finalText.trim()) lastReply.set(bot.id, finalText);
     emit("message.updated", { botId: bot.id, messageId: reply.id, text: finalText, status: finalText ? "done" : "empty" });
     h.push({ role: "assistant", content: turn.blocks });
-    if (cutOff) {
-      lastFailed.add(bot.id);
+    const calls = turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[];
+    if (cutOff || !calls.length) {
+      const next = escalation(choice, { text: finalText, stopReason: turn.stopReason, toolResults, toolsOffered: !!req.tools.length }, !!st.acted, signal.aborted || !!st.escalated);
+      if (next) {
+        st.escalated = true;
+        showRetry(bot.id, chat.add, next.note);
+        // A truncated tool call has no result and cannot be replayed in API history.
+        if (calls.length) h[h.length - 1].content = [{ type: "text", text: finalText }];
+        h.push({ role: "user", content: [{ type: "text", text: next.prompt }] });
+        save();
+        return runApiTurn(bot, p, batch, request, signal, st, primary, exclude, next);
+      }
+      if (cutOff) lastFailed.add(bot.id);
       break;
     }
-
-    const calls = turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[];
-    if (!calls.length) break;
     const results: Block[] = [];
-    for (const call of calls) results.push(await runTool(bot, tools, call, signal, chat.add));
+    for (const call of calls) {
+      st.acted ||= mayAct(allTools, call.name, call.input);
+      const result = await runTool(bot, tools, call, signal, chat.add);
+      if (result.type === "tool_result") toolResults.push({ isError: result.isError });
+      results.push(result);
+    }
     h.push({ role: "user", content: results });
     save();
   }
@@ -960,7 +1000,7 @@ async function runCliTurn(bot: Bot, p: ProviderConfig, text: string, signal: Abo
   }
 }
 
-async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[], o: { request?: string; source?: string; foreign?: boolean; st?: Attempt; exclude?: string[] }, toolSteps: Map<string, string | undefined>) {
+async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal: AbortSignal, attachments: Attachment[], o: { request?: string; source?: string; foreign?: boolean; st?: Attempt; exclude?: string[] }, toolSteps: Map<string, string | undefined>, retry?: Retry): Promise<void> {
   // On the phone the program reaches DanDroid locally; a computer reaches it over Tailscale.
   const onPhone = p.runOn !== "computer" && isSignedIn(p.subId!);
   const mcpBase = onPhone || !settings().tailscale.enabled ? `http://127.0.0.1:${config.port}` : `http://${settings().tailscale.hostname}`;
@@ -981,12 +1021,18 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
   const system = systemPrompt(bot, cliToolContext);
   let model = bot.model ?? p.defaultModel;
   let effort: string | undefined;
+  let choice: ReturnType<typeof pickModel> = null;
+  let offered: Tool[] = [];
+  let acted = !!o.st?.acted;
+  let finalText = "";
+  const toolResults: Answer["toolResults"] = [];
   if (bot.model === AUTO) {
     const routineId = currentRunTags(bot.id).map(t => getRun(t)?.routineId).find(Boolean);
     // Scoring must never wait for connected apps to fetch their tool list.
     const request = o.request ?? text;
-    const choice = pickModel(p, request, routingContext(bot, request, o.source, routineId,
-      estimateTokens(system + sentPrompt), await toolsFor(bot, false, true), attachments));
+    offered = await toolsFor(bot, false, true);
+    choice = pickModel(p, request, { ...routingContext(bot, request, o.source, routineId,
+      estimateTokens(system + sentPrompt), offered, attachments), ...retry });
     model = choice?.model ?? p.defaultModel;
     effort = choice?.effort;
   }
@@ -1009,6 +1055,13 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       void noteUsage(p, ev.usage).catch(() => {});
       continue;
     }
+    if (ev.kind === "tool_result") {
+      if (!ev.toolId || !toolMsgs.has(ev.toolId)) {
+        acted = true;
+        if (o.st) o.st.acted = true;
+      }
+      toolResults.push({ isError: ev.isError });
+    }
     if (ev.kind !== "session") {
       produced = true;
       if (o.st) o.st.visible = true;
@@ -1017,7 +1070,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       saveSession(bot.id, p.subId!, primary, ev.sessionId);
     } else if (ev.kind === "delta" && ev.text) {
       if (!streaming) {
-        streaming = chat.add(bot.id, { role: "assistant", text: "", status: "streaming" });
+        streaming = chat.add(bot.id, { route: replyRoute(choice, model, run.effort), role: "assistant", text: "", status: "streaming" });
         emit("message", { botId: bot.id, message: streaming });
       }
       streamed += ev.text;
@@ -1032,11 +1085,15 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
         streaming = null;
         streamed = "";
       } else {
-        current = chat.add(bot.id, { role: "assistant", text: ev.text, status: "done" });
+        current = chat.add(bot.id, { route: replyRoute(choice, model, run.effort), role: "assistant", text: ev.text, status: "done" });
         emit("message", { botId: bot.id, message: current });
       }
+      finalText = ev.text;
       lastReply.set(bot.id, ev.text);
     } else if (ev.kind === "tool") {
+      finalText = "";
+      acted ||= mayAct(offered, ev.name, ev.input);
+      if (acted && o.st) o.st.acted = true;
       const m = chat.add(bot.id, { role: "tool", text: "", tool: { name: ev.name ?? "tool", input: ev.input, status: "running" } });
       if (ev.toolId) toolMsgs.set(ev.toolId, m.id);
       if (ev.toolId) toolSteps.set(ev.toolId, toolStep(bot.id, ev.name ?? "tool", ev.input));
@@ -1060,9 +1117,9 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
         await pass();
       } catch (e) {
         // A model or program that won't take the thinking-effort setting: drop it (and remember) and try once more.
-        if (!(run as { effort?: string }).effort || produced || signal.aborted || !/unknown option|unrecognized option|--effort|reasoning.?effort|unsupported value/i.test(errorText(e))) throw e;
-        markEffortUnsupported();
-        (run as { effort?: string }).effort = undefined;
+        if (!run.effort || produced || signal.aborted || !/unknown option|unrecognized option|--effort|reasoning.?effort|unsupported value/i.test(errorText(e))) throw e;
+        markEffortUnsupported(model, run.effort);
+        run.effort = undefined;
         await pass();
       }
     } catch (e) {
@@ -1073,6 +1130,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       // The fresh conversation starts with the chat so far, so nothing is forgotten.
       chat = beginChatTurn(bot.id);
       run.prompt = withCatchUp(true);
+      if (retry && o.request) run.prompt = o.request + "\n\n" + run.prompt;
       const note = addMessage(bot.id, { role: "note", text: "Started a fresh conversation — the earlier one couldn't be continued.", status: "done" });
       emit("message", { botId: bot.id, message: note });
       await pass();
@@ -1092,7 +1150,19 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       if (streamed) lastReply.set(bot.id, streamed);
     }
   }
+  const next = escalation(choice, { text: streamed || finalText, toolResults, toolsOffered: !!offered.length }, acted, signal.aborted || !!o.st?.escalated);
+  if (next) {
+    if (o.st) o.st.escalated = true;
+    showRetry(bot.id, chat.add, next.note);
+  }
   chat.mark(consumer, waitingIds(bot.id));
+  if (next && !signal.aborted) {
+    const updated = getBot(bot.id);
+    if (updated && updated.model === AUTO) {
+      const prompt = sessionFor(updated, p.subId!, primary) ? next.prompt : text + "\n\n" + next.prompt;
+      return runCliTurnInner(updated, p, prompt, signal, attachments, { ...o, request: o.request ?? text }, toolSteps, next);
+    }
+  }
   const b = getBot(bot.id);
   if (b) updateBot(bot.id, { unread: b.unread + 1, lastMessageAt: new Date().toISOString() });
 }

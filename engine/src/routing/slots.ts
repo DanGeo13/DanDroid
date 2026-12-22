@@ -5,7 +5,7 @@ export type Slots = Partial<Record<SlotTier, Slot>>;
 export type Tier = "light" | "standard" | "heavy";
 export interface Ladder { light?: string; standard?: string; heavy?: string; preferFree?: boolean }
 
-export const store = collection<{ slots?: Slots; chatgpt?: Ladder; ladders: Record<string, Ladder>; log: { at: string; botId: string; provider: string; tier: Tier | SlotTier; score?: number; model: string; effort?: string; reason: string }[]; effortUnsupported?: boolean; chatgptEffortOff?: boolean }>("smart-models", { ladders: {}, log: [] });
+export const store = collection<{ slots?: Slots; chatgpt?: Ladder; ladders: Record<string, Ladder>; refused?: { model: string; effort: string }[]; log: { escalatedFrom?: Tier | SlotTier; why?: string; at: string; botId: string; provider: string; tier: Tier | SlotTier; score?: number; model: string; effort?: string; reason: string }[]; effortUnsupported?: boolean; chatgptEffortOff?: boolean }>("smart-models", { ladders: {}, log: [] });
 store.update((s) => {
   // The old flag was about Claude Code (removed in 0.17.87); ChatGPT's effort setting is tracked on its own.
   delete s.effortUnsupported;

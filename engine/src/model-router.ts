@@ -5,7 +5,7 @@ export type { Ladder, Tier };
 import type { ProviderConfig } from "./settings.ts";
 
 export const AUTO = "auto";
-export interface ModelChoice { model: string; effort?: string; tier: Tier | SlotTier; score: number; escalateTo?: SlotTier; reason: string; free?: boolean; fallback?: string }
+export interface ModelChoice { model: string; effort?: string; tier: Tier | SlotTier; score: number; escalateTo?: Tier | SlotTier; escalatedFrom?: Tier | SlotTier; reason: string; free?: boolean; fallback?: string }
 /** Free models in an AI's model list (OpenRouter marks them ":free"). Never invented: only what the service listed. */
 export const freeModels = (p: { models?: string[]; customModels?: string[] }) => [...(p.models ?? []), ...(p.customModels ?? [])].filter((m) => /:free$/i.test(m));
 
@@ -32,6 +32,7 @@ export function saveLadder(providerId: string, input: any): Ladder {
 
 
 type Context = Partial<Omit<RequestSignals, "text" | "attachments">> & {
+  target?: Tier | SlotTier; escalatedFrom?: Tier | SlotTier; why?: string;
   botId?: string;
   attachments?: number;
   attachmentKinds?: (string | RequestSignals["attachments"][number])[];
@@ -47,11 +48,11 @@ export function pickModel(p: ProviderConfig, text: string, ctx: Context = {}): M
   };
   let choice: ModelChoice | null = null;
   if (p.subId === "chatgpt") {
-    choice = route(signals, p.defaultModel);
+    choice = route(signals, p.defaultModel, ctx.target as SlotTier | undefined);
   } else {
     const result = classify(signals, false);
     const tier: Tier = result.tier === "quick" ? "light" : result.tier === "everyday" ? "standard" : "heavy";
-    const c = { ...result, tier };
+    const c = { ...result, tier: (ctx.target ?? tier) as Tier };
     const l = store.get().ladders[p.id] ?? {};
     const free = l.preferFree ? freeModels(p) : [];
     // Free models for quick and everyday requests when asked for; hard jobs keep the paid maximum.
@@ -62,12 +63,13 @@ export function pickModel(p: ProviderConfig, text: string, ctx: Context = {}): M
     if (m) {
       const isFree = /:free$/i.test(m);
       const paid = order.map((t) => l[t]).find((x) => x && !/:free$/i.test(x)) ?? (l.heavy && !/:free$/i.test(l.heavy) ? l.heavy : undefined);
-      choice = { score: c.score, model: m, tier: c.tier, reason: isFree ? `${c.reason}, free model` : c.reason, ...(isFree ? { free: true, fallback: paid ?? p.defaultModel } : {}) };
+      choice = { escalateTo: c.tier === "light" ? "standard" : c.tier === "standard" ? "heavy" : undefined, score: c.score, model: m, tier: c.tier, reason: isFree ? `${c.reason}, free model` : c.reason, ...(isFree ? { free: true, fallback: paid ?? p.defaultModel } : {}) };
     }
   }
   if (choice) {
+    if (ctx.escalatedFrom) choice.escalatedFrom = ctx.escalatedFrom;
     store.update((s) => {
-      s.log.push({ at: new Date().toISOString(), botId: ctx.botId ?? "", provider: p.id, score: choice!.score, tier: choice!.tier, model: choice!.model, ...(choice!.effort ? { effort: choice!.effort } : {}), reason: choice!.reason });
+      s.log.push({ escalatedFrom: ctx.escalatedFrom, why: ctx.why, at: new Date().toISOString(), botId: ctx.botId ?? "", provider: p.id, score: choice!.score, tier: choice!.tier, model: choice!.model, ...(choice!.effort ? { effort: choice!.effort } : {}), reason: choice!.reason });
       if (s.log.length > 100) s.log.splice(0, s.log.length - 100);
     });
   }
@@ -75,6 +77,9 @@ export function pickModel(p: ProviderConfig, text: string, ctx: Context = {}): M
 }
 
 /** ChatGPT refused the thinking-effort setting (older program or model): stop passing it. */
-export function markEffortUnsupported() {
-  store.update((s) => void (s.chatgptEffortOff = true));
+export function markEffortUnsupported(model: string, effort: string) {
+  store.update(s => {
+    const refused = s.refused ??= [];
+    if (!refused.some(r => r.model === model && r.effort === effort)) refused.push({ model, effort });
+  });
 }

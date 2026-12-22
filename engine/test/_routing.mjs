@@ -4,3 +4,7 @@ export { noteUsage, nearLimit } from "../src/usage-limits.ts";
 export { pickModel, saveLadder } from "../src/model-router.ts";
 export { ensureDefaultBots, mainBot } from "../src/bots.ts";
 export { toolsFor } from "../src/tools/index.ts";
+export { markEffortUnsupported, smartModelSettings } from "../src/model-router.ts";
+export { sendToBot, isBusy } from "../src/agent.ts";
+export { messages, updateBot } from "../src/bots.ts";
+export { updateSettings } from "../src/settings.ts";
