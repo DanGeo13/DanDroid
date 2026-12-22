@@ -4,6 +4,7 @@ import { logAction } from "../process-log.ts";
 import { looksLikeCode, looksSecret } from "../audit.ts";
 import { parts } from "./match.ts";
 import { fresh } from "./fresh.ts";
+import { temporary } from "../task-code/failure.ts";
 import { get, update } from "./store.ts";
 import type { Recipe, Slots } from "./types.ts";
 
@@ -40,6 +41,8 @@ interface Context {
   signal: AbortSignal;
   canUse(name: string): boolean;
   limitMs?: number;
+  /** The wait before trying once more after an outage. */
+  waitMs?: number;
 }
 
 export async function runRecipe(r: Recipe, slots: Slots, ctx: Context): Promise<string | null> {
@@ -56,7 +59,13 @@ export async function runRecipe(r: Recipe, slots: Slots, ctx: Context): Promise<
     let text = cache?.text;
     if (!text) {
       const pending: Array<() => unknown> = [];
-      const result = await execute(r, slots, signal, ctx.limitMs, pending);
+      const result = await execute(r, slots, signal, ctx.limitMs, pending).catch(async (error) => {
+        if (!temporary(error)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, ctx.waitMs ?? 2000));
+        signal.throwIfAborted();
+        pending.length = 0;
+        return execute(r, slots, signal, ctx.limitMs, pending);
+      });
       signal.throwIfAborted();
       if (get(r.id) !== r) return null;
       text = clean(result, 2000);
@@ -78,6 +87,11 @@ export async function runRecipe(r: Recipe, slots: Slots, ctx: Context): Promise<
   } catch (error) {
     signal.throwIfAborted();
     if (get(r.id) !== r) return null;
+    if (temporary(error)) {
+      // An outage isn't the code's fault: no failure is counted and nothing is rewritten.
+      logAction({ ...log, outcome: "failed", what: `A website or service was unavailable; asked the AI instead: ${r.title}` });
+      return null;
+    }
     const reason = clean(error instanceof Error ? error.message : String(error), 160) || "script error";
     update(r.id, { needsRewrite: reason, stats: { ...stats, failsInARow: stats.failsInARow + 1 } });
     logAction({

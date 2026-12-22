@@ -83,49 +83,54 @@ test("a script run makes no AI call, records 'script', and its notify reaches no
   }
 });
 
-test("a failing script falls back to AI once, the script is rewritten, and 3 failures in a row switch back to AI for good", async () => {
+test("a failing script falls back to AI once, a bad rewrite is refused, and 3 failures in a row pause the code", async () => {
   let writes = 0;
-  const s = await setup(() => (++writes, BAD));
+  // Works in the trial and on its first real run, then breaks.
+  const s = await setup(() => (++writes, 'if (await loadState()) throw new Error("page changed"); await saveState(1); return "Fine.";'));
   try {
     const r = await s.make("Page check", "Fetch the status page and tell me if it is up.");
     await s.runOnce(r.id);
     await s.e.until(async () => (await s.detail(r.id)).mode === "script", "script mode");
     assert.equal(writes, 1);
+    assert.equal((await s.runOnce(r.id)).via, "script");
 
     const f1 = await s.runOnce(r.id);
     assert.equal(f1.status, "succeeded", "the AI did the job");
     assert.equal(f1.via, "ai");
     assert.match(f1.note, /^Script failed: page changed; used AI/);
-    assert.equal(s.model.seen.filter((b) => !/without AI|stopped working/.test(JSON.stringify(b.messages))).length >= 2, true, "the first run and the fallback both used the AI");
-    await s.e.until(async () => writes === 2, "script rewritten after the AI run");
-    assert.equal((await s.detail(r.id)).mode, "script", "still on script after one failure");
+    await s.e.until(async () => writes === 3, "rewritten, tried, and repaired once");
+    const d1 = await s.e.until(async () => { const d = await s.detail(r.id); return /No script saved/.test(d.scriptNote) ? d : null; }, "the bad rewrite was refused");
+    assert.equal(d1.mode, "script", "the old code stays after one failure: it may work again");
 
     await s.runOnce(r.id);
-    await s.e.until(async () => writes === 3, "rewritten again");
     const f3 = await s.runOnce(r.id);
     assert.match(f3.note, /3 times in a row/);
     const d = await s.detail(r.id);
     assert.equal(d.mode, "ai");
-    assert.match(d.scriptNote, /for good/);
-    assert.equal(writes, 3, "no rewrite after the third failure");
-
+    assert.equal(d.paused, true);
+    assert.match(d.runLine, /^Saved code is being fixed \(next try /);
+    assert.equal(writes, 3, "refused drafts aren't tried again straight away");
     const after = await s.runOnce(r.id);
     assert.equal(after.via, "ai");
     assert.equal(after.note, undefined, "no script was tried");
-    assert.equal((await s.detail(r.id)).mode, "ai", "stays on AI");
+
+    // "Try writing the code again" does it now, from the last good AI run.
+    assert.equal((await s.e.call(`/api/routines/${r.id}/write-code`, "POST", {})).status, 200);
+    await s.e.until(async () => writes > 3, "written again");
+    assert.equal((await s.e.call(`/api/routines/nope/write-code`, "POST", {})).status, 409);
   } finally {
     await s.stop();
   }
 });
 
-test("a script that returns nothing counts as a failure", async () => {
+test("a draft that returns nothing is never saved", async () => {
   const s = await setup(() => "const x = 1;");
   try {
     const r = await s.make("Page check", "Fetch the status page and tell me if it is up.");
     await s.runOnce(r.id);
-    await s.e.until(async () => (await s.detail(r.id)).mode === "script", "script mode");
-    const run = await s.runOnce(r.id);
-    assert.match(run.note, /Script failed: it returned nothing; used AI/);
+    const d = await s.e.until(async () => { const x = await s.detail(r.id); return x.scriptNote ? x : null; }, "the draft was checked");
+    assert.match(d.scriptNote, /No script saved: it returned nothing/);
+    assert.equal(d.script, null);
   } finally {
     await s.stop();
   }
@@ -245,7 +250,7 @@ test("an infinite loop is stopped by the time limit (before and after waiting on
   assert.ok(r.sync.ms < 4000, "stopped promptly");
   assert.match(r.afterWait.error, /longer than 1 seconds/);
   assert.ok(r.afterWait.ms < 4000, "a loop after a helper call is stopped too");
-  assert.match(r.slowHelper.error, /longer than/);
+  assert.match(r.slowHelper.error, /temporarily unavailable/, "waiting on a slow service is an outage, not broken code");
   assert.ok(r.slowHelper.ms < 3000, "a slow helper is cut off");
   assert.match(r.neverSettles.error, /never finished/);
   assert.equal(r.fine.ok, "ok");

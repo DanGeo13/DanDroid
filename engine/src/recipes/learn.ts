@@ -11,7 +11,8 @@ import { allowed, common, execute } from "./run.ts";
 import { findRecipe, parts, requestTemplate } from "./match.ts";
 import { changes, type Recipe } from "./types.ts";
 import { list, add, update } from "./store.ts";
-import { month, reserve, blocked } from "./attempts.ts";
+import { temporary } from "../task-code/failure.ts";
+import { month, reserve, release, blocked } from "./attempts.ts";
 import { factProblem } from "./facts.ts";
 
 type Run = {
@@ -249,6 +250,7 @@ export async function learnRecipe(r: Run, draft: Draft) {
       try {
         reply = await draft(r.botId, prompt + feedback);
       } catch {
+        release(r.request);
         return log("the AI could not write the draft");
       }
       try {
@@ -268,6 +270,7 @@ export async function learnRecipe(r: Run, draft: Draft) {
           return log("the old recipe matches a different request");
         const hit = findRecipe(r.request, [recipe])!;
         const result = await execute(recipe, hit.slots, new AbortController().signal).catch((error) => {
+          if (temporary(error)) throw error;
           const message = String(error?.message ?? error);
           return reject(
             secret(message) || real.some((t) => message.includes(t))
@@ -284,6 +287,10 @@ export async function learnRecipe(r: Run, draft: Draft) {
         if (mismatch) reject(mismatch);
         break;
       } catch (error) {
+        if (temporary(error)) {
+          release(r.request);
+          return log("a website or service was unavailable");
+        }
         const reason = error instanceof DraftError ? error.message : "the draft was not a valid JSON object";
         if (attempt) return log(reason);
         feedback = "\n" + JSON.stringify({ previousDraftError: reason });

@@ -1,3 +1,4 @@
+import { retryWriting } from "./routine-scripts.ts";
 import { enforce } from "./never.ts";
 import * as learned from "./recipes/store.ts";
 import { secret } from "./recipes/learn.ts";
@@ -293,7 +294,7 @@ route("GET", "/api/learned", () => json(learned.list().map(r => {
     title: safeAnswerText(r.title), example: safeAnswerText(r.match.examples?.[0] ?? ""),
     createdAt: r.createdAt, runs: r.stats.runs, worked: r.stats.ok, failsInARow: r.stats.failsInARow,
     lastUsed: r.stats.lastRunAt ?? null, aiCallsSaved: r.stats.aiCallsSaved, state,
-    reason: state === "resting" ? "It failed three times in a row, so the AI answers instead." : undefined,
+    reason: state === "resting" ? "It failed three times in a row. The AI answers for now, and DanDroid tries to fix it after a good answer." : undefined,
     reads: [...reads], code: safeAnswerText(r.source),
   };
 })));
@@ -1312,6 +1313,11 @@ route("PATCH", "/api/routines/:id", (req, [id]) => json(routines.routineDetails(
 route("DELETE", "/api/routines/:id", (_r, [id]) => (routines.deleteRoutine(id), json({ ok: true })));
 route("POST", "/api/routines/:id/run", (_r, [id]) => json(runRoutineNow(id)));
 route("POST", "/api/routines/:id/pause", (_r, [id]) => json(routines.routineDetails(routines.pauseRoutine(id))));
+// Paused saved code: have another go at writing it, now if there is a good AI run to learn from.
+route("POST", "/api/routines/:id/write-code", (_r, [id]) => {
+  if (!retryWriting(id)) throw new HttpError(409, "There's nothing to rewrite for this routine right now.");
+  return json({ ok: true });
+});
 route("POST", "/api/routines/:id/resume", (_r, [id]) => json(routines.routineDetails(routines.resumeRoutine(id))));
 route("GET", "/api/routines/:id/runs", (req, [id]) => json(routines.listRuns(id, Number(req.query.get("limit") ?? 30))));
 // Live preview while editing: readable text, problems, and the next few times.

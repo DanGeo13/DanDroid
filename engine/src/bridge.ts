@@ -22,6 +22,6 @@ export async function bridge<T = any>(path: string, body?: unknown, timeoutMs = 
   } catch {
     data = { raw: text };
   }
-  if (!res.ok) throw new Error(data?.error ?? `Native bridge ${path}: HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data?.error ?? `Native bridge ${path}: HTTP ${res.status}`), { status: res.status });
   return data as T;
 }

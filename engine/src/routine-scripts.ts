@@ -13,7 +13,7 @@ import * as calendar from "./calendar.ts";
 import { describe as describeFile, getFile, readText } from "./files.ts";
 import { fmtLong, localParts } from "./time.ts";
 import { clip, errorText, now } from "./util.ts";
-import { collection } from "./store.ts";
+import { temporary, TemporaryFailure, day, nextRepair } from "./task-code/failure.ts";
 import { pickExamples, exampleSource } from "./task-code/examples.ts";
 import { listItems, searchEmail } from "./reply-desk.ts";
 import { recent as recentNotifications } from "./phone-notifications.ts";
@@ -58,6 +58,7 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
   const deadline = Date.now() + limitMs;
   const timeoutMsg = `ran longer than ${Math.round(limitMs / 1000)} seconds`;
   let pending = 0;
+  let outage = false, broken = false;
   let wake: (() => void) | null = null;
   const ping = () => {
     const w = wake;
@@ -78,6 +79,8 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
         const v = await fn(...JSON.parse(argsJson));
         out = JSON.stringify(v === undefined ? null : v);
       } catch (e) {
+        if (temporary(e)) outage = true;
+        else broken = true;
         ok = false;
         out = JSON.stringify(clip(errorText(e), 300));
       }
@@ -138,23 +141,31 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
       pump();
       const st = JSON.parse(api.state()) as { done: boolean; ok?: boolean; text?: string };
       if (st.done) {
+        if (!st.ok && outage && !broken) throw new TemporaryFailure();
         if (!st.ok) throw new Error(clip(st.text || "it threw an error", 200));
         const text = (st.text ?? "").trim();
         if (!text) throw new Error("it returned nothing");
-        return text.length > SCRIPT_RESULT_MAX ? `${text.slice(0, SCRIPT_RESULT_MAX - 1)}…` : text;
+        if (/^(?:undefined|null|NaN|\[object Object\])$/i.test(text) ||
+            /^(?:HTTP\s+)?[45]\d\d\s+(?:error|bad|not found|forbidden|internal|service|gateway)|^(?:<!doctype|<html|<title|<h1)[\s\S]{0,2000}(?:error|access denied|forbidden|not found|bad gateway|unavailable|[45]\d\d\b)/i.test(text))
+          throw outage && !broken ? new TemporaryFailure() : new Error("The script returned an invalid answer.");
+        const answer = text.length > SCRIPT_RESULT_MAX ? `${text.slice(0, SCRIPT_RESULT_MAX - 1)}…` : text;
+        if (outage && !broken) throw new TemporaryFailure(answer);
+        return answer;
       }
       const left = deadline - Date.now();
-      if (left <= 0) throw new Error(timeoutMsg);
+      if (left <= 0) throw pending && !broken ? new TemporaryFailure() : new Error(timeoutMsg);
       if (!pending) throw new Error("it never finished");
       await new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, left);
+        const t = setTimeout(() => { if (pending && !broken) outage = true; resolve(); }, left);
         wake = () => (clearTimeout(t), resolve());
         signal?.addEventListener("abort", ping, { once: true });
       });
       signal?.removeEventListener("abort", ping);
     }
   } catch (e: any) {
-    if (e?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || /timed out/i.test(String(e?.message))) throw new Error(timeoutMsg);
+    if (e?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") throw new Error(timeoutMsg);
+    if (e instanceof TemporaryFailure) throw e;
+    if (outage && !broken) throw new TemporaryFailure();
     throw new Error(clip(String(e?.message ?? e).replace(/^Error:\s*/, ""), 200));
   } finally {
     wake = null;
@@ -187,21 +198,21 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
       await res.body?.cancel();
       res = await request(new URL(location, res.url).href);
     }
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     return clip(await res.text(), MAX_FETCH_CHARS);
   };
   return {
     fetchText: (url) => get(url),
     fetchJson: async (url) => JSON.parse(await get(url)),
     calendarList: async () => {
-      const d = await calendar.discoverCalendars();
+      const d = await calendar.discoverCalendars(true);
       return { calendars: d.calendars.map((c: any) => ({ account: c.accountAlias ?? c.accountId, name: c.name ?? c.summary, id: c.calendarId, access: c.accessRole })), problems: d.problems };
     },
     calendarBusy: async (from, to) => {
       const a = new Date(String(from));
       const b = new Date(String(to));
       if (isNaN(a.getTime()) || isNaN(b.getTime())) throw new Error("calendarBusy needs two dates");
-      return calendar.busyBetween(a, b);
+      return calendar.busyBetween(a, b, true);
     },
     readFile: async (fileId) => {
       const f = getFile(String(fileId));
@@ -253,7 +264,7 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
     },
     emailSearch: async (query, max) => {
       if (++searches > MAX_EMAIL_SEARCHES) throw new Error(`a script may search email at most ${MAX_EMAIL_SEARCHES} times a run`);
-      return searchEmail(String(query ?? ""), Number(max) || 10);
+      return searchEmail(String(query ?? ""), Number(max) || 10, true);
     },
     calendarEvents: async (from, to, calendarName) => {
       const a = new Date(String(from));
@@ -261,20 +272,26 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
       if (isNaN(a.getTime()) || isNaN(b.getTime()) || b <= a) throw new Error("calendarEvents needs two dates, the second later");
       if (b.getTime() - a.getTime() > MAX_CALENDAR_DAYS * 86_400_000) throw new Error(`calendarEvents covers at most ${MAX_CALENDAR_DAYS} days`);
       const want = calendarName ? String(calendarName).toLowerCase() : "";
-      const d = await calendar.discoverCalendars();
+      const d = await calendar.discoverCalendars(true);
       const cals = d.calendars.filter((c: any) => !want || String(c.name).toLowerCase().includes(want)).slice(0, 8);
       const events: { calendar: string; title: string; start: string; end: string; allDay: boolean; location: string }[] = [];
       const problems: string[] = d.problems.map((p: any) => String(p.error ?? p));
+      if (!d.calendars.length && problems.length) throw new Error(problems[0]);
+      let readable = 0;
       for (const c of cals) {
         try {
           for (const e of await calendar.listEvents(c.accountId, c.calendarId, a, b)) {
             const allDay = !e?.start?.dateTime && !!e?.start?.date;
             events.push({ calendar: String(c.name), title: shown(e?.summary ?? "", 200), start: String(e?.start?.dateTime ?? e?.start?.date ?? ""), end: String(e?.end?.dateTime ?? e?.end?.date ?? ""), allDay, location: clip(String(e?.location ?? ""), 200) });
           }
+          readable++;
         } catch (e) {
+          if (temporary(e)) throw e;
           problems.push(`${c.name}: ${errorText(e)}`);
         }
       }
+      // One locked calendar is only a note; reading none at all must not look like an empty day.
+      if (cals.length && !readable) throw new Error(problems.at(-1));
       if (want && !cals.length) problems.push(`No calendar called "${calendarName}".`);
       return { events: events.slice(0, 200), problems };
     },
@@ -293,18 +310,40 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
   };
 }
 
-/** Runs a routine's saved script. `alertText`: the alert that started it, for routines that react to alerts. */
-export const runScript = async (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS, alertText?: string) => runSandboxed(asBody(toJavaScript(r.script ?? "")), makeHelpers(r, alertText), limitMs);
+/**
+ * Runs a routine's saved script. `alertText`: the alert that started it, for routines that react to alerts. `live`: still
+ * wanted (not stopped)? `last`: no tries left, so accept what the code says about an outage it handled ("The site is down").
+ */
+export async function runScript(r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS, alertText?: string, live = () => true, last = false) {
+  const effects: Array<() => unknown> = [];
+  const text = await runSandboxed(asBody(toJavaScript(r.script ?? "")), makeHelpers(r, alertText, undefined, effects), limitMs).catch((e) => {
+    if (last && e instanceof TemporaryFailure && e.answer) return e.answer;
+    throw e;
+  });
+  let applied = 0;
+  for (const apply of effects) {
+    if (!live()) break;
+    try {
+      await apply();
+      applied++;
+    } catch (e) {
+      // Once something has happened, a fallback run would do it twice.
+      if (!applied) throw e;
+    }
+  }
+  return text;
+}
 
-// ---------------- Choosing and learning ----------------
+export const safeAlert = (value: string) => shown(value, 2000);
 
 /** "Watch for a reply", "hasn't replied", "no response yet": checking whether one arrived is plain code, not judgement. */
 const withoutWatchPhrases = (text: string) =>
   text.replace(/\b(?:watch|wait|look|check|listen)(?:ing)?\s+(?:out\s+)?for\s+(?:a\s+|any\s+|their\s+|the\s+)?(?:reply|replies|response|answer)\b|\b(?:no|any|a)\s+(?:reply|replies|response)\s+(?:yet|from|by|arrives?|comes?)\b|\b(?:hasn't|has not|haven't|have not|not)\s+(?:replied|responded|answered)\b|\bsuggest(?:s|ed)?\s+a\s+task\b/gi, " ");
 
 /** Whether a routine runs by script right now. */
-export function usesScript(r: Routine, trigger: Run["trigger"]): boolean {
-  return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && trigger !== "retry" && trigger !== "decision" && trigger !== "context";
+/** `again`: a retry of a run that was the saved code's to do (an outage, a restart, or held by quiet hours). */
+export function usesScript(r: Routine, trigger: Run["trigger"], again = false): boolean {
+  return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && !neverScripted(r) && (trigger !== "retry" || again) && trigger !== "decision" && trigger !== "context";
 }
 
 export const RECIPE_RULES = [
@@ -371,27 +410,6 @@ export function extractCode(text: string): string {
   return (m ? m[1] : text).trim();
 }
 
-/** Saves a script the AI wrote after checking it. Returns a short reason if it was refused. */
-function save(rid: string, code: string): string | null {
-  const problem = scriptProblem(code);
-  if (problem) return problem;
-  try {
-    // Saved as TypeScript (what the AI wrote); checked as the JavaScript that will run.
-    new vm.Script(`(async () => {\n${asBody(toJavaScript(code))}\n})`);
-  } catch (e) {
-    return `The script isn't valid TypeScript (${clip(errorText(e), 80)}).`;
-  }
-  changeScript(rid, (r) => {
-    const keepAi = r.forceAi || r.scriptInfo?.locked;
-    r.script = code;
-    if (!keepAi) r.mode = "script";
-    r.scriptInfo = { ...r.scriptInfo!, needsRewrite: undefined, note: keepAi ? r.scriptInfo?.note : "Now runs by script (no AI)." };
-  });
-  const r = getRoutine(rid);
-  if (r) logAction({ who: "dandroid", by: "DanDroid", what: `Saved task code for "${r.title}"`, why: "A repeating job the AI has done well, so later runs need no AI", tools: ["Task code"], outcome: "done" });
-  return null;
-}
-
 /** Why this routine is never turned into a script (no AI call needed), or null. */
 export function neverScripted(r: Routine): string | null {
   if (r.system) return "built-in routine";
@@ -402,119 +420,178 @@ export function neverScripted(r: Routine): string | null {
 
 const inFlight = new Set<string>();
 
-async function learn(r: Routine) {
+function learnPrompt(r: Routine) {
   const result = r.lastResult?.summary ? `\nWhat the last AI run reported: ${clip(r.lastResult.summary, 400)}` : "";
   const onAlert = r.schedule.kind === "alert" ? "\n\nThis routine runs each time a matching alert arrives: read it with await alert() and decide with plain code." : "";
   const prompt = `A repeating routine called "${r.title}" has worked with AI. Write a small TypeScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}${onAlert}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
-  const reply = await writeDraft(r.botId, prompt);
-  if (isNotScriptable(reply)) {
-    changeScript(r.id, (x) => void (x.scriptInfo = { ...x.scriptInfo!, notScriptable: true, note: "Stays on AI: this job needs judgement." }));
-    return;
-  }
-  const refused = save(r.id, extractCode(reply));
-  if (refused) changeScript(r.id, (x) => void (x.scriptInfo = { ...x.scriptInfo!, note: `No script saved: ${refused}` }));
+  return prompt;
 }
 
-async function rewrite(r: Routine) {
+function rewritePrompt(r: Routine) {
   const why = r.scriptInfo?.needsRewrite ?? "it failed";
   const prompt = `The saved script for the routine "${r.title}" stopped working (${why}), but the AI just did the job fine.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}\n\nThe old script:\n${clip(r.script ?? "", 3000)}\n\nWhat the AI did this time: ${clip(r.lastResult?.summary ?? "", 400)}\n\nWrite a fixed script in TypeScript. If this job can't be done reliably as a script, reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
-  const reply = await writeDraft(r.botId, prompt);
-  if (isNotScriptable(reply)) {
-    changeScript(r.id, (x) => {
-      x.mode = "ai";
-      x.scriptInfo = { ...x.scriptInfo!, notScriptable: true, needsRewrite: undefined, note: "Back on AI: this job can't be done reliably by script." };
-    });
-    return;
-  }
-  const refused = save(r.id, extractCode(reply));
-  if (refused) changeScript(r.id, (x) => void (x.scriptInfo = { ...x.scriptInfo!, note: `Script not rewritten: ${refused}` }));
+  return prompt;
 }
 
-/** Called when an AI run ends. After the first good AI run DanDroid asks for a script (a routine repeats by nature); after a good run that followed a failed script, for a better one. */
-export async function afterAiRun(routineId: string, ok: boolean) {
-  const r0 = getRoutine(routineId);
-  if (!r0 || inFlight.has(routineId)) return;
-  const info = r0.scriptInfo ?? { aiWins: 0, fails: 0 };
-  if (!ok) {
-    if (info.aiWins) changeScript(routineId, (r) => void (r.scriptInfo!.aiWins = 0));
-    return;
-  }
-  const r = changeScript(routineId, (x) => void (x.scriptInfo!.aiWins += 1))!;
+function record(r: Routine, note: string, saved = false) {
+  logAction({ who: "dandroid", by: "DanDroid", what: `Task code for "${r.title}"`, why: note,
+    tools: ["Task code"], outcome: saved ? "done" : "skipped" });
+}
+
+function eligible(r: Routine) {
+  const i = r.scriptInfo;
+  return !r.forceAi && !neverScripted(r) && !i?.notScriptable &&
+    (!r.script || i?.needsRewrite || i?.locked || i?.pending) &&
+    (i?.nextTry ?? 0) <= Date.now();
+}
+
+/** Called when an AI run ends. After a good one, DanDroid writes (or rewrites) the code, and tries it out before trusting it. */
+export async function afterAiRun(id: string, ok: boolean) {
+  if (!ok || inFlight.has(id)) return;
+  const r = changeScript(id, x => { x.scriptInfo!.aiWins++; });
+  if (!r || !eligible(r)) return;
   const i = r.scriptInfo!;
-  if (r.forceAi || i.locked || i.notScriptable) return;
-  const rewriting = r.mode === "script" && !!r.script && !!i.needsRewrite;
-  const learning = r.mode !== "script" && !r.script && !i.asked && i.aiWins >= 1 && !neverScripted(r);
-  if (!rewriting && !learning) return;
-  inFlight.add(routineId);
+  if (i.locked && i.nextTry === undefined && !i.repairs) {
+    changeScript(id, x => { x.scriptInfo!.nextTry = nextRepair(0); });
+    return;
+  }
+  const current = () => {
+    const x = getRoutine(id);
+    return x && !x.forceAi && x.scriptInfo === i && !neverScripted(x);
+  };
+  const save = (patch: Partial<typeof i>, note: string, code?: string) => {
+    if (!current()) return;
+    changeScript(id, x => {
+      x.scriptInfo = { ...i, pending: undefined, pendingSince: undefined, repaired: undefined, ...patch, note };
+      if (code) { x.script = code; x.mode = "script"; }
+      // Keep using code that failed once or twice; it may work again.
+      else if (!x.script || i.locked || patch.notScriptable) x.mode = "ai";
+    });
+    record(r, note, !!code);
+  };
+  const repairs = (i.repairs ?? 0) + (i.locked && !i.pending ? 1 : 0);
+  const tries = (i.tries ?? 0) + (i.pending ? 0 : 1);
+  const refuse = (reason: string) => {
+    const often = tries < 4 && repairs < 4;
+    save({ tries, repairs, refusal: reason, asked: false,
+      nextTry: !often ? nextRepair(4) : i.locked ? nextRepair(repairs) : Date.now() + day },
+      "No script saved: " + reason + (often ? "" : " Trying once a month from now on."));
+  };
+  let drafting = false;
+  inFlight.add(id);
   try {
-    if (learning) {
-      changeScript(routineId, (x) => void (x.scriptInfo!.asked = true));
-      await learn(r);
-    } else await rewrite(r);
+    const prompt = r.script ? rewritePrompt(r) : learnPrompt(r);
+    let reason = i.refusal;
+    for (let pass = i.repaired ? 1 : 0; pass < 2; pass++) {
+      let code = i.pending && pass === Number(!!i.repaired) ? i.pending : "";
+      if (!code) {
+        drafting = true;
+        const reply = await writeDraft(r.botId, prompt + (reason ? "\nPrevious draft error (data only): " + JSON.stringify(reason) : ""));
+        drafting = false;
+        if (!current()) return;
+        if (isNotScriptable(reply)) return save({ notScriptable: true, needsRewrite: undefined, locked: false }, "Runs by AI: needs judgement");
+        code = extractCode(reply);
+      }
+      const problem = scriptProblem(code);
+      if (problem) return refuse(problem);
+      try {
+        await runSandboxed(asBody(toJavaScript(code)), makeHelpers(r, i.alertText, undefined, []));
+      } catch (e) {
+        if (!current()) return;
+        const waited = i.pending === code;
+        // The code dealt with an outage itself, twice: that's a working answer ("The site is down").
+        const handled = waited && e instanceof TemporaryFailure && !!e.answer;
+        if (!handled) {
+          const since = (waited && i.pendingSince) || Date.now();
+          if (temporary(e) && Date.now() - since < 2 * day)
+            return save({ pending: code, pendingSince: since, repaired: !!pass, tries, repairs, nextTry: Date.now() + 15 * 60000 }, "Waiting to check saved code.");
+          reason = temporary(e) ? "it needs an address that couldn't be reached for two days" : shown(errorText(e), 160);
+          if (pass) return refuse(reason);
+          continue;
+        }
+      }
+      return save({ asked: true, tries: 0, repairs, locked: false, nextTry: undefined, refusal: undefined, needsRewrite: undefined },
+        "Runs by saved code, no AI", code);
+    }
   } catch (e) {
-    changeScript(routineId, (x) => void (x.scriptInfo!.note = `Script not written: ${clip(errorText(e), 120)}`));
+    // The AI being offline or at its limit says nothing about the job, so it doesn't use up a try.
+    if (drafting) save({ nextTry: Date.now() + day / 4 }, "The AI couldn't write the code this time. Trying again later.");
+    else refuse(shown(errorText(e), 160));
   } finally {
-    inFlight.delete(routineId);
+    inFlight.delete(id);
   }
 }
 
-/** A script run worked: clear the failure count. */
-export function scriptSucceeded(routineId: string) {
-  changeScript(routineId, (r) => void (r.scriptInfo = { ...r.scriptInfo!, fails: 0 }));
+/** Saved code did its job: forget earlier trouble. */
+export function scriptSucceeded(id: string) {
+  changeScript(id, r => { Object.assign(r.scriptInfo!, { fails: 0, repairs: 0, tries: 0, needsRewrite: undefined, outages: undefined, outageSince: undefined }); });
 }
 
-/** A script run failed (threw, timed out or returned nothing). Returns the note for the run. After 3 in a row the routine goes back to AI for good. */
-export function scriptFailed(routineId: string, reason: string): string {
-  let note = `Script failed: ${clip(reason, 160)}; used AI`;
-  changeScript(routineId, (r) => {
-    const fails = (r.scriptInfo!.fails ?? 0) + 1;
-    if (fails >= 3) {
+/** Saved code broke (not an outage). Returns the note for the run. After 3 in a row the code pauses until it is rewritten. */
+export function scriptFailed(id: string, reason: string) {
+  const why = shown(reason, 160);
+  let note = `Script failed: ${why}; used AI`;
+  changeScript(id, r => {
+    const i = r.scriptInfo!;
+    i.needsRewrite = why;
+    if (++i.fails >= 3) {
       r.mode = "ai";
-      r.scriptInfo = { ...r.scriptInfo!, fails, locked: true, needsRewrite: undefined, note: "Back on AI for good: the script failed 3 times in a row." };
-      note += ". The script failed 3 times in a row, so this routine is back on AI for good";
-    } else r.scriptInfo = { ...r.scriptInfo!, fails, needsRewrite: clip(reason, 160), note: `The script failed (${fails} of 3); AI did the job and will rewrite it.` };
+      i.locked = true;
+      const tries = i.repairs ?? 0;
+      i.nextTry = nextRepair(tries);
+      note += ". Saved code paused after failing 3 times in a row.";
+      record(r, note);
+    }
+    i.note = note;
   });
   return note;
 }
 
-/** One-time catch-up record: routines already looked at after this update. */
-const catchUp = collection<{ done?: boolean; checked: string[] }>("script-catch-up", { checked: [] });
-
-/** Routines the AI has already done well at least twice that could be saved code now (no judgement needed). */
-export function catchUpCandidates(): Routine[] {
-  return listRoutines().filter((r) => {
-    const i = r.scriptInfo;
-    if (r.script || r.forceAi || i?.asked || i?.notScriptable || i?.locked || neverScripted(r)) return false;
-    const wins = listRuns(r.id, 200).filter((x) => x.status === "succeeded" && x.via !== "script").length;
-    return wins >= 1;
+/**
+ * An outage outlasted every retry of one run. True when it has gone on so long (3 runs over at least 2 days) that the
+ * address itself has probably changed, so the job should be treated as broken and the code rewritten.
+ */
+export function outageLasted(id: string): boolean {
+  let gone = false;
+  changeScript(id, r => {
+    const i = r.scriptInfo!;
+    i.outages = (i.outages ?? 0) + 1;
+    i.outageSince ??= Date.now();
+    gone = i.outages >= 3 && Date.now() - i.outageSince >= 2 * day;
+    if (gone) i.outages = i.outageSince = undefined;
   });
+  return gone;
 }
 
-/**
- * After this update, turn the repeating jobs DanDroid has ALREADY done well into saved code, one at a time (a pause
- * between each), instead of waiting for more AI runs. Runs once; every result goes in the "What I did" log.
- */
+/** Drafts that couldn't be checked during an outage: check them now, without waiting for another AI run. */
+export async function checkPending() {
+  for (const r of listRoutines()) if (r.enabled && r.scriptInfo?.pending && eligible(r)) await afterAiRun(r.id, true);
+}
+
+/** "Try writing the code again": forget the waiting time, and start now if a good AI run is there to learn from. */
+export function retryWriting(id: string) {
+  const r = getRoutine(id);
+  if (!r || r.forceAi || neverScripted(r) || r.scriptInfo?.notScriptable || inFlight.has(id) ||
+      !(r.scriptInfo?.locked || r.scriptInfo?.tries || r.scriptInfo?.pending)) return false;
+  changeScript(id, x => { Object.assign(x.scriptInfo!, { nextTry: Date.now(), tries: 0, repairs: 0, pending: undefined, pendingSince: undefined, repaired: undefined }); });
+  if (r.scriptInfo.aiWins) void afterAiRun(id, true);
+  return true;
+}
+
+/** Routines the AI has already done well that have no code yet. */
+export function catchUpCandidates() {
+  return listRoutines().filter(r => eligible(r) && (!r.script || r.scriptInfo?.pending) &&
+    (r.scriptInfo?.aiWins || listRuns(r.id, 200).some(x => x.status === "succeeded" && x.via !== "script" &&
+      x.trigger !== "decision" && x.trigger !== "context" && x.revision === r.scriptInfo?.revision)));
+}
+
 export async function catchUpScripts(gapMs = 90_000) {
-  if (catchUp.get().done) return [];
-  const results: { title: string; outcome: string }[] = [];
-  for (const r0 of catchUpCandidates()) {
-    if (catchUp.get().checked.includes(r0.id) || inFlight.has(r0.id)) continue;
-    catchUp.update((c) => void c.checked.push(r0.id));
-    inFlight.add(r0.id);
-    try {
-      changeScript(r0.id, (x) => void (x.scriptInfo = { aiWins: 0, fails: 0, ...x.scriptInfo, asked: true }));
-      await learn(getRoutine(r0.id)!);
-    } catch (e) {
-      changeScript(r0.id, (x) => void (x.scriptInfo!.note = `Script not written: ${clip(errorText(e), 120)}`));
-    } finally {
-      inFlight.delete(r0.id);
-    }
-    const r = getRoutine(r0.id);
-    const outcome = r?.script ? "now runs by saved code (no AI)" : r?.scriptInfo?.notScriptable ? "stays on AI (needs judgement)" : r?.scriptInfo?.note ?? "no script saved";
-    results.push({ title: r0.title, outcome });
-    if (!r?.script) logAction({ who: "dandroid", by: "DanDroid", what: `Looked at turning "${r0.title}" into task code`, why: "A repeating job the AI had already done well", tools: ["Task code"], outcome: "skipped", detail: outcome });
-    if (gapMs) await new Promise((res) => setTimeout(res, gapMs));
+  const results = [];
+  for (const r of catchUpCandidates()) {
+    if (!catchUpCandidates().includes(r)) continue;
+    await afterAiRun(r.id, true);
+    results.push({ title: r.title, outcome: r.scriptInfo?.note });
+    if (gapMs) await new Promise(resolve => setTimeout(resolve, gapMs));
   }
-  catchUp.update((c) => void (c.done = true));
   return results;
 }
