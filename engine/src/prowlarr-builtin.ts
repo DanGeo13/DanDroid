@@ -1,3 +1,4 @@
+import { childEnv } from "./child-env.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -214,12 +215,8 @@ function env(): NodeJS.ProcessEnv {
   const proxy = `http://127.0.0.1:${config.port + 3}`;
   const tmp = path.join(root(), "tmp");
   fs.mkdirSync(tmp, { recursive: true });
-  const inherited = { ...process.env };
-  for (const name of Object.keys(inherited)) {
-    if (/^MAUSDROID_/i.test(name) || name === "NODE_OPTIONS") delete inherited[name];
-  }
   return {
-    ...inherited,
+    ...childEnv(),
     HOME: dataDir(),
     TMPDIR: tmp,
     // Linux programs can't read Android's network settings: their traffic goes through DanDroid's local proxy.

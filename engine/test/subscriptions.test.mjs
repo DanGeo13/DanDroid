@@ -1,6 +1,7 @@
 // Sign-in and chat through the ChatGPT subscription, using a stand-in program
 // that behaves like OpenAI's official program (real logins need a phone + account).
 // Claude Code was removed in 0.17.87: its leftovers are cleaned up and bots set to it use ChatGPT.
+import { checkEnv, fakeEnv, recorder } from "./_program-env.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -20,6 +21,7 @@ test("ChatGPT: sign in by login, then chat in ChatGPT mode; Claude Code is gone"
   // Stand-in Codex: `login` prints the OpenAI sign-in link and saves auth; `exec` answers (and notes its arguments).
   const argLog = path.join(dir, "codex-args.txt");
   fs.writeFileSync(path.join(bin, "codex"), `#!/bin/sh
+[ "$1" = "exec" ] && "${process.execPath}" "${recorder}" "${dir}/program.json"
 [ "$1" = "login" ] || printf '%s\\n' "$*" >> "${argLog}"
 if [ "$1" = "login" ]; then echo "Starting local login server on http://localhost:1455."; echo "If your browser did not open, navigate to this URL to authenticate:"; echo "https://auth.openai.com/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A1455"; sleep 1; mkdir -p "$HOME/.codex"; echo '{}' > "$HOME/.codex/auth.json"; echo "Successfully logged in"; exit 0; fi
 for a in "$@"; do [ "$a" = "stale-thread" ] && { echo "Error: thread/resume: thread/resume failed: no rollout found for thread id stale-thread (code -32600)" >&2; exit 1; }; done
@@ -35,7 +37,7 @@ echo '{"type":"turn.completed"}'
 
   const port = 20000 + Math.floor(Math.random() * 1000);
   const eng = spawn(process.env.ENGINE_NODE ?? process.execPath, [...(process.env.ENGINE_NODE_ARGS ? process.env.ENGINE_NODE_ARGS.split(" ") : []), "dist/engine.cjs"], {
-    env: { ...process.env, MAUSDROID_DATA_DIR: dir, MAUSDROID_PORT: String(port), MAUSDROID_TOKEN: "t", MAUSDROID_UI_DIR: "dist/ui" },
+    env: { ...process.env, ...fakeEnv, MAUSDROID_DATA_DIR: dir, MAUSDROID_PORT: String(port), MAUSDROID_TOKEN: "t", MAUSDROID_UI_DIR: "dist/ui" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -80,6 +82,7 @@ echo '{"type":"turn.completed"}'
     const bots = (await call("/api/state")).bots;
     await call(`/api/bots/${bots[0].id}/messages`, "POST", { text: "hi" });
     await until(async () => (await call(`/api/bots/${bots[0].id}/messages`)).some((m) => m.text === "Hello from ChatGPT subscription"), "chatgpt reply");
+    checkEnv(dir, port, true);
     // ChatGPT mode: no commands, no file changes, no connected apps outside DanDroid's approvals.
     const first = fs.readFileSync(argLog, "utf8").split("\n")[0];
     for (const flag of ["--disable shell_tool", "--disable apps", 'sandbox_mode="read-only"', "mcp_servers.mausdroid.url="]) assert.ok(first.includes(flag), `ChatGPT runs with ${flag}`);

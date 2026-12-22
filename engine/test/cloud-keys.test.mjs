@@ -2,6 +2,7 @@
 // a separate cloud login (stand-in here), DanDroid encrypts it with the
 // repository's key and saves it as a GitHub secret; the checklist shows what's
 // there. Claude Code cloud keys were removed in 0.17.87.
+import { checkEnv, fakeEnv, recorder } from "./_program-env.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -124,14 +125,16 @@ test("Connect with ChatGPT: a separate ChatGPT login saved to GitHub; API key op
   fs.writeFileSync(path.join(dir, "subs", "lib", "libstdc++.so.6"), "");
   // Stand-in Codex: `login` prints the OpenAI page, then (after sign-in) saves auth.json in CODEX_HOME.
   fs.writeFileSync(path.join(bin, "codex"), `#!/bin/sh
+"${process.execPath}" "${recorder}" "${dir}/program.json"
 if [ "$1" = "login" ]; then echo "Starting local login server on http://localhost:1455."; echo "If your browser did not open, navigate to this URL to authenticate:"; echo ""; echo "https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_x&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"; sleep 1; mkdir -p "$CODEX_HOME"; printf '{"tokens":{"id_token":"cloud-login"}}' > "$CODEX_HOME/auth.json"; echo "Successfully logged in"; exit 0; fi
 exit 0
 `, { mode: 0o755 });
-  const e = await startEngine({ dir, env: { MAUSDROID_GITHUB_API: `http://127.0.0.1:${gh.address().port}`, MAUSDROID_CODE_REPO: "me/app" } });
+  const e = await startEngine({ dir, env: { ...fakeEnv, MAUSDROID_GITHUB_API: `http://127.0.0.1:${gh.address().port}`, MAUSDROID_CODE_REPO: "me/app" } });
   try {
     await e.call("/api/settings/github", "PUT", { token: "ghp_test" });
     await e.call("/api/improve/cloud/codex/connect", "POST");
     const d = await e.until(async () => ((await e.call("/api/improve/cloud")).data.codex.stage === "done" ? (await e.call("/api/improve/cloud")).data : null), "codex connected");
+    checkEnv(dir, e.port);
     assert.match(d.codex.message, /Connected/);
     assert.equal(openSealed(st.secrets.CODEX_AUTH_JSON.encrypted_value, repoKey), '{"tokens":{"id_token":"cloud-login"}}');
     assert.equal(d.checklist.secrets.CODEX_AUTH_JSON, true);
