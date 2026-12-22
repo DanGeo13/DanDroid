@@ -1,3 +1,4 @@
+import { headsUps } from "./heads-up.ts";
 import { retryWriting } from "./routine-scripts.ts";
 import { enforce } from "./never.ts";
 import * as learned from "./recipes/store.ts";
@@ -268,8 +269,7 @@ route("GET", "/api/for-you", () => json({
     // With nothing urgent, show a few open tasks without counting them as needing him.
     return { count: g.needsYou, items: (items.length ? items : g.canWait).slice(0, 3).map(({ id, title }) => ({ id, title })) };
   }),
-  alerts: section(() => listAlerts().filter((a) => a.tier === "act" && !a.read)
-    .map(({ id, title, body, link, botId, cardId }) => ({ id, title, body, link, botId, cardId }))),
+  headsUp: section(() => headsUps()),
   briefs: section(() => brief.listBriefings().map(({ id, date }) => ({ id, date }))),
   work: section(() => [
     ...workList.listTasks().filter((t) => t.status === "running" || t.status === "queued")

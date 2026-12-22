@@ -61,10 +61,14 @@ it describes.
     goes into the message box to check before sending. Plain code, no AI ([voice/dictation.md](voice/dictation.md)). The
     phone half (Australian English, hints, several guesses) needs a new app, so it waits for Dan's "Release". Its Kotlin was
     type-checked, not built or run. Desktop tests: 665 run, 662 pass, 3 skipped. Not tested on the phone.
-  - **Password and secret check** (branch `ai-guard`, engine 0.17.99): one plain-code check at every way out to an AI hides
+  - **Password and secret check** (merged as #153, engine 0.17.99): one plain-code check at every way out to an AI hides
     passwords, one-time codes, PINs, cookies and sign-in keys, and a test fails if any get through. On for everyone, no
     switch, because it enforces a house rule. It can't read pictures or PDFs ([AI-PROVIDERS.md](AI-PROVIDERS.md)). Desktop tests: 675 run, 672 pass, 3 skipped. Not tested on the phone.
-  - Next: Heads-up cards, then the other parts.
+  - **Heads-up cards** (branch `heads-up`, engine 0.18.0): on For you, each card says what, why and where from, with one
+    button and Dismiss. Plain code picks and orders them (`engine/src/heads-up.ts`), including "Leave by" and weather alerts,
+    which didn't show there before. They clear when it's too late, the bill is paid or the routine works again. Read-only, on
+    for everyone, and what buzzes the phone hasn't changed. Desktop tests: 683 run, 680 pass, 3 skipped. Not tested on the phone.
+  - Next: Morning Brief sections, then the other parts.
 
 ## Merged since 7 Dec 2026
 

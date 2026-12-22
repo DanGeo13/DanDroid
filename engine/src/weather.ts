@@ -160,6 +160,7 @@ export function checkWeather(): Promise<ReturnType<typeof weatherView>> {
           source: "Bureau of Meteorology",
           eventId: `weather:${f.key}`,
           link: "weather:",
+          until: f.plan.start,
           priority: "normal",
         }).catch(() => {});
       }

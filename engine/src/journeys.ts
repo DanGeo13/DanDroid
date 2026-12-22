@@ -565,6 +565,7 @@ export async function checkDepartures(at = Date.now()) {
         source: "Journeys",
         eventId: `journey:${extra}`,
         link: `journey:${stop.key}`,
+        until: r.start,
         priority: pick.by === "rule" ? (s.sound ? "high" : "normal") : advisory ? "low" : "normal",
       }).catch(() => {});
       sent.push(extra);
@@ -586,6 +587,7 @@ export async function checkDepartures(at = Date.now()) {
       source: "Journeys",
       eventId: `journey:${id}`,
       link: `journey:${stop.key}`,
+      until: r.start,
       priority: stage === "now" && s.sound ? "high" : "normal",
     }).catch(() => {});
     sent.push(id);

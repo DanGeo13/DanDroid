@@ -24,6 +24,8 @@ export interface Alert {
   eventId?: string;
   /** Opens this screen when tapped (e.g. "briefing:<id>"). */
   link?: string;
+  /** When it stops mattering (e.g. the trip has started). */
+  until?: string;
   /** How much it matters: "act" needs you, "info" is an update, "log" is a quiet record. */
   tier?: Tier;
 }
@@ -77,6 +79,7 @@ export interface AlertInput {
   routineId?: string;
   eventId?: string;
   link?: string;
+  until?: string;
   /** Record and trigger routines, but don't show a phone notification. */
   silentRecord?: boolean;
   /** Recover the same alert after a scheduler restart, even if it was read. */
@@ -100,6 +103,7 @@ export async function notifyUser(a: AlertInput) {
     routineId: a.routineId,
     eventId: a.eventId,
     link: a.link,
+    until: a.until,
   };
   alert.tier = tierOf(alert);
   if (a.durableEvent && alert.eventId) {
@@ -128,7 +132,7 @@ export async function notifyUser(a: AlertInput) {
   // Quiet hours hold back everything except approvals and high-priority alerts.
   if (inQuietHours() && alert.priority !== "high") return alert;
   if (bridgeAvailable()) {
-    await bridge("/notify", { ...a, id: alert.id, silent: alert.tier !== "act" }).catch(() => {});
+    await bridge("/notify", { ...a, until: undefined, id: alert.id, silent: alert.tier !== "act" }).catch(() => {});
   }
   return alert;
 }

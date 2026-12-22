@@ -419,6 +419,9 @@ The visual voice of the system. Pictograms are marker sketches on a 24 grid: str
 The yellow band on For you, continuing directly from the sign band above it. Left: the needs-you count in Display weight; beside it "thing needs you" or "things need you" with a muted "Next: answer a bot / a message to reply to / your notifications" line. Below: the black next panel (inverse pictogram square, the item's text in white bold, who and where in yellow, yellow edge arrow) that opens the item in one tap. Priority: a bot's approval or question first, then a message to reply to, then waiting tasks, then notifications. The Notifications row shows its own count. When nothing needs Dan it collapses to a single line: bell pictogram and "Nothing needs you".
 - **Motion:** when the count changes it flips like a split-flap board (0.38s, rotateX from -88deg through a 10deg overshoot, the house ease-out). Under reduced motion it changes instantly.
 
+### Heads-up cards
+On For you only, most urgent first, three at a time with "Show N more". Plain rows on the page ground, split by hairlines, not boxed: bold title, what happened, "Why: …", then source and time in muted small text. One primary small button that names where it goes, and a secondary Dismiss. The order is plain code (`engine/src/heads-up.ts`). A card only opens things. It never acts and never buzzes the phone.
+
 ### Sign bands (headers)
 Every screen header is a yellow band at least 3.8rem tall with a 3px black rule beneath: back arrow, optional bot square, destination name in bold black (subtitle in sign shadow ink), and 48dp black icon buttons. Header badges are black with yellow figures. A primary button in a band is black with white text; a secondary is outlined in black.
 

@@ -8,10 +8,11 @@ import { feature, forYouItems, parseLink, type Feature, type NavContext, type Ro
 import { PlanRows, todayDate, upcomingPlans, useDay, useRoute } from "./payday.tsx";
 
 type Preview<T> = { count: number; items: T[] };
+type Head = { id: string; title: string; detail: string; why: string; source: string; at: string; action: { label: string; link?: string; botId?: string }; alertIds: string[] };
 type Feed = {
   replies: Preview<{ id: string; sender: string; app: string; text: string }> | null;
   tasks: Preview<{ id: string; title: string }> | null;
-  alerts: { id: string; title: string; body: string; cardId?: string; botId?: string; link?: string }[] | null;
+  headsUp: Head[] | null;
   work: { id: string; title: string; status: string; canStop: boolean }[] | null;
   briefs: { id: string; date: string }[] | null;
 };
@@ -36,6 +37,36 @@ function Action({ path, done, title }: { path: string; done: Retry; title?: stri
     disabled={status === "busy" || status === "done"} onClick={run}>
     {status === "failed" ? "Try again" : status === "done" ? "Done" : title ? <span class="tick"><IconCheck /></span> : "Stop"}
   </button>;
+}
+
+const ago = (iso: string) => {
+  const d = new Date(iso), mins = Math.max(0, Math.round((Date.now() - d.getTime()) / 60_000));
+  return mins < 1 ? "just now" : mins < 60 ? `${mins} min ago`
+    : d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+};
+
+/** One heads-up: what, why, where it came from, one button that opens it, and Dismiss. */
+function HeadCard({ head: h, go, done }: { head: Head; go: Go; done: Retry }) {
+  const [status, setStatus] = useState("");
+  const read = () => api("alerts/read", { body: { ids: h.alertIds } });
+  const dismiss = async () => {
+    setStatus("busy");
+    try { await read(); done(); } catch { setStatus("failed"); }
+  };
+  return <article class="head-card" aria-labelledby={`head-${h.id}`}>
+    <strong id={`head-${h.id}`}>{h.title}</strong>
+    {h.detail && <p>{h.detail}</p>}
+    <p>Why: {h.why}</p>
+    <small>{h.source} · {ago(h.at)}</small>
+    <div class="head-actions">
+      <button class="btn small" onClick={() => {
+        void read().catch(() => {});
+        go((h.action.link && parseLink(h.action.link)) || (h.action.botId ? { kind: "chat", botId: h.action.botId } : { kind: "alerts" }));
+      }}>{h.action.label}</button>
+      <button class="btn secondary small" disabled={status === "busy"} onClick={dismiss} aria-label={`Dismiss "${h.title}"`}>{status === "failed" ? "Try again" : "Dismiss"}</button>
+    </div>
+  </article>;
 }
 
 function Day({ go, briefs, retry }: { go: Go; briefs?: Feed["briefs"]; retry: Retry }) {
@@ -64,8 +95,8 @@ export function ForYou({ ctx, cards, bots, open, go, refresh, onCounts }: {
   open: (f: Feature) => void; go: Go; refresh: Retry; onCounts: (replies: number, tasks: number) => void;
 }) {
   const { data, error, retry } = useRoute<Feed>("for-you");
-  const { replies, tasks, alerts, work, briefs } = data ?? {};
-  const heads = alerts?.filter((a) => !cards.some((c) => c.id === a.cardId)).slice(0, 3);
+  const { replies, tasks, headsUp: heads, work, briefs } = data ?? {};
+  const [allHeads, setAllHeads] = useState(false);
   const [cardError, setCardError] = useState(false);
   const cached = useRef(data);
   useEffect(() => {
@@ -110,14 +141,11 @@ export function ForYou({ ctx, cards, bots, open, go, refresh, onCounts }: {
       </section>}
       {tasks === null && <Problem name="tasks" retry={retry} />}
       {!!tasks?.count && todo}
-      {alerts === null && <Problem name="notifications" retry={retry} />}
+      {heads === null && <Problem name="heads-ups" retry={retry} />}
       {!!heads?.length && <section>
         <h2>Heads-up</h2>
-        {heads.map((a) => <button key={a.id} class="feed-item" onClick={() => {
-          void api("alerts/read", { body: { ids: [a.id] } }).catch(() => {});
-          go((a.link && parseLink(a.link)) || (a.botId ? { kind: "chat", botId: a.botId } : { kind: "alerts" }));
-        }}>{a.title}<small>{a.body}</small></button>)}
-        <button onClick={() => go({ kind: "alerts" })}>See all</button>
+        {heads.slice(0, allHeads ? undefined : 3).map((h) => <HeadCard key={h.id} head={h} go={go} done={retry} />)}
+        {heads.length > 3 && !allHeads && <button onClick={() => setAllHeads(true)}>{`Show ${heads.length - 3} more`}</button>}
       </section>}
       {!cards.length && replies?.count === 0 && tasks?.count === 0 && heads?.length === 0 && !error &&
         <p role="status">Nothing needs you right now.</p>}
