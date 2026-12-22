@@ -3,6 +3,7 @@ import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { clip, id as newId, now } from "./util.ts";
 import { currentSchoolWeek, dayStatus, extractThursday, matchStaffUpdate, pickSportSheet, rankStaffUpdates, type DayStatus, type DriveFile, type TermDates } from "./brief-logic.ts";
+import { briefProgress } from "./brief-progress.ts";
 import * as calendar from "./calendar.ts";
 import { listAlerts, notifyUser } from "./notify.ts";
 import { itemAttention, listItems, replyCardPreview } from "./reply-desk.ts";
@@ -46,6 +47,8 @@ export interface BriefPrefs {
   eventCreation: "propose" | "never";
   content: string;
   holidays: "short" | "skip";
+  /** Also show what is waiting on your OK and what DanDroid is working on (off until you turn it on). */
+  progress: boolean;
   /** Which of these the person has confirmed (the rest are assumptions). */
   confirmed: string[];
 }
@@ -87,6 +90,7 @@ const DEFAULT_PREFS: BriefPrefs = {
   eventCreation: "propose",
   content: "Short: today's schedule, key Staff Update items, my Thursday sport, anything needing action.",
   holidays: "short",
+  progress: false,
   confirmed: [],
 };
 
@@ -107,7 +111,11 @@ export const listBriefings = () => store.get().briefings.slice().reverse().map((
 export function getBriefing(bid: string) {
   const brief = store.get().briefings.find((b) => b.id === bid);
   if (!brief || brief.date !== localDate(new Date())) return brief;
-  return { ...brief, attention: { calendar: [], deadlines: [], ...brief.attention, ...localAttention(new Date()) } };
+  return {
+    ...brief,
+    attention: { calendar: [], deadlines: [], ...brief.attention, ...localAttention(new Date()) },
+    ...(store.get().prefs.progress ? { progress: briefProgress(brief.proposedEvents.filter((e) => e.status === "proposed").length) } : {}),
+  };
 }
 
 const sheetId = (s: string) => s.match(/\/d\/([A-Za-z0-9_-]{20,})/)?.[1] ?? (s.trim().match(/^[A-Za-z0-9_-]{20,}$/) ? s.trim() : "");
@@ -343,7 +351,7 @@ export async function prepareBrief(dateStr?: string) {
   const out = {
     date: day.date,
     day,
-    prefs: { ...prefs, assumed: Object.keys(DEFAULT_PREFS).filter((k) => k !== "confirmed" && !prefs.confirmed.includes(k)) },
+    prefs: { ...prefs, assumed: Object.keys(DEFAULT_PREFS).filter((k) => k !== "confirmed" && k !== "progress" && !prefs.confirmed.includes(k)) },
     schedule: await markPrep(cal.events),
     upcomingCalendar: cal.upcoming,
     staffUpdate: pick.best ? { name: pick.best.name, link: pick.best.webViewLink, modified: pick.best.modifiedTime, id: pick.best.id, account: pick.best.account } : null,
@@ -389,9 +397,10 @@ export async function publishBrief(input: { date?: string; summary: string; staf
     if (s.briefings.length > 120) s.briefings.splice(0, s.briefings.length - 120);
   });
   emit("briefing", { id: b.id });
+  const waiting = prefs.progress && b.date === localDate(new Date()) ? briefProgress(b.proposedEvents.length).waitingCount : 0;
   await notifyUser({
     title: "Morning Brief ready",
-    body: `${b.day.reason}${b.warnings.length ? ` ${b.warnings.length} thing(s) to check.` : ""} Tap to open.`,
+    body: `${b.day.reason}${b.warnings.length ? ` ${b.warnings.length} thing(s) to check.` : ""}${waiting ? ` ${waiting} waiting on your OK.` : ""} Tap to open.`,
     botId,
     type: "briefing",
     source: "Morning Brief",

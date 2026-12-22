@@ -609,6 +609,12 @@ html, body { overflow: hidden; }
 }
 .topbar h1, .topbar h1 > span { min-width: 0; }
 .topbar .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A screen with two buttons in its bar: at large text they move below the title instead of off the edge. */
+.topbar.wraps { flex-wrap: wrap; }
+.topbar.wraps h1 { flex: 1 0 auto; max-width: calc(100% - 4rem); }
+.brief-go { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem; }
+.brief-go:empty { display: none; }
+.brief-go .btn { min-height: 48px; }
 
 /* Chat scrolling (follow.ts). The list's content sits in .msg-list so its size can be watched; the scroller itself
    stays above the composer, so nothing new is ever hidden behind it. The browser's own scroll anchoring is off here:

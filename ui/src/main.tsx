@@ -587,7 +587,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "jobs" ? (
           <Jobs onBack={goBack} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
-          <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} />
+          <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} openForYou={() => setView({ kind: "foryou" })} openJobs={() => setView({ kind: "jobs" })} openImprovements={() => setView({ kind: "improve" })} />
         ) : view.kind === "foryou" ? (
           <ForYou ctx={navCtx} bots={bots} cards={cards} go={setView} open={openFeature} refresh={() => void loadState()} onCounts={(replies, tasks) => { setPendingReplies(replies); setTasksNeedYou(tasks); }} />
         ) : view.kind === "more" ? (
