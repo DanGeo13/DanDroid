@@ -1,5 +1,5 @@
-// Muse watch: once a day DanDroid does, by itself and only when safe, what Muse's
-// notifications show it anticipates. Mocked notifications only; nothing touches Muse.
+// Once a day DanDroid does, by itself and only when safe, what the notifications of Muse, Duet and Dots show they
+// anticipate. Mocked notifications only; nothing touches those apps.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -30,7 +30,7 @@ function muse(title, text, hh, mm, days = 2) {
   }
   return m.addIncoming(items);
 }
-const mine = () => m.listRoutines().filter((r) => r.title.startsWith("Muse watch:"));
+const mine = () => m.listRoutines().filter((r) => r.title.startsWith("Learned from "));
 const notes = () => m.listAlerts().filter((a) => a.type === "muse-watch");
 const noBuild = async () => assert.fail("no build expected");
 
@@ -60,8 +60,8 @@ test("a daily reminder Muse sends that DanDroid lacks: one notify-only routine, 
   assert.equal(hist.length, 1);
   assert.equal(hist[0].status, "applied");
   assert.equal(hist[0].museWatch.routineId, rt.id);
-  assert.match(hist[0].title, /Set up from Muse watch/);
-  assert.match(hist[0].change, /Muse sent 2 of these/);
+  assert.match(hist[0].title, /Learned from Muse/);
+  assert.match(hist[0].change, /Muse did this on 2 days/);
   assert.equal(notes().length, 1);
   assert.equal(notes()[0].priority, "normal");
   assert.match(notes()[0].title, /DanDroid now does 1 thing Muse was doing/);
@@ -92,7 +92,7 @@ test("a pattern that needs sending a message: no routine, one suggestion card", 
   const r = await m.runWatch({ build: noBuild });
   assert.deepEqual([r.routines, r.cards, r.builds], [0, 1, 0]);
   assert.equal(m.listRoutines().length, before);
-  const cards = m.listProposals().filter((p) => /Muse does this for you/.test(p.title));
+  const cards = m.listProposals().filter((p) => /^Muse does this for you/.test(p.title));
   assert.equal(cards.length, 1);
   assert.ok(["waiting", "shown"].includes(cards[0].status));
   assert.equal(notes().length, 1, "no note for a card");
@@ -104,7 +104,7 @@ test("a pattern that needs sending a message: no routine, one suggestion card", 
 
 test("undo removes exactly that routine; the kind isn't re-created on the next watch", async () => {
   await sleep(5);
-  const others = m.listRoutines().filter((r) => !r.title.startsWith("Muse watch:")).map((r) => r.id);
+  const others = m.listRoutines().filter((r) => !r.title.startsWith("Learned from ")).map((r) => r.id);
   const [rt] = mine();
   const hist = m.listProposals().find((p) => p.museWatch?.routineId === rt.id);
   m.undo(hist.id);
@@ -162,4 +162,56 @@ test("no notification message body appears in logs, routine prompts, history or 
   assert.ok(!seen.includes(SECRET), "no message text kept");
   assert.ok(!/medicine|Sam a message|Evening walk/.test(seen), "no titles or words kept either");
   assert.ok(!logs.join("\n").includes(SECRET));
+});
+
+/** The same, from any app. */
+function from(app, pkg, title, text, hh, mm, daysAgo = [0, 1]) {
+  return m.addIncoming(daysAgo.map((d) => {
+    const at = new Date();
+    at.setDate(at.getDate() - d);
+    at.setHours(hh, mm, 0, 0);
+    return { key: `k${++seq}`, pkg, app, title, text, postedAt: at.getTime() };
+  }));
+}
+
+test("Duet and Dots count too, each by name; two assistants doing the same thing are learned once", async () => {
+  await sleep(5);
+  // Duet one day, Dots (in ChatGPT) the next: the same kind of help.
+  from("Claude Duet", "com.anthropic.duet", "Parcel update", "Your delivery status changed", 15, 0, [0]);
+  from("ChatGPT", "com.openai.chatgpt", "Parcel check", "I checked: your parcel arrives this afternoon", 15, 20, [1]);
+  const r = await m.runWatch({ build: noBuild });
+  assert.deepEqual([r.routines, r.cards, r.builds], [1, 0, 0]);
+  const made = mine().at(-1);
+  assert.match(made.title, /^Learned from Duet and Dots: A check about deliveries/);
+  assert.match(notes().find((n) => /Duet and Dots were doing/.test(n.title))?.title ?? "", /now does 1 thing/);
+  assert.equal(m.status().setUp.at(-1).from, "Duet and Dots");
+  // Something that would send: a card that names who does it.
+  await sleep(5);
+  from("Claude Duet", "com.anthropic.duet", "Reply to Kim", "Want me to send Kim a reply about the class?", 11, 0);
+  assert.equal((await m.runWatch({ build: noBuild })).cards, 1);
+  assert.ok(m.listProposals().some((p) => /^Duet does this for you/.test(p.title)));
+});
+
+test("other apps, and ChatGPT's own messages, are not taken for an assistant", async () => {
+  await sleep(5);
+  const before = m.listRoutines().length;
+  from("Duet Display", "com.kairos.duet", "Time to connect", "Don't forget to check your calendar", 21, 0);
+  from("Museum Guide", "com.example.museum", "Tour today", "Your tour plan is ready for you tonight", 21, 0);
+  from("Claude", "com.anthropic.claude", "Check finished", "Your calendar check is done", 21, 0);
+  from("ChatGPT", "com.openai.chatgpt", "Codex", "Task finished: check the pull request today", 21, 0);
+  from("ChatGPT", "com.openai.chatgpt", "ChatGPT", "Your image is ready. Check it today", 21, 0);
+  const r = await m.runWatch({ build: noBuild });
+  assert.equal(r.reason, "none");
+  assert.equal(m.listRoutines().length, before);
+  assert.deepEqual([m.names(["dots", "muse", "duet"]), m.names(["duet"])], ["Muse, Duet and Dots", "Duet"]);
+});
+
+test("switching one assistant off stops learning from it, and only it", async () => {
+  await sleep(5);
+  await m.setLearnsFrom("dots", false);
+  from("ChatGPT", "com.openai.chatgpt", "Bill due", "Don't forget: the water bill is due today", 13, 0);
+  assert.equal((await m.runWatch({ build: noBuild })).reason, "none");
+  assert.deepEqual(m.status().assistants.map((a) => [a.id, a.on]), [["muse", true], ["duet", true], ["dots", false]]);
+  await m.setLearnsFrom("dots", true);
+  await assert.rejects(m.setLearnsFrom("siri", true), /Muse, Duet or Dots/);
 });

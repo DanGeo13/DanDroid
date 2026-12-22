@@ -44,6 +44,7 @@ import * as selfupdate from "./selfupdate.ts";
 import * as cloudKeys from "./cloud-keys.ts";
 import * as phoneNotes from "./phone-notifications.ts";
 import * as museWatch from "./muse-watch.ts";
+import { setLearnsFrom, watchAssistants, type AssistantId } from "./assistants.ts";
 import * as myGoals from "./my-goals.ts";
 import * as compassSync from "./compass-sync.ts";
 import * as playbook from "./playbook.ts";
@@ -1193,24 +1194,25 @@ route("GET", "/api/bot-changes", () => json(botAdmin.listBotChanges()));
 route("POST", "/api/bot-changes/:id/undo", (_r, [id]) => json(badRequest(() => botAdmin.undoBotChange(id))));
 // Notifications read from apps you choose (e.g. Meta's Muse), read-only.
 let firstReviewTimer: NodeJS.Timeout | null = null;
-function reviewMuse(): { botId: string; reviewed: number } {
-  const items = phoneNotes.recent({ app: "muse", limit: 150 });
-  if (!items.length) throw new HttpError(400, "No Muse notifications have been read yet. Allow notification access, then tap Read pending notifications.");
+function reviewAssistants(only?: AssistantId[]): { botId: string; reviewed: number } {
+  const items = phoneNotes.assistantHelp({ limit: 150, only });
+  if (!items.length) throw new HttpError(400, "No notifications from Muse, Duet or Dots have been read yet. Allow notification access, then tap Read pending notifications.");
   const bot = improve.improverBot();
   if (!bot) throw new HttpError(400, "No Improver bot.");
-  phoneNotes.markFirstReview();
+  phoneNotes.markReviewed([...new Set(items.map((n) => n.from))]);
   sendToBot(bot.id, phoneNotes.REVIEW_PROMPT(items), "notifications");
   return { botId: bot.id, reviewed: items.length };
 }
 route("POST", "/api/notifications/incoming", (req) => {
   const r = phoneNotes.addIncoming(req.body?.items ?? []);
-  // The first Muse notifications read (those still pending): Improver reviews them once, a minute later.
-  if (r.added && !phoneNotes.firstReviewDone() && !firstReviewTimer && phoneNotes.recent({ app: "muse", limit: 1 }).length)
+  // The first notifications read from each assistant: Improver reviews them once, a minute later.
+  if (r.added && !firstReviewTimer && museWatch.status().enabled && phoneNotes.toReview().length)
     firstReviewTimer = setTimeout(() => {
       firstReviewTimer = null;
-      if (!phoneNotes.firstReviewDone()) {
+      const fresh = phoneNotes.toReview();
+      if (fresh.length) {
         try {
-          reviewMuse();
+          reviewAssistants(fresh);
         } catch {
           /* tried again next time */
         }
@@ -1220,15 +1222,20 @@ route("POST", "/api/notifications/incoming", (req) => {
 });
 route("GET", "/api/notifications/phone", async (req) => {
   const native = bridgeAvailable() ? await bridge("/notifications/status", {}).catch(() => null) : null;
-  return json({ native, counts: phoneNotes.counts(), recent: phoneNotes.recent({ app: req.query.get("app") ?? undefined, limit: 50 }) });
+  return json({ native, counts: phoneNotes.counts(), help: phoneNotes.assistantHelp({ limit: 1 }).length > 0, recent: phoneNotes.recent({ app: req.query.get("app") ?? undefined, limit: 50 }) });
 });
 route("POST", "/api/notifications/allow", async () => json(await bridge("/notifications/open-settings", {})));
 route("PUT", "/api/notifications/watch", async (req) => json(await bridge("/notifications/watch", { packages: (req.body?.packages ?? []).map(String) })));
 route("POST", "/api/notifications/rescan", async () => json(await bridge("/notifications/rescan", {})));
-route("POST", "/api/notifications/review", () => json(reviewMuse()));
-// Muse watch: DanDroid does by itself what Muse anticipates (read-only or notify-only), with Undo.
+route("POST", "/api/notifications/review", () => json(reviewAssistants()));
+// Learning from Muse, Duet and Dots: DanDroid does by itself what they anticipate (read-only or notify-only), with Undo.
 route("GET", "/api/muse-watch", () => json(museWatch.status()));
-route("PUT", "/api/muse-watch", (req) => json(museWatch.setEnabled(req.body?.enabled !== false)));
+route("PUT", "/api/muse-watch", async (req) => {
+  if (typeof req.body?.enabled === "boolean") museWatch.setEnabled(req.body.enabled);
+  if (req.body?.assistant !== undefined) await setLearnsFrom(String(req.body.assistant) as AssistantId, req.body.on === true).catch((e) => { throw new HttpError(400, errorText(e)); });
+  if (museWatch.status().enabled) await watchAssistants();
+  return json(museWatch.status());
+});
 route("POST", "/api/muse-watch/:id/undo", (_r, [id]) => json(badRequest(() => museWatch.undo(id))));
 // Your playbook (kept only on this phone).
 route("GET", "/api/playbook", () => json({ ...playbook.playbookState(), mainBotId: playbook.getMainBotId() }));

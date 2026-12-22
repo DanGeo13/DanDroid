@@ -6,4 +6,5 @@ export { updateSettings } from "../src/settings.ts";
 export { addIncoming } from "../src/phone-notifications.ts";
 export { listProposals, getProposal } from "../src/improve.ts";
 export { runWatch, undo, setEnabled, status, WATCH_TOOLS } from "../src/muse-watch.ts";
+export { names, setLearnsFrom } from "../src/assistants.ts";
 export { flushAll } from "../src/store.ts";

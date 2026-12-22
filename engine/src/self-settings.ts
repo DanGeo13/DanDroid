@@ -21,6 +21,7 @@ import { callSettings, saveCallSettings } from "./calls.ts";
 import { audioSettings, saveAudioSettings } from "./audio-overview.ts";
 import { decisionPrefs, saveDecisionPrefs } from "./decision/manager.ts";
 import * as museWatch from "./muse-watch.ts";
+import { ASSISTANTS, ASSISTANT_IDS, learnsFrom, setLearnsFrom } from "./assistants.ts";
 
 type Value = string | number | boolean | null;
 interface SettingDef {
@@ -188,7 +189,7 @@ Object.assign(SELF_SETTINGS, {
   journey_sound: { label: 'Play a sound for "leave now"', values: "on / off", get: () => journeySettings().sound, set: (v) => saveJourneySettings({ sound: onOff(v) }) },
   weather_warnings: { label: "Weather warnings for your places and plans", values: "on / off", get: () => weatherView().enabled, set: (v) => void setWeatherEnabled(onOff(v)) },
   audio_overviews: { label: "Audio overviews (the podcast version of your brief)", values: "on / off", get: () => audioSettings().enabled, set: (v) => void saveAudioSettings({ enabled: onOff(v) }) },
-  learn_from_muse: { label: "Learn from Muse's notifications once a day and do the safe, read-only things it does", values: "on / off", get: () => museWatch.status().enabled, set: (v) => void museWatch.setEnabled(onOff(v)) },
+  learn_from_assistants: { label: "Once a day, learn from the notifications of your other assistants (Muse, Duet, Dots) and do the safe, read-only things they do", values: "on / off", get: () => museWatch.status().enabled, set: (v) => void museWatch.setEnabled(onOff(v)) },
   decision_intelligence: {
     label: "Decision Intelligence (how much DanDroid weighs up for you)",
     values: "disabled / advisory (suggestions only) / assisted / proactive",
@@ -201,6 +202,11 @@ Object.assign(SELF_SETTINGS, {
     },
   },
 } satisfies Record<string, SettingDef>);
+
+for (const id of ASSISTANT_IDS) {
+  const { name } = ASSISTANTS[id];
+  SELF_SETTINGS[`learn_from_${id}`] = { label: `Learn from ${name}${id === "dots" ? " (the ChatGPT app)" : ""}: off also stops reading its notifications`, values: "on / off", get: () => learnsFrom(id), set: (v) => setLearnsFrom(id, onOff(v)) };
+}
 
 // ---------------- Optional features (features.ts), each under its own name ----------------
 

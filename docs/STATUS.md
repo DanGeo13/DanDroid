@@ -79,7 +79,7 @@ it describes.
     Part of the existing Work list switch, which starts off. Limits: 15 minutes to 14 days between checks, 60 checks a job,
     10 jobs waiting. With "Automation guard rails" on, checks follow the same consent, daily limit, AI budget and quiet hours as routines.
     Desktop tests: 687 run, 684 pass, 3 skipped. Not tested on the phone.
-  - **Goals and settings by talking** (branch `goals`, engine 0.18.3): Dan says or types what he wants to achieve, or
+  - **Goals and settings by talking** (merged as #157, engine 0.18.3): Dan says or types what he wants to achieve, or
     what he just did, and the bot keeps his goals up to date in the background (`engine/src/my-goals.ts`, tool
     `my_goals`). A suggested plan sets nothing up until he says yes in a later message (or taps Start). Then one-off
     steps become tasks, steps he repeats become reminders that run saved code (no AI), and repeating steps DanDroid
@@ -88,8 +88,14 @@ it describes.
     the brief, journeys, weather, calls and voice, can now be changed by asking any bot (`self-settings.ts`). Only
     Dan's own message can change settings or goals: a routine or automatic run is refused. Also fixed a call test
     that failed now and then on a busy computer.
-  - Next: learn from Duet's and Dots' notifications as well as Muse's (Dan asked, 22 Dec), then "I'll remember",
-    step-by-step offers and one Connected apps list.
+  - **Learning from Duet and Dots as well as Muse** (branch `assistant-watch`, engine 0.18.4): the daily look at what
+    Muse does for Dan now covers Claude Duet (its own app) and OpenAI's Dots (in the ChatGPT app; its messages about
+    chats, coding and the account are ignored). `engine/src/assistants.ts` says which notification is whose and adds
+    those apps to the ones the phone reads once each has sent a notification; one he takes off stays off. Safe kinds
+    become read-only routines with Undo, anything that would act becomes a card, and each names who it was learned
+    from. Improver looks once at each assistant's notifications for wording, timing and tact. Each can be switched off
+    by asking or in Settings → Phone. The app names are from public reporting, not checked on his phone.
+  - Next: "I'll remember", step-by-step offers and one Connected apps list.
 
 ## Merged since 7 Dec 2026
 
