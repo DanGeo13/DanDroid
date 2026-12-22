@@ -1,4 +1,5 @@
 import { blocked } from "../never.ts";
+import { HIDDEN_IN_ACTION, usesHidden } from "../ai-guard.ts";
 import { isWriteAction } from "../write-actions.ts";
 import * as audio from "../audio-overview.ts";
 import * as vc from "../voice-check.ts";
@@ -1837,6 +1838,7 @@ export function permissionFor(tool: Tool, input: any): { key: string; label: str
 export async function gate(bot: Bot, tool: Tool, input: any, signal?: AbortSignal): Promise<{ allow: boolean; reason?: string; concern?: string }> {
   const denied = await blocked(tool.spec.name, input);
   if (denied) return { allow: false, reason: denied };
+  if (usesHidden(input)) return { allow: false, reason: HIDDEN_IN_ACTION };
   // Routines with a research cutoff (the weekly audit): research tools stop when it passes.
   if (audit.RESEARCH_TOOLS.test(tool.spec.name)) {
     const run = getRun(currentRunTags(bot.id).find((t) => t.startsWith("run_")) ?? "");

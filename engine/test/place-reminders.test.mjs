@@ -272,7 +272,8 @@ test("coordinates never appear in the log or in stored data", T, async () => {
   for (const f of fs.readdirSync(dataDir)) {
     if (f === "places.json") continue; // the saved place's own position is saved on purpose
     const text = fs.readFileSync(path.join(dataDir, f), "utf8");
-    if (/33\.79|33\.80|33\.81|151\.2001/.test(text)) bad.push(f);
+    // (A saved time such as 09:12:33.804 isn't a position.)
+    if (/(?<!\d\d:\d\d:)33\.(79|80|81)|151\.2001/.test(text)) bad.push(f);
   }
   assert.deepEqual(bad, [], "no coordinates in any stored file");
 });
