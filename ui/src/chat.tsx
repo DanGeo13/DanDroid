@@ -461,7 +461,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
         </div>
       ) : null}
       {remember ? (
-        <div class="inline" role="status" style={{ gap: ".5rem", flexWrap: "wrap", padding: ".5rem .8rem" }}>
+        <div class="inline" role="status" onMouseDown={keepTyping} style={{ gap: ".5rem", flexWrap: "wrap", padding: ".5rem .8rem" }}>
           <span style={{ flex: "1 1 10rem", overflowWrap: "anywhere" }}>Remember “{remember.word}” for next time?</span>
           <button class="btn small" onClick={() => void answerRemember(true)}>Yes</button>
           <button class="btn secondary small" onClick={() => void answerRemember(false)}>No</button>
