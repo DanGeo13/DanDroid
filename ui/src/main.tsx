@@ -571,7 +571,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "improve" ? (
           <Improve onBack={goBack} openBot={(id) => setView({ kind: "chat", botId: id })} openJobs={(key) => setView({ kind: "jobs", focus: key })} focus={view.focus} />
         ) : view.kind === "goals" ? (
-          <Goals onBack={goBack} openActivity={() => setView({ kind: "activity" })} openAutomations={() => setView({ kind: "automations" })} />
+          <Goals onBack={goBack} openMain={() => setView({ kind: "list" })} openActivity={() => setView({ kind: "activity" })} openAutomations={() => setView({ kind: "automations" })} />
         ) : view.kind === "activity" ? (
           <ActivityLog onBack={goBack} />
         ) : view.kind === "automations" ? (
@@ -587,7 +587,7 @@ function Home({ poll }: { poll: boolean }) {
         ) : view.kind === "jobs" ? (
           <Jobs onBack={goBack} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
-          <Briefing initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} openForYou={() => setView({ kind: "foryou" })} openJobs={() => setView({ kind: "jobs" })} openImprovements={() => setView({ kind: "improve" })} />
+          <Briefing openGoals={() => setView({ kind: "goals" })} initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} openForYou={() => setView({ kind: "foryou" })} openJobs={() => setView({ kind: "jobs" })} openImprovements={() => setView({ kind: "improve" })} />
         ) : view.kind === "foryou" ? (
           <ForYou ctx={navCtx} bots={bots} cards={cards} go={setView} open={openFeature} refresh={() => void loadState()} onCounts={(replies, tasks) => { setPendingReplies(replies); setTasksNeedYou(tasks); }} />
         ) : view.kind === "more" ? (

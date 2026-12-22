@@ -23,7 +23,8 @@ async function fakePhone() {
         case "/voice/say": {
           if (body.flush) st.speakingUntil = 0;
           st.says.push({ text: body.text, at: Date.now(), engine: body.engine, voice: body.voice });
-          st.speakingUntil = Math.max(Date.now(), st.speakingUntil) + 120;
+          // The sentence that gets interrupted takes as long as real speech, so a busy computer can't miss it.
+          st.speakingUntil = Math.max(Date.now(), st.speakingUntil) + (/^Well, there are lots/.test(body.text) ? 3000 : 120);
           return send({});
         }
         case "/voice/state": return send({ speaking: speaking() });

@@ -1,17 +1,26 @@
 /**
  * Settings DanDroid changes for you when you ask in chat ("quiet hours from 10pm to 6:30", "don't read replies
- * aloud", "check in every half hour"), so you never have to find them yourself. The Settings screen still shows them.
+ * aloud", "turn on check-ins"), so you never have to find them yourself. The Settings screen still shows them. Every
+ * optional feature (features.ts) is here under its own name, so a new one can be switched on by asking from day one.
  *
  * Each setting has a plain name, how to read it, how to set it (with the same checks the Settings screen uses), and
- * whether a change LOOSENS a safety limit. Loosening (more automatic actions, a bigger AI budget, an action going
- * from "ask" to automatic) is flagged so the tool asks you once before doing it;
- * everything else happens straight away. Every change is written to the "What I did" log with how to undo it.
+ * whether a change LOOSENS a safety limit or shares more (more automatic actions, a bigger AI budget, an action going
+ * from "ask" to automatic, text going to an online AI). That is flagged, so the bot tells you what it means;
+ * the change itself happens straight away. Only your own message can change a setting: a routine or an automatic run can't. Every change is written to the "What I did" log with how to undo it.
  * Keys, passwords, accounts and spending are not here and can't be changed this way.
  */
 import { settings, updateSettings, speechPrefs } from "./settings.ts";
 import { ACTION_KINDS, policy, savePolicy, type ActionKind } from "./proactive/policy.ts";
 import { emit } from "./events.ts";
 import { logAction } from "./process-log.ts";
+import { FEATURES, feature, setFeature, type FeatureName } from "./features.ts";
+import { briefSettings, saveBriefSettings, type BriefPrefs } from "./brief.ts";
+import { journeySettings, saveJourneySettings } from "./journeys.ts";
+import { setWeatherEnabled, weatherView } from "./weather.ts";
+import { callSettings, saveCallSettings } from "./calls.ts";
+import { audioSettings, saveAudioSettings } from "./audio-overview.ts";
+import { decisionPrefs, saveDecisionPrefs } from "./decision/manager.ts";
+import * as museWatch from "./muse-watch.ts";
 
 type Value = string | number | boolean | null;
 interface SettingDef {
@@ -19,7 +28,7 @@ interface SettingDef {
   /** What values look like, for the AI and the list. */
   values: string;
   get: () => Value;
-  set: (v: string) => void;
+  set: (v: string) => unknown;
   /** A short reason when changing from `before` to `after` loosens a safety limit (needs one OK). */
   loosens?: (before: Value, after: string) => string | null;
 }
@@ -148,6 +157,77 @@ for (const [kind, info] of Object.entries(ACTION_KINDS)) {
   };
 }
 
+
+// ---------------- Voice, calls, brief, journeys and other screens' switches ----------------
+
+const SPEECH_SWITCHES = {
+  natural: "Phrase-by-phrase natural speech",
+  reactions: 'Short listening sounds ("mm-hmm")',
+  smartWaiting: "Calls: wait when you pause mid-thought",
+  interruptByVoice: "Calls: interrupt just by talking",
+  holdByVoice: 'Calls: "hold on a sec" by voice',
+  delegate: "Calls: keep working on slow jobs while you talk",
+  humanStyle: "Warm, direct writing and speaking style",
+  emotionalDelivery: "Calls: warm, gentle or curious tones",
+  naturalPauses: "Calls: short silences between phrases",
+} as const;
+for (const [key, label] of Object.entries(SPEECH_SWITCHES) as [keyof typeof SPEECH_SWITCHES, string][]) {
+  SELF_SETTINGS[`speech_${key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`] = { label, values: "on / off", get: () => speechPrefs()[key], set: (v) => speech({ [key]: onOff(v) }) };
+}
+const briefPref = (patch: Partial<BriefPrefs>) => void saveBriefSettings({ prefs: patch });
+Object.assign(SELF_SETTINGS, {
+  speech_pause: { label: "Calls: the pause before answering", values: "quick / normal / relaxed", get: () => speechPrefs().beat, set: (v) => speech({ beat: pick(v, ["quick", "normal", "relaxed"] as const) }) },
+  speech_expressiveness: { label: "Calls: how strong tones are", values: "subtle / balanced / expressive", get: () => speechPrefs().expressiveness, set: (v) => speech({ expressiveness: pick(v, ["subtle", "balanced", "expressive"] as const) }) },
+  assistant_speaks: { label: "The phone's assistant pop-up reads its answers aloud", values: "on / off", get: () => settings().assistant.speak, set: (v) => updateSettings((s) => void (s.assistant.speak = onOff(v))) },
+  calls: { label: "DanDroid may phone you", values: "on / off", get: () => callSettings().enabled, set: (v) => void saveCallSettings({ enabled: onOff(v) }) },
+  brief_waiting_and_working: { label: "Morning Brief: show what's waiting on your OK and what DanDroid is working on", values: "on / off", get: () => briefSettings().prefs.progress, set: (v) => briefPref({ progress: onOff(v) }) },
+  brief_goals: { label: "Morning Brief: show progress on your goals", values: "monday / daily / off", get: () => briefSettings().prefs.goals, set: (v) => briefPref({ goals: pick(v, ["monday", "daily", "off"] as const) }) },
+  brief_events: { label: "Morning Brief: suggest events to add to your calendar", values: "propose / never", get: () => briefSettings().prefs.eventCreation, set: (v) => briefPref({ eventCreation: pick(v, ["propose", "never"] as const) }) },
+  brief_holidays: { label: "Morning Brief in the school holidays", values: "short / skip", get: () => briefSettings().prefs.holidays, set: (v) => briefPref({ holidays: pick(v, ["short", "skip"] as const) }) },
+  journey_alerts: { label: "Tell you when it's time to leave, and about delays", values: "on / off", get: () => journeySettings().alerts, set: (v) => saveJourneySettings({ alerts: onOff(v) }) },
+  journey_sound: { label: 'Play a sound for "leave now"', values: "on / off", get: () => journeySettings().sound, set: (v) => saveJourneySettings({ sound: onOff(v) }) },
+  weather_warnings: { label: "Weather warnings for your places and plans", values: "on / off", get: () => weatherView().enabled, set: (v) => void setWeatherEnabled(onOff(v)) },
+  audio_overviews: { label: "Audio overviews (the podcast version of your brief)", values: "on / off", get: () => audioSettings().enabled, set: (v) => void saveAudioSettings({ enabled: onOff(v) }) },
+  learn_from_muse: { label: "Learn from Muse's notifications once a day and do the safe, read-only things it does", values: "on / off", get: () => museWatch.status().enabled, set: (v) => void museWatch.setEnabled(onOff(v)) },
+  decision_intelligence: {
+    label: "Decision Intelligence (how much DanDroid weighs up for you)",
+    values: "disabled / advisory (suggestions only) / assisted / proactive",
+    get: () => decisionPrefs().mode,
+    set: (v) => void saveDecisionPrefs({ mode: pick(v, ["disabled", "advisory", "assisted", "proactive"] as const) }),
+    loosens: (b, a) => {
+      const order = ["disabled", "advisory", "assisted", "proactive"];
+      const n = order.indexOf(a.trim().toLowerCase());
+      return n >= 2 && n > order.indexOf(String(b)) ? `Let Decision Intelligence do more by itself (${order[n]}, was: ${b})` : null;
+    },
+  },
+} satisfies Record<string, SettingDef>);
+
+// ---------------- Optional features (features.ts), each under its own name ----------------
+
+/** What turning one on (or off) means for privacy or safety, for the ones where it does. */
+const FEATURE_CONCERN: Partial<Record<FeatureName, { on?: string; off?: string }>> = {
+  "proactive.codo": { off: "Turn off the guard rails: automatic actions no longer follow the daily limit, budget and consent settings" },
+  "memory.mcpService": { on: "Let AI apps on your paired devices search and add to shared memory" },
+  "decisions.paydayBudget": { on: "Share four Payday totals with the AI when it compares options within what you can afford" },
+  "prowlarr.builtin": { on: "Allow installing Prowlarr, which downloads other programs when you tap Install" },
+};
+for (const name of Object.keys(FEATURES) as FeatureName[]) {
+  const info = FEATURES[name];
+  if (!info.available) continue;
+  SELF_SETTINGS[name] = {
+    label: `${info.label}: ${info.note}`,
+    values: "on / off",
+    get: () => feature(name),
+    set: (v) => void setFeature(name, onOff(v)),
+    loosens: (b, a) => {
+      const on = onOff(a);
+      if (on === b) return null;
+      const sends = on && name.startsWith("decisions.") && /ChatGPT \(quick\) receives? (.+?)\. /.exec(info.note)?.[1];
+      return FEATURE_CONCERN[name]?.[on ? "on" : "off"] ?? (sends ? `With "${info.label}" on, ChatGPT may be sent ${sends}` : null);
+    },
+  };
+}
+
 /** All of them, with their current values. */
 export function listSelfSettings() {
   return Object.entries(SELF_SETTINGS).map(([name, d]) => ({ name, label: d.label, values: d.values, value: d.get() }));
@@ -165,13 +245,15 @@ export function loosening(name: string, value: string): string | null {
 }
 
 /** Changes one setting. Returns before/after for the reply and the log. Throws a plain reason when the value is wrong. */
-export function changeSelfSetting(name: string, value: string, by = "DanDroid") {
+export async function changeSelfSetting(name: string, value: string, by = "DanDroid") {
   const d = SELF_SETTINGS[name];
   if (!d) throw new Error(`There's no setting called "${name}". Use list to see them.`);
   const before = d.get();
-  d.set(String(value));
+  await d.set(String(value));
   const after = d.get();
   emit("settings.changed", {});
-  logAction({ who: "dandroid", by, what: `Changed a setting: ${d.label}`, why: "You asked in chat", tools: ["Settings"], outcome: "done", detail: `${String(before)} → ${String(after)} (to undo, ask to set ${name} back to ${String(before)})` });
-  return { name, label: d.label, before, after };
+  // A feature's label carries its description after the colon for the AI; the log and the reply need only its name.
+  const label = name in FEATURES ? FEATURES[name as FeatureName].label : d.label;
+  logAction({ who: "dandroid", by, what: `Changed a setting: ${label}`, why: "You asked in chat", tools: ["Settings"], outcome: "done", detail: `${String(before)} → ${String(after)} (to undo, ask to set ${name} back to ${String(before)})` });
+  return { name, label, before, after };
 }

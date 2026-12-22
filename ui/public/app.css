@@ -512,6 +512,14 @@ html, body { overflow: hidden; }
 .ongoing li > span { flex: 0 0 1.2rem; text-align: center; }
 .ongoing li.done { color: var(--muted); }
 .ongoing .btn { min-height: 48px; margin-top: .4rem; }
+.my-goal { margin-top: .9rem; }
+.my-goal li { flex-wrap: wrap; align-items: center; justify-content: space-between; border-top: 1px solid var(--panel2); }
+.my-goal li > div { flex: 1 1 9rem; min-width: 0; }
+.my-goal li small { display: block; color: var(--muted); }
+.my-goal li .btn { flex: none; margin: 0; }
+.goal-add { display: grid; gap: .7rem; margin: .6rem 0; justify-items: start; }
+.goal-add .field { width: 100%; margin: 0; }
+.goal-add .btn { min-height: 48px; }
 .job-bar { height: .35rem; border-radius: .2rem; background: var(--panel2); overflow: hidden; position: relative; margin: .4rem 0; }
 .job-bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 35%; background: var(--accent); border-radius: .2rem; animation: job-slide 1.4s ease-in-out infinite; }
 @keyframes job-slide { 0% { left: -35%; } 100% { left: 100%; } }

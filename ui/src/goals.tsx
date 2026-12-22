@@ -2,10 +2,12 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { toast } from "./actions.tsx";
 import { IconBack } from "./icons.tsx";
+import { MyGoals } from "./my-goals.tsx";
 import { ScreenHeader } from "./nav/header.tsx";
 
 /**
- * Goals: say what you want done -> DanDroid writes it once as a workflow -> you approve the plain-words
+ * Goals: your own goals first (my-goals.tsx, kept by talking to your main bot), then automations:
+ * say what you want done -> DanDroid writes it once as a workflow -> you approve the plain-words
  * preview -> it runs by itself with no AI. Activity: every action taken, and what DanDroid remembers (Forget).
  * Approvals show as cards on every screen (the approval tray), and are listed here too.
  */
@@ -111,8 +113,8 @@ function StandingGoals() {
   if (error) return <section class="section"><h2>DanDroid's goals</h2><p role="alert">{error}</p></section>;
   if (!report) return null;
   return (
-    <section class="section">
-      <h2>DanDroid's goals</h2>
+    <details class="row-detail">
+      <summary>DanDroid's own goals{report.attention ? ` (${report.attention} need${report.attention === 1 ? "s" : ""} attention)` : ""}</summary>
       <p class="muted">What everything DanDroid does is measured against. {report.attention ? `${report.attention} need${report.attention === 1 ? "s" : ""} attention.` : "All on track."}</p>
       <ul class="standing-goals">
         {report.goals.map((g) => (
@@ -126,11 +128,11 @@ function StandingGoals() {
           </li>
         ))}
       </ul>
-    </section>
+    </details>
   );
 }
 
-export function Goals({ onBack, openActivity, openAutomations }: { onBack: () => void; openActivity: () => void; openAutomations?: () => void }) {
+export function Goals({ onBack, openActivity, openAutomations, openMain }: { onBack: () => void; openActivity: () => void; openAutomations?: () => void; openMain: () => void }) {
   const [data, setData] = useState<Goals | null>(null);
   const [goal, setGoal] = useState("");
   const [busy, setBusy] = useState(false);
@@ -152,14 +154,15 @@ export function Goals({ onBack, openActivity, openAutomations }: { onBack: () =>
   const act = (p: Promise<unknown>) => void p.then(load).catch(fail);
   return (
     <>
-      <Header title="Goals" sub="Written once, then run by themselves" onBack={onBack} right={<span style={{ display: "flex", gap: "6px" }}>{openAutomations ? <button class="btn secondary small" onClick={openAutomations}>Automations</button> : null}<button class="btn secondary small" onClick={openActivity}>Activity</button></span>} />
+      <Header title="Goals" onBack={onBack} />
       <div class="page plan-page">
-        <StandingGoals />
+        <MyGoals openMain={openMain} />
         <section class="section">
-          <h2>New goal</h2>
-          <textarea rows={3} value={goal} maxLength={500} onInput={(e) => setGoal((e.target as HTMLTextAreaElement).value)} placeholder="e.g. When I get a flight email, build a trip checklist" aria-label="Goal" />
+          <h2>New automation</h2>
+          <textarea rows={3} value={goal} maxLength={500} onInput={(e) => setGoal((e.target as HTMLTextAreaElement).value)} placeholder="e.g. When I get a flight email, build a trip checklist" aria-label="What it should do" />
           <button class="btn" disabled={busy || goal.trim().length < 5} onClick={() => void create()}>{busy ? "Writing it…" : "Create workflow"}</button>
           <p class="muted">DanDroid's AI writes the workflow once. DanDroid runs the approved steps using TypeScript.</p>
+          <div class="brief-go">{openAutomations ? <button class="btn secondary" onClick={openAutomations}>Automations</button> : null}<button class="btn secondary" onClick={openActivity}>Activity</button></div>
         </section>
         {!data ? <p class="muted" role="status">Loading…</p> : (
           <>
@@ -231,6 +234,7 @@ export function Goals({ onBack, openActivity, openAutomations }: { onBack: () =>
             <p class="muted">AI use for workflows: {data.ai.calls} writing calls, {data.ai.cacheHits} reused from cache. Runs use none.</p>
           </>
         )}
+        <StandingGoals />
       </div>
     </>
   );

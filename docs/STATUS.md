@@ -73,13 +73,23 @@ it describes.
     Read from the records each time the brief is opened, plain code, no AI. The "Morning Brief ready" notification also
     says how many are waiting. Not read aloud: the brief has no read-aloud of its own. Desktop tests: 685 run, 682 pass, 3 skipped.
     Not tested on the phone. The same PR fixes repeating tasks: a too-slow website could be blamed on the saved code.
-  - **Ongoing jobs** (branch `ongoing-jobs`, engine 0.18.2): the top of the Ongoing jobs screen lists every job and routine
+  - **Ongoing jobs** (merged as #156, engine 0.18.2): the top of the Ongoing jobs screen lists every job and routine
     run going on now, each with its steps, progress, next check time and Stop (`engine/src/ongoing.ts`). New: a bot can say a
     job has to wait and check again later (tool `job_progress`, `engine/src/work-list.ts`). Waiting jobs survive a restart.
     Part of the existing Work list switch, which starts off. Limits: 15 minutes to 14 days between checks, 60 checks a job,
     10 jobs waiting. With "Automation guard rails" on, checks follow the same consent, daily limit, AI budget and quiet hours as routines.
     Desktop tests: 687 run, 684 pass, 3 skipped. Not tested on the phone.
-  - Next: Goals, "I'll remember", step-by-step offers and one Connected apps list.
+  - **Goals and settings by talking** (branch `goals`, engine 0.18.3): Dan says or types what he wants to achieve, or
+    what he just did, and the bot keeps his goals up to date in the background (`engine/src/my-goals.ts`, tool
+    `my_goals`). A suggested plan sets nothing up until he says yes in a later message (or taps Start). Then one-off
+    steps become tasks, steps he repeats become reminders that run saved code (no AI), and repeating steps DanDroid
+    does become routines. One Undo per goal. The Goals screen shows his goals first and can add one by hand. Weekly
+    progress shows in the Morning Brief on Mondays (or daily, or never). Every optional feature, and the switches for
+    the brief, journeys, weather, calls and voice, can now be changed by asking any bot (`self-settings.ts`). Only
+    Dan's own message can change settings or goals: a routine or automatic run is refused. Also fixed a call test
+    that failed now and then on a busy computer.
+  - Next: learn from Duet's and Dots' notifications as well as Muse's (Dan asked, 22 Dec), then "I'll remember",
+    step-by-step offers and one Connected apps list.
 
 ## Merged since 7 Dec 2026
 

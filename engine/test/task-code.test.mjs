@@ -254,10 +254,10 @@ test("helpers: start for one job, never looser than the starter, no helpers of h
 test("settings by chat: DanDroid changes them, checks the value, flags loosening, and logs how to undo", async () => {
   const names = m.listSelfSettings().map((s) => s.name);
   for (const n of ["quiet_hours", "read_replies", "daily_action_limit", "tool_gateway"]) assert.ok(names.includes(n), n);
-  const r = m.changeSelfSetting("quiet_hours", "22:00-06:30", "Main");
+  const r = await m.changeSelfSetting("quiet_hours", "22:00-06:30", "Main");
   assert.equal(r.after, "22:00-06:30");
-  assert.throws(() => m.changeSelfSetting("quiet_hours", "late"), /./);
-  assert.throws(() => m.changeSelfSetting("no_such", "1"), /no setting called/);
+  await assert.rejects(m.changeSelfSetting("quiet_hours", "late"), /./);
+  await assert.rejects(m.changeSelfSetting("no_such", "1"), /no setting called/);
   const limit = m.listSelfSettings().find((s) => s.name === "daily_action_limit").value;
   assert.ok(m.loosening("daily_action_limit", String(limit + 50)), "raising a safety limit needs an OK");
   assert.equal(m.loosening("daily_action_limit", String(Math.max(1, limit - 1))), null, "tightening doesn't");

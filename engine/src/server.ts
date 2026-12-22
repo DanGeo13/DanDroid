@@ -44,6 +44,7 @@ import * as selfupdate from "./selfupdate.ts";
 import * as cloudKeys from "./cloud-keys.ts";
 import * as phoneNotes from "./phone-notifications.ts";
 import * as museWatch from "./muse-watch.ts";
+import * as myGoals from "./my-goals.ts";
 import * as compassSync from "./compass-sync.ts";
 import * as playbook from "./playbook.ts";
 import * as pairing from "./pairing.ts";
@@ -770,6 +771,14 @@ const goalErr = async (fn: () => unknown): Promise<Res> => {
 };
 // DanDroid's own goals (standing-goals.ts), each with its current check.
 route("GET", "/api/standing-goals", async () => json((await import("./standing-goals.ts")).goalReport()));
+// Dan's own goals (my-goals.ts): kept up to date by talking to a bot; this screen shows them and works by hand too.
+const goalBot = () => bots.mainBot()?.id ?? "";
+const goalOut = (g: myGoals.MyGoal | null) => ({ goal: g ? myGoals.goalView(g) : null, ...myGoals.goalsView() });
+route("GET", "/api/my-goals", () => json(myGoals.goalsView()));
+route("POST", "/api/my-goals", (req) => goalErr(() => json(goalOut(myGoals.addGoal(req.body ?? {})), 201)));
+route("PATCH", "/api/my-goals/:id", (req, [id]) => goalErr(() => json(goalOut(myGoals.updateGoal(id, req.body ?? {}, goalBot())))));
+route("POST", "/api/my-goals/:id/start", (_r, [id]) => goalErr(() => json(goalOut(myGoals.startPlan(id, goalBot())))));
+route("POST", "/api/my-goals/:id/undo", (_r, [id]) => goalErr(() => json(goalOut(myGoals.undoGoal(id, goalBot())))));
 route("GET", "/api/goals", () =>
   json({
     workflows: wfRegistry.listWorkflows().map((r) => {

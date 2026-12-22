@@ -14,6 +14,7 @@ import { anthropicTurn } from "./providers/anthropic.ts";
 import { openaiTurn } from "./providers/openai.ts";
 import { runCli } from "./providers/cli.ts";
 import { isSignedIn } from "./subscriptions.ts";
+import { goalsContext } from "./my-goals.ts";
 import { describeSkills, SELF_SERVICE, gate, memoryContext, toolsFor, type Tool } from "./tools/index.ts";
 import { VOLATILE_HEADING } from "./savings/prompt-cache.ts";
 import { playbookContext } from "./playbook.ts";
@@ -181,6 +182,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
     describeSkills(bot.skills),
     SELF_SERVICE,
     memoryContext(bot.id),
+    goalsContext(),
     playbookContext(bot),
     extra,
     // Recent chats with the other bots change often: kept after the cached part (with the clock).
