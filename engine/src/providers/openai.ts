@@ -1,4 +1,5 @@
 import type { Block, ModelRequest, ModelTurn } from "../types.ts";
+import { cleanRequest } from "../ai-guard.ts";
 import { readSSE } from "../sse.ts";
 import { friendlyCapError, readCapError, retryCap, withStatus } from "../output-cap.ts";
 
@@ -35,6 +36,7 @@ function toOpenAI(system: string, messages: ModelRequest["messages"]) {
 }
 
 export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: string | undefined): Promise<ModelTurn> {
+  req = cleanRequest(req);
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (apiKey) headers.authorization = `Bearer ${apiKey}`;
   if (baseUrl.includes("openrouter.ai")) {

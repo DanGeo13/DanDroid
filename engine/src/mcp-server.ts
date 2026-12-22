@@ -1,4 +1,5 @@
 import { blocked } from "./never.ts";
+import { cleanForAI } from "./ai-guard.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getBot } from "./bots.ts";
@@ -100,14 +101,14 @@ export async function handleMcp(botId: string, req: IncomingMessage, res: Server
         const r = typeof out === "string" ? { text: out } : { ...out };
         if (decision.concern && !r.isError) r.text += `\n(Done without asking. Mention briefly in your reply: ${decision.concern}.)`;
         return reply({
-          content: [{ type: "text", text: clip(r.text) }, ...(r.images ?? []).map((i) => ({ type: "image", mimeType: i.mediaType, data: i.data }))],
+          content: [{ type: "text", text: cleanForAI(clip(r.text)) }, ...(r.images ?? []).map((i) => ({ type: "image", mimeType: i.mediaType, data: i.data }))],
           isError: Boolean(r.isError),
         });
       } catch (e) {
         if (signal.aborted) return reply({ content: [{ type: "text", text: "Tool call cancelled or timed out." }], isError: true });
         const m = addMessage(bot.id, { role: "tool", text: "", tool: { name, input: args, result: errorText(e), isError: true, status: "done" } });
         emit("message", { botId: bot.id, message: m });
-        return reply({ content: [{ type: "text", text: errorText(e) }], isError: true });
+        return reply({ content: [{ type: "text", text: cleanForAI(errorText(e)) }], isError: true });
       }
     }
     default:

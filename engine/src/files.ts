@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { dataPath } from "./store.ts";
 import { id as newId, clip, htmlToText } from "./util.ts";
+import { cleanForAI } from "./ai-guard.ts";
 import type { Block } from "./types.ts";
 
 /**
@@ -131,6 +132,15 @@ export function toBlocks(list: Attachment[], vision = true): Block[] {
   return blocks;
 }
 
+/** A file as the AI may see it: passwords, codes and keys in text files are hidden. Other kinds go as they are. */
+export function bytesForAI(a: Attachment): Buffer {
+  const raw = fs.readFileSync(filePath(a));
+  if (a.kind !== "text") return raw;
+  const text = raw.toString("utf8");
+  const clean = cleanForAI(text);
+  return clean === text ? raw : Buffer.from(clean, "utf8");
+}
+
 /** Copies attachments into a folder the official programs can open; returns relative paths. */
 export function exportTo(dir: string, list: Attachment[]): string[] {
   const out: string[] = [];
@@ -138,7 +148,7 @@ export function exportTo(dir: string, list: Attachment[]): string[] {
   for (const a of list) {
     const rel = path.join("attachments", `${a.id.slice(5, 11)}-${safeName(a.name)}`);
     try {
-      fs.copyFileSync(filePath(a), path.join(dir, rel));
+      fs.writeFileSync(path.join(dir, rel), bytesForAI(a));
       out.push(rel);
     } catch {
       /* missing file: skip */

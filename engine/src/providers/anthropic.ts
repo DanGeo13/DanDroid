@@ -1,4 +1,5 @@
 import type { Block, ModelRequest, ModelTurn } from "../types.ts";
+import { cleanRequest } from "../ai-guard.ts";
 import { readSSE } from "../sse.ts";
 import { withStatus } from "../output-cap.ts";
 import { withAnthropicCache } from "../savings/prompt-cache.ts";
@@ -45,6 +46,7 @@ export function anthropicBody(req: ModelRequest) {
 }
 
 export async function anthropicTurn(req: ModelRequest, apiKey: string): Promise<ModelTurn> {
+  req = cleanRequest(req);
   const res = await fetch(`${API}/messages`, {
     method: "POST",
     signal: req.signal,

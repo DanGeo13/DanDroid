@@ -36,6 +36,9 @@ export function getSecret(name: string): string | undefined {
   return cache.get(name);
 }
 
+/** Every saved value, only so it can be kept out of what an AI is sent (ai-guard.ts). */
+export const secretValues = (): string[] => [...cache.values()];
+
 export function hasSecret(name: string): boolean {
   return Boolean(cache.get(name));
 }

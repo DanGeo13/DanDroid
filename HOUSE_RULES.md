@@ -29,6 +29,7 @@ Older code and package names still say "MausDroid" / `au.mausdroid`: that's the 
 - Don't delete `keystore.properties` without Dan's say-so.
 - DanDroid must **never read, extract, log, store, or send to an AI** any password, one-time code, passkey
   secret, cookie or session token. The only exception is Woolworths `session.json`, which Dan chose.
+  Everything sent to an AI goes through `engine/src/ai-guard.ts`; never add a way around it.
 - Keys are entered through the app's secure forms, never in chat.
 
 ## Approvals and actions

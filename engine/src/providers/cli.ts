@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline";
 import { StringDecoder } from "node:string_decoder";
+import { cleanForAI } from "../ai-guard.ts";
 import { getSecret } from "../secrets.ts";
 import type { ProviderConfig } from "../settings.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, exportTo, filePath, type Attachment } from "../files.ts";
+import { bytesForAI, describe, exportTo, type Attachment } from "../files.ts";
 import { isSignedIn, programCommand, programEnv, workDir, SUBS, type SubId } from "../subscriptions.ts";
 
 /**
@@ -164,8 +165,13 @@ async function* runOnPhone(sub: SubId, run: CliRun, signal: AbortSignal): AsyncG
   if (code !== 0 && !signal.aborted) throw new Error(`${SUBS[sub].program} stopped (code ${code}): ${stderr.slice(-600)}`);
 }
 
-/** Adds attached files to the prompt; on a computer the files travel with the request. */
+/** Adds attached files to the prompt and hides passwords, codes and keys in all of it; on a computer the files travel with the request. */
 function withFiles(run: CliRun, list: Attachment[], forComputer: boolean): CliRun {
+  const full = addFiles(run, list, forComputer);
+  return { ...full, prompt: cleanForAI(full.prompt), systemPrompt: cleanForAI(full.systemPrompt) };
+}
+
+function addFiles(run: CliRun, list: Attachment[], forComputer: boolean): CliRun {
   if (!list.length) return run;
   let rels: string[];
   let files: CliRun["files"];
@@ -176,7 +182,7 @@ function withFiles(run: CliRun, list: Attachment[], forComputer: boolean): CliRu
     for (const a of list) {
       if ((total += a.size) > 40_000_000) break;
       const rel = path.join("attachments", `${a.id.slice(5, 11)}-${a.name}`);
-      files.push({ path: rel, b64: fs.readFileSync(filePath(a)).toString("base64") });
+      files.push({ path: rel, b64: bytesForAI(a).toString("base64") });
       rels.push(rel);
     }
   } else rels = exportTo(workDir(), list);
