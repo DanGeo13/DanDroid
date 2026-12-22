@@ -95,6 +95,15 @@ function explain(msg: string): string {
 export const getDestination = () => store.get().destination;
 export const lastDiscovery = () => store.get().last;
 
+/** An account was disconnected: its calendars are no longer offered, and nothing is saved there. */
+export function forgetAccount(accountId: string) {
+  store.update((s) => {
+    if (s.last) s.last.calendars = s.last.calendars.filter((c) => c.accountId !== accountId);
+    if (s.destination?.accountId === accountId) s.destination = null;
+  });
+  emit("settings.changed");
+}
+
 export function setDestination(d: Omit<Destination, "writeTest"> | null) {
   store.update((s) => (s.destination = d ? { ...d } : null));
   emit("settings.changed");

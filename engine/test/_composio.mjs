@@ -44,6 +44,12 @@ export async function fakeComposio(state = {}) {
         return result === undefined ? res.writeHead(202).end() : send(200, { jsonrpc: "2.0", id: body.id, result });
       }
       if (p === "/connected_accounts") return send(200, { items: state.accounts.map((a) => ({ id: a.id, alias: a.alias, status: a.status ?? "ACTIVE", toolkit: { slug: a.toolkit } })) });
+      const gone = p.match(/^\/connected_accounts\/([^/]+)$/);
+      if (gone && req.method === "DELETE") {
+        if (state.keepAccounts) return send(500, { error: { message: "Composio had a problem" } });
+        state.accounts = state.accounts.filter((a) => a.id !== gone[1]);
+        return send(200, {});
+      }
       const tool = p.match(/^\/tools\/([A-Z_]+)$/);
       if (tool) return send(200, { slug: tool[1], version: "20251101_00", input_parameters: { properties: Object.fromEntries((state.tools[tool[1]] ?? []).map((n) => [n, {}])) } });
       const exec = p.match(/^\/tools\/execute\/([A-Z_]+)$/);

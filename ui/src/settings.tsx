@@ -1,3 +1,4 @@
+import { ConnectedApps } from "./connected-apps.tsx";
 import { Learned } from "./learned.tsx";
 import { AiBrain } from "./ai-brain.tsx";
 import { lazyScreen } from "./lazy.tsx";
@@ -792,6 +793,8 @@ function AppsTab() {
   if (!s) return <p class="muted">Loading…</p>;
   if (!connected)
     return (
+      <>
+      <ConnectedApps />
       <div class="section">
         <h2>Connect Composio</h2>
         <p class="help">
@@ -804,34 +807,11 @@ function AppsTab() {
           </button>
         </div>
       </div>
+      </>
     );
   return (
     <>
-      <div class="section">
-        <h2>Your connected accounts</h2>
-        {conns?.length ? (
-          conns.map((c) => (
-            <div class="toggle">
-              <span>
-                <strong>{c.toolkit}</strong> {c.alias ? `· ${c.alias}` : ""} <span class={`pill ${c.status === "ACTIVE" ? "ok" : "warn"}`}>{c.status.toLowerCase()}</span>
-              </span>
-              <button class="btn secondary small" onClick={run(async () => (await api(`composio/connections/${c.id}`, { method: "DELETE" }), reloadConns()), "Disconnected")}>
-                Disconnect
-              </button>
-            </div>
-          ))
-        ) : (
-          <p class="help">Nothing connected yet. Pick an app below, or just ask a bot ("connect my Gmail").</p>
-        )}
-        <div class="inline" style={{ marginTop: 8 }}>
-          <button class="btn secondary small" onClick={reloadConns}>
-            Refresh
-          </button>
-          <button class="btn secondary small" onClick={run(async () => (await api("composio/key", { method: "DELETE" }), reloadS()))}>
-            Remove Composio key
-          </button>
-        </div>
-      </div>
+      <ConnectedApps changed={reloadConns} />
       {(conns ?? []).some((c) => c.toolkit === "googlecalendar") ? <Calendars /> : null}
       {setup ? <AppSignInSetup slug={setup.slug} name={setup.name} onClose={() => (setSetup(null), reloadConns())} /> : null}
       <div class="section">
@@ -867,6 +847,13 @@ function AppsTab() {
             </button>
           ))}
         </div>
+      </div>
+      <div class="section">
+        <h2>Composio</h2>
+        <p class="help">Composio is the service that links these apps. Removing its key stops all of them here, but your accounts stay signed in at Composio. To end an account's sign-in, disconnect it above first.</p>
+        <button class="btn secondary small" onClick={run(async () => (await api("composio/key", { method: "DELETE" }), reloadS()))}>
+          Remove Composio key
+        </button>
       </div>
     </>
   );

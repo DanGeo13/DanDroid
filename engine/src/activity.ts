@@ -258,6 +258,7 @@ export function describeTool(name: string, input: Record<string, unknown> = {}):
       return T("calendar", "calendar", name === "calendar_create_event" ? "Adding a calendar event" : name === "calendar_conflict" ? "Checking for calendar clashes" : name === "calendar_duplicates_today" ? "Checking today's calendar for duplicates" : "Checking upcoming calendar events");
     case name === "upcoming_bills": return T("finance", "finance", "Checking upcoming bills and payments");
     case name === "purchase": return T("approval", "shopping", "Preparing a purchase for your approval");
+    case name === "connected_apps": return T("personal", "security", input.action === "disconnect" ? "Disconnecting an app" : "Checking your connected apps");
     case name === "step_offer": return T("personal", "calendar", "Preparing steps for you to approve");
     case name.startsWith("reply_desk_"): return T("personal", "email", name === "reply_desk_draft" ? "Drafting a reply" : "Checking messages waiting for a reply");
     case name === "phone_notifications": return T("personal", "notifications", "Reading recent phone notifications");
