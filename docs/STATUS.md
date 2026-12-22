@@ -47,6 +47,11 @@ it describes.
     accounts are refused in plain code (`engine/src/never.ts`), before any approval, "always allow" or admin right, and
     again where the action would run. Reading and drafting still work. In the background browser it reads the page to see
     what a click would press; no list can know every pay button on every site. Desktop tests: 643 run, 640 pass, 3 skipped. Not tested on the phone.
+  - **Repeating tasks stay on saved code** (branch `repeat-tasks`, engine 0.17.97): an outage no longer counts against
+    the code (same code again after 1, 5 and 15 minutes, no AI), new code is tried out before it is trusted, code that
+    breaks is rewritten and never given up on, and a restart or quiet hours no longer turn a run into an AI run. In a
+    simulated 60 days, 253 successful runs needed 13 AI answers (`engine/test/repeat.test.mjs`). Rules:
+    [TASK-CODE.md](TASK-CODE.md). Desktop tests: 653 run, 650 pass, 3 skipped. Not tested on the phone.
   - Next: three tabs (Chat, For you, Yours), which Dan asked for on 22 Dec, then the other parts.
 
 ## Merged since 7 Dec 2026

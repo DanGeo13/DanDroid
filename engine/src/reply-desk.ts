@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { temporary } from "./task-code/failure.ts";
 import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { notifyUser } from "./notify.ts";
@@ -391,11 +392,12 @@ const displayName = (s: string) => s.replace(/<[^>]+>/, "").replace(/"/g, "").tr
  * Read-only Gmail search for task code (deadline, reply and alert watches). Gives sender, subject, a short text and
  * the time; nothing is marked read, moved or changed. Text that looks like a code, key or password is hidden.
  */
-export async function searchEmail(query: string, max = 10): Promise<{ messages: { id: string; threadId: string; from: string; subject: string; text: string; at: string; unread: boolean }[]; problems: string[] }> {
+export async function searchEmail(query: string, max = 10, strict = false): Promise<{ messages: { id: string; threadId: string; from: string; subject: string; text: string; at: string; unread: boolean }[]; problems: string[] }> {
   const q = String(query ?? "").trim();
   if (!q || q.length > 300) throw new Error("emailSearch needs a Gmail search of up to 300 characters");
   const n = Math.max(1, Math.min(20, Math.floor(Number(max)) || 10));
-  const accounts = (await listConnections().catch(() => [])).filter((a: any) => a.toolkit === "gmail" && a.status === "ACTIVE");
+  const accounts = (await listConnections().catch(e => { if (strict) throw e; return []; })).filter((a: any) => a.toolkit === "gmail" && a.status === "ACTIVE");
+  let readable = 0;
   const problems: string[] = accounts.length ? [] : ["No Gmail account is connected (Settings → Connected apps)."];
   const out: Awaited<ReturnType<typeof searchEmail>>["messages"] = [];
   const hide = (t: string) => (looksSecret(t) || looksLikeCode(t) ? "[hidden: looks like a code, key or password]" : t);
@@ -417,10 +419,13 @@ export async function searchEmail(query: string, max = 10): Promise<{ messages: 
           unread: Array.isArray(labels) ? labels.includes("UNREAD") : false,
         });
       }
+      readable++;
     } catch (e) {
+      if (strict && temporary(e)) throw e;
       problems.push(`${a.alias ?? "Gmail"}: ${errorText(e)}`);
     }
   }
+  if (strict && accounts.length && !readable) throw new Error(problems[0]);
   out.sort((x, y) => y.at.localeCompare(x.at));
   return { messages: out.slice(0, n), problems };
 }

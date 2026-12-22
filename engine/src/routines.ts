@@ -1,3 +1,5 @@
+import { repairLine } from "./task-code/failure.ts";
+import { scriptState } from "./task-code/state.ts";
 import { collection } from "./store.ts";
 import { id, now } from "./util.ts";
 import { emit } from "./events.ts";
@@ -55,11 +57,28 @@ export interface ScriptInfo {
   aiWins: number;
   /** Script runs in a row that failed. */
   fails: number;
-  /** DanDroid already asked the AI to write a script (it asks only once). */
+  /** Changes when the job changes, so code or a retry for the old job is dropped. */
+  revision?: string;
+  /** When DanDroid may next try to write the code (after a good AI run). */
+  nextTry?: number;
+  /** Drafts refused in a row, and rewrites since the code last worked. */
+  tries?: number;
+  repairs?: number;
+  /** A draft waiting to be checked, because a service was unavailable; `repaired`: it was already fixed once. */
+  pending?: string;
+  pendingSince?: number;
+  repaired?: boolean;
+  /** The last alert (codes and keys hidden), to try out code for alert routines. */
+  alertText?: string;
+  /** Why the last draft was refused. */
+  refusal?: string;
+  /** Occurrences in a row lost to an outage, and when that began. */
+  outages?: number;
+  outageSince?: number;
   asked?: boolean;
   /** The AI said this job needs judgement, so it stays on AI. */
   notScriptable?: boolean;
-  /** Back on AI for good after repeated failures. */
+  /** Waiting for a fresh rewrite. */
   locked?: boolean;
   /** Why the last script run failed; the next good AI run rewrites the script. */
   needsRewrite?: string;
@@ -86,6 +105,10 @@ export interface Run {
   attempt: number;
   result?: string;
   error?: string;
+  /** The job this run was for (ScriptInfo.revision). */
+  revision?: string;
+  /** How many times saved code was already tried again after an outage. */
+  scriptRetry?: number;
   retryAt?: string;
   retried?: boolean;
   /** Which AI answered (or failed last), each failed attempt's status and a short cleaned error, and whether a backup AI was used. */
@@ -174,18 +197,21 @@ export function updateRoutine(rid: string, patch: Partial<Routine>, userEdited =
     if (!r) throw new Error("No such routine");
     const { id: _id, createdAt: _c, botId: _b, system: _s, ...safe } = patch;
     for (const k of SCRIPT_FIELDS) delete safe[k];
-    const newJob = typeof safe.prompt === "string" && safe.prompt !== r.prompt;
+    const newJob = (safe.prompt !== undefined && safe.prompt !== r.prompt) ||
+      (safe.schedule !== undefined && ((safe.schedule.conditions || "") !== (r.schedule.conditions || "") ||
+        JSON.stringify(safe.schedule.alert) !== JSON.stringify(r.schedule.alert)));
     const schedule = safe.schedule ?? r.schedule;
     if (schedule.decision && !userEdited && (safe.schedule || newJob || safe.allowedTools !== undefined)) {
       safe.schedule = { ...schedule, decision: { ...schedule.decision, allowed: false } };
     }
     Object.assign(r, safe, { updatedAt: now() });
     // A different job needs a different script: start learning again.
-    if (newJob && r.script) {
+    if (newJob) {
       delete r.script;
       r.mode = "ai";
-      r.scriptInfo = { aiWins: 0, fails: 0 };
-    } else if (newJob && r.scriptInfo) r.scriptInfo = { aiWins: 0, fails: 0 };
+      r.scriptInfo = { aiWins: 0, fails: 0, revision: id("job") };
+      scriptState.update(all => { delete all[rid]; });
+    }
     // "Always use AI" wins; turning it off brings back a saved script.
     if (safe.forceAi === true) r.mode = "ai";
     else if (safe.forceAi === false && r.script && !r.scriptInfo?.locked) r.mode = "script";
@@ -337,6 +363,11 @@ export function routineDetails(r: Routine) {
     mode: r.script && r.mode === "script" ? "script" : "ai",
     script: r.script ?? null,
     forceAi: !!r.forceAi,
+    paused: !r.forceAi && !r.scriptInfo?.notScriptable && !!(r.scriptInfo?.locked || r.scriptInfo?.tries || r.scriptInfo?.pending),
+    runLine: r.forceAi ? "Runs by AI: you chose this" :
+      r.scriptInfo?.notScriptable ? "Runs by AI: needs judgement" :
+      r.scriptInfo?.locked || r.scriptInfo?.tries || r.scriptInfo?.pending ? repairLine(r.scriptInfo.nextTry) :
+      r.mode === "script" && r.script ? "Runs by saved code, no AI" : "Runs by AI",
     scriptNote: r.scriptInfo?.note ?? null,
     scriptRunsThisWeek: scriptRunsThisWeek(r.id),
   };

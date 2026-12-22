@@ -176,6 +176,21 @@ test("sandbox scope, slots, secrets, permissions, failures and stop", async () =
   assert.ok(!api.get(r.id).disabled);
 });
 
+test("an outage is not the saved answer's fault: one more try, then the AI, and no strike", async (t) => {
+  let tries = 0, up = false;
+  t.mock.method(https, "request", (_url, _opts, cb) => {
+    const req = new EventEmitter();
+    req.end = () => cb(Object.assign(Readable.from([Buffer.from(up ? "Soup" : "busy")]), { statusCode: ++tries && up ? 200 : 503, headers: {} }));
+    return req;
+  });
+  const r = api.add(recipe("outage", { tools: ["web_fetch"], hosts: ["menu.test"], source: 'return await fetchText("https://menu.test/");' }));
+  assert.equal(await api.runRecipe(r, {}, { ...ctx, waitMs: 1 }), null);
+  assert.equal(tries, 2);
+  assert.deepEqual([api.get(r.id).stats.failsInARow, api.get(r.id).needsRewrite], [0, undefined]);
+  up = true;
+  assert.equal(await api.runRecipe(api.get(r.id), {}, { ...ctx, waitMs: 1 }), "Soup");
+});
+
 test("HTTPS allow-list applies before every redirect", async (t) => {
   const h = api.makeHelpers(base, undefined, ["allowed.test"]);
   const request = t.mock.method(https, "request", (url, opts, cb) => {

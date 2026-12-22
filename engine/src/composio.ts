@@ -43,7 +43,7 @@ async function createSession(key: string, userId: string) {
     }),
     signal: AbortSignal.timeout(30_000),
   });
-  if (!res.ok) throw new Error(`Composio refused this key: ${await responseError(res)}`);
+  if (!res.ok) throw Object.assign(new Error(`Composio refused this key: ${await responseError(res)}`), { status: res.status });
   const j = (await res.json()) as { session_id: string; mcp: { url: string } };
   const u = new URL(j.mcp.url);
   if (!process.env.MAUSDROID_COMPOSIO_API && (u.protocol !== "https:" || !(u.hostname === "composio.dev" || u.hostname.endsWith(".composio.dev"))))
@@ -123,7 +123,7 @@ export async function listToolkits(search = "", cursor?: string) {
   if (search) q.set("search", search);
   if (cursor) q.set("cursor", cursor);
   const res = await fetch(`${API}/toolkits?${q}`, { headers: headers(key) });
-  if (!res.ok) throw new Error(await responseError(res));
+  if (!res.ok) throw Object.assign(new Error(await responseError(res)), { status: res.status });
   const j = (await res.json()) as any;
   return {
     items: (j.items ?? []).map((t: any) => ({ slug: t.slug, name: t.name, logo: t.meta?.logo, description: t.meta?.description, categories: (t.meta?.categories ?? []).map((c: any) => c.name ?? c) })),
@@ -136,7 +136,7 @@ export async function listConnections() {
   const userId = settings().composio.userId;
   if (!key || !userId) return [];
   const res = await fetch(`${API}/connected_accounts?user_ids=${encodeURIComponent(userId)}&limit=100`, { headers: headers(key) });
-  if (!res.ok) throw new Error(await responseError(res));
+  if (!res.ok) throw Object.assign(new Error(await responseError(res)), { status: res.status });
   const j = (await res.json()) as any;
   return (j.items ?? []).map((a: any) => ({ id: a.id, toolkit: a.toolkit?.slug, status: a.status, alias: a.alias ?? a.data?.alias ?? null, createdAt: a.created_at }));
 }
@@ -151,7 +151,7 @@ export async function linkToolkit(toolkit: string, alias?: string): Promise<{ ur
     headers: headers(key, true),
     body: JSON.stringify({ toolkit, ...(alias ? { alias } : {}) }),
   });
-  if (!res.ok) throw new Error(explainAuthError(toolkit, await responseError(res)));
+  if (!res.ok) throw Object.assign(new Error(explainAuthError(toolkit, await responseError(res))), { status: res.status });
   const j = (await res.json()) as any;
   const url = j.redirect_url ?? j.link ?? j.url;
   if (!url) throw new Error("Composio did not return a sign-in link.");
@@ -162,7 +162,7 @@ export async function removeConnection(id: string) {
   const key = getSecret("composio");
   if (!key) throw new Error("Composio is not connected.");
   const res = await fetch(`${API}/connected_accounts/${encodeURIComponent(id)}?revoke_on_delete=true`, { method: "DELETE", headers: headers(key) });
-  if (!res.ok) throw new Error(await responseError(res));
+  if (!res.ok) throw Object.assign(new Error(await responseError(res)), { status: res.status });
   tools = null;
 }
 
@@ -183,7 +183,7 @@ export async function toolkitAuth(slug: string) {
   const key = getSecret("composio");
   if (!key) throw new Error("Add your Composio project key first.");
   const res = await fetch(`${API}/toolkits/${encodeURIComponent(slug)}`, { headers: headers(key) });
-  if (!res.ok) throw new Error(await responseError(res));
+  if (!res.ok) throw Object.assign(new Error(await responseError(res)), { status: res.status });
   const j = (await res.json()) as any;
   const field = (f: any, required: boolean): AuthField => ({ name: f.name, label: f.displayName ?? f.name, description: f.description ?? "", secret: Boolean(f.is_secret), required, default: f.default ?? null });
   const schemes = (j.auth_config_details ?? []).map((d: any) => ({
@@ -211,7 +211,7 @@ export async function setupCustomAuth(slug: string, mode: string, credentials: R
     body: JSON.stringify({ toolkit: { slug }, auth_config: { type: "use_custom_auth", authScheme: mode, credentials: clean, name: `DanDroid ${slug}`, is_enabled_for_tool_router: true } }),
     signal: AbortSignal.timeout(30_000),
   });
-  if (!res.ok) throw new Error(`Composio didn't accept these details: ${await responseError(res)}`);
+  if (!res.ok) throw Object.assign(new Error(`Composio didn't accept these details: ${await responseError(res)}`), { status: res.status });
   const j = (await res.json()) as any;
   const id = j.auth_config?.id ?? j.id;
   if (!id) throw new Error("Composio didn't return the new sign-in setup.");
@@ -263,7 +263,7 @@ export async function describeTool(slug: string) {
   const key = getSecret("composio");
   if (!key) throw new Error("Composio is not connected.");
   const res = await fetch(`${API}/tools/${encodeURIComponent(slug)}`, { headers: headers(key) });
-  if (!res.ok) throw new Error(`Composio tool ${slug}: ${await responseError(res)}`);
+  if (!res.ok) throw Object.assign(new Error(`Composio tool ${slug}: ${await responseError(res)}`), { status: res.status });
   const j = (await res.json()) as any;
   const info = { version: j.version ?? j.toolkit?.version, params: Object.keys(j.input_parameters?.properties ?? j.inputParameters?.properties ?? {}) };
   toolInfo.set(slug, info);
@@ -295,7 +295,7 @@ export async function executeTool(slug: string, args: Record<string, unknown>, c
     body: JSON.stringify({ user_id: userId, connected_account_id: connectedAccountId, arguments: args, ...(info.version ? { version: info.version } : {}) }),
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) throw new Error(await responseError(res));
+  if (!res.ok) throw Object.assign(new Error(await responseError(res)), { status: res.status });
   const j = (await res.json()) as any;
   if (j.successful === false || j.error) throw new Error(typeof j.error === "string" ? j.error : JSON.stringify(j.error ?? "Composio reported a failure"));
   return j.data ?? j;
