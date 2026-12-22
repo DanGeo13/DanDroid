@@ -371,7 +371,7 @@ export function Routines({ bots }: { bots: Bot[] }) {
           </button>
         </div>
         <p class="help">Or ask a bot: “every weekday at 7am give me a briefing”, “when Compass posts a notice, summarise it”.</p>
-        {stats ? <p class="help">Runs that used a saved script (no AI) this week: <b>{stats.scriptRunsThisWeek}</b>. When a routine has worked twice, DanDroid can turn it into a script so it stops using AI.</p> : null}
+        {stats ? <p class="help">Runs that used a saved script (no AI) this week: <b>{stats.scriptRunsThisWeek}</b>. Once a routine has worked, DanDroid turns it into saved code so it stops using AI.</p> : null}
         {!list ? <p class="muted">Loading…</p> : !list.length ? <p class="muted">No routines yet.</p> : null}
         {list?.map((r) => (
           <div style={{ padding: ".7rem 0", borderTop: "1px solid var(--line)" }}>
@@ -393,14 +393,19 @@ export function Routines({ bots }: { bots: Bot[] }) {
               </div>
             </div>
             <div class="muted" style={{ fontSize: ".78rem", marginTop: ".2rem" }}>
-              <b>{r.mode === "script" ? "Runs by script (no AI)" : "Runs by AI (needs an AI set up in Settings → AI)"}</b>
-              {r.scriptNote ? ` · ${r.scriptNote}` : ""}
+              <b>{r.runLine === "Runs by AI" ? "Runs by AI (needs an AI set up in Settings → AI)" : r.runLine}</b>
+              {r.scriptNote && r.scriptNote !== r.runLine ? ` · ${r.scriptNote}` : ""}
             </div>
             {r.script ? (
               <details style={{ marginTop: ".3rem" }}>
                 <summary class="muted" style={{ fontSize: ".78rem" }}>Show the script (read-only)</summary>
                 <pre style={{ whiteSpace: "pre-wrap", fontSize: ".75rem", margin: ".3rem 0" }}>{r.script}</pre>
               </details>
+            ) : null}
+            {r.paused ? (
+              <button class="btn secondary small" style={{ marginTop: ".3rem" }} onClick={() => act(api(`routines/${r.id}/write-code`, { body: {} }), "DanDroid will try writing the code again")}>
+                Try writing the code again
+              </button>
             ) : null}
             <label class="inline" style={{ marginTop: ".3rem", fontSize: ".85rem" }}>
               <input type="checkbox" checked={!!r.forceAi} onChange={(e) => act(api(`routines/${r.id}`, { method: "PATCH", body: { forceAi: (e.target as HTMLInputElement).checked } }))} /> Always use AI for this routine

@@ -241,7 +241,7 @@ function WorkList({ nowMs }: { nowMs: number }) {
   };
   return (
     <div class="section">
-      <h2>Work list</h2>
+      <h2>Ongoing jobs</h2>
       <p class="help">Give one of your bots a job. It works on it in its own chat, with its usual permissions: anything that sends, pays or deletes still asks you first.</p>
       <select value={botId} onChange={(e) => setBotId((e.target as HTMLSelectElement).value)}>
         {bots.map((b) => <option value={b.id}>{b.emoji} {b.name}</option>)}
@@ -313,7 +313,7 @@ export function Jobs({ onBack, openImprove, focus }: { onBack: () => void; openI
         <button class="icon-btn" onClick={onBack} aria-label="Back">
           <IconBack />
         </button>
-        <h1>Work list</h1>
+        <h1>Ongoing jobs</h1>
       </div>
       <div class="page">
         <WorkList nowMs={nowMs} />

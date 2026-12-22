@@ -24,6 +24,14 @@ export function reserve(text: string) {
   records.set([...entries, { hash: key, at }]);
   return true;
 }
+/** Gives a try back: the AI or a website was unavailable, which says nothing about the request. */
+export function release(text: string) {
+  const key = hash(text);
+  records.update((all) => {
+    const i = all.map((e) => e.hash === key && !e.deleted).lastIndexOf(true);
+    if (i >= 0) all.splice(i, 1);
+  });
+}
 export function deleted(examples: string[]) {
   const at = Date.now(),
     keys = new Set(examples.map(hash));

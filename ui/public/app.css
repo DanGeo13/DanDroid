@@ -69,15 +69,14 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .icon-btn svg { width: 1.4rem; height: 1.4rem; }
 .icon-btn .badge { position: absolute; top: .15rem; right: .1rem; font-size: .65rem; padding: 0 .3rem; }
 
-.layout { display: flex; height: 100%; }
-.sidebar { width: 22rem; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
-.main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+.layout { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); height: 100dvh; }
+.sidebar { min-width: 0; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
+.main { min-height: 0; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
 @media (max-width: 800px) { .sidebar { width: 100%; border: 0; } .layout.in-chat .sidebar { display: none; } .layout:not(.in-chat) .main { display: none; } }
 
 .topbar { display: flex; align-items: center; gap: .3rem; padding: calc(.5rem + var(--safe-top)) .5rem .5rem; background: var(--sign); color: var(--on-sign); border-bottom: 3px solid var(--frame); min-height: 3.8rem; }
 .topbar h1 { font-size: 1.15rem; margin: 0 0 0 .2rem; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; display: flex; align-items: center; gap: .45rem; }
 .topbar .sub { display: block; font-size: .78rem; color: var(--on-sign-muted); font-weight: 500; }
-.brand img { width: 2rem; height: 2rem; border-radius: .6rem; }
 .search { margin: .6rem .8rem .2rem; position: relative; }
 .search input { padding-left: 2.3rem; border-radius: var(--radius); }
 .search svg { position: absolute; left: .8rem; top: 50%; transform: translateY(-50%); width: 1rem; height: 1rem; color: var(--muted); }
@@ -291,8 +290,6 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 /* Narrow phones: keep every top-bar button full size and tappable (the name gives way, the logo stays). */
 @media (max-width: 460px) {
   .sidebar .topbar { gap: .1rem; }
-  .sidebar .topbar .brand img { margin-right: 0; }
-  .sidebar .topbar .icon-btn { width: 2.75rem; height: 3rem; }
 }
 
 /* Craft details: the browser's own surfaces carry the design too. */
@@ -310,8 +307,6 @@ a { text-underline-offset: .18em; text-decoration-thickness: from-font; }
 h1, h2, h3, .topbar h1 { text-wrap: balance; letter-spacing: -.01em; }
 .bubble p, .help, .reply-text { text-wrap: pretty; }
 .row .time, .stamp, .reply-head .muted, .alert-row .top .muted, .badge { font-variant-numeric: tabular-nums; }
-.brand { letter-spacing: -.02em; }
-.brand .tag { font-weight: 700; }
 .bubble { line-height: 1.5; }
 .list-label { letter-spacing: .07em; }
 .icon-glyph { width: 1.1rem; height: 1.1rem; flex: none; color: var(--muted); }
@@ -329,45 +324,22 @@ h1, h2, h3, .topbar h1 { text-wrap: balance; letter-spacing: -.01em; }
 .topbar .icon-btn:active { background: rgba(0, 0, 0, .1); }
 .topbar .badge { background: #0b0b0b; color: #ffcc00; }
 .topbar h1 { font-weight: 700; font-size: 1.25rem; }
-.brand img { border-radius: .45rem; box-shadow: 0 0 0 2px #0b0b0b; }
 .picto { overflow: visible; }
 
-/* The next-decision band (home): how many things need Dan, and the single next one. */
-.nextband { background: var(--sign); color: var(--on-sign); padding: .3rem 1rem 1rem; border-bottom: 3px solid var(--frame); }
-.nextband .count { display: flex; align-items: flex-end; gap: .7rem; }
-.nextband .num { font-size: 4.6rem; line-height: .82; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; display: inline-block; }
-.nextband .lbl { font-size: 1.35rem; font-weight: 700; line-height: 1.1; padding-bottom: .2rem; }
-.nextband .lbl small { display: block; font-size: .9rem; font-weight: 500; color: var(--on-sign-muted); }
-.nextband .next { margin-top: .8rem; width: 100%; display: flex; gap: .8rem; align-items: center; text-align: left; border: 0; background: #0b0b0b; color: #fff; padding: .75rem; border-radius: var(--radius); min-height: 3.5rem; }
-.nextband .next .sq { width: 2.9rem; height: 2.9rem; border-radius: .35rem; background: #fff; color: #0b0b0b; display: grid; place-items: center; flex: none; font-size: 1.4rem; }
-.nextband .next .sq svg { width: 1.8rem; height: 1.8rem; }
-.nextband .next .what { flex: 1; min-width: 0; }
-.nextband .next .what b { display: block; font-size: 1.05rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nextband .next .what span { color: #ffcc00; font-size: .9rem; font-weight: 500; }
-.nextband .next .go { width: 1.8rem; height: 1.8rem; color: #ffcc00; flex: none; }
-.nextband.clear { padding: .7rem 1rem .8rem; display: flex; align-items: center; gap: .6rem; font-weight: 700; font-size: 1.1rem; }
-.nextband.clear svg { width: 1.6rem; height: 1.6rem; }
-.nextband .more { display: inline-block; margin-top: .55rem; font-weight: 600; font-size: .92rem; color: var(--on-sign); background: none; border: 0; padding: .3rem 0; text-decoration: underline; text-underline-offset: .2em; }
-.flap { animation: flap .38s var(--ease-out); transform-origin: 50% 60%; }
-@keyframes flap { 0% { transform: perspective(300px) rotateX(-88deg); opacity: .2; } 60% { transform: perspective(300px) rotateX(10deg); opacity: 1; } 100% { transform: none; } }
 .row .chev { width: 1.3rem; height: 1.3rem; color: var(--muted); flex: none; }
 .topbar .btn.secondary { color: #0b0b0b; box-shadow: inset 0 0 0 2px #0b0b0b; }
 .topbar .btn.secondary:active { background: rgba(0, 0, 0, .1); }
 .topbar .btn:not(.secondary) { background: #0b0b0b; color: #fff; }
-.brand img { flex: none; }
 
-/* Brand row: the DanDroid name always shows. */
-.brand { font-size: 1.3rem; font-weight: 700; flex: 1; min-width: 0; }
-.brand img { flex: none; min-width: 2rem; }
 .reply-head .svc { background: #0b0b0b; }
 :root[data-theme="dark"] .reply-head .svc { background: #000; box-shadow: 0 0 0 1px var(--rule-strong); }
 
 /* Sign squares: drawn pictograms large enough that the hand shows. */
-.avatar svg, .nextband .next .sq svg, .call-avatar svg { width: 64%; height: 64%; }
-.avatar .picto, .nextband .next .sq .picto, .call-avatar .picto { stroke-width: 2.3; }
+.avatar svg, .call-avatar svg { width: 64%; height: 64%; }
+.avatar .picto, .call-avatar .picto { stroke-width: 2.3; }
 .share-menu .avatar { display: inline-grid; vertical-align: middle; margin-right: .3rem; }
 
-/* The black sign bar: the five primary destinations from nav/registry.ts (Home · Today · Talk · Saved · More). Active item in signal yellow. */
+/* The black sign bar: Chat · For you · Yours from nav/registry.ts. Active item in signal yellow. */
 .signnav { display: flex; background: #0b0b0b; color: #fff; border-top: 3px solid var(--frame); padding: .35rem .3rem calc(.45rem + var(--safe-bottom)); }
 .signnav button { flex: 1; border: 0; background: transparent; color: inherit; display: flex; flex-direction: column; align-items: center; gap: .15rem; font-size: .85rem; font-weight: 600; min-height: 3.4rem; padding: .3rem 0; border-radius: var(--radius); }
 .signnav button svg { width: 1.6rem; height: 1.6rem; }
@@ -375,23 +347,16 @@ h1, h2, h3, .topbar h1 { text-wrap: balance; letter-spacing: -.01em; }
 .signnav button:active { background: rgba(255, 255, 255, .1); }
 .sidebar { position: relative; }
 
-/* Desktop: the empty chat pane is a sign pointing at the list. */
-.signpane { flex: 1; display: grid; place-items: center; padding: 2rem; }
-.signpane .sign { display: flex; align-items: center; gap: 1rem; background: var(--sign); color: var(--on-sign); padding: 1.1rem 1.4rem; border-radius: var(--radius); box-shadow: inset 0 0 0 3px var(--frame); font-size: 2rem; font-weight: 700; line-height: 1.1; }
-.signpane .sign small { display: block; font-size: 1rem; font-weight: 500; color: var(--on-sign-muted); margin-top: .3rem; }
-.signpane .sq { width: 3.6rem; height: 3.6rem; background: #0b0b0b; color: #fff; border-radius: .4rem; display: grid; place-items: center; flex: none; }
-.signpane .sq svg { width: 2.2rem; height: 2.2rem; }
 .sidebar .list { min-height: 0; }
 .sidebar { min-height: 0; height: 100%; overflow: hidden; }
 /* Shell fits the screen exactly; each area scrolls inside. */
 html, body { overflow: hidden; }
-.layout { height: 100dvh; }
 .sidebar .list { padding-bottom: .5rem; }
-.row.newbot { border-bottom: 0; }
-.row.newbot .avatar { background: transparent !important; color: var(--text); box-shadow: inset 0 0 0 2px var(--rule-strong); }
-.sidebar .topbar .icon-btn { width: 2.75rem; }
-@media (min-width: 801px) { .sidebar { width: 24rem; } }
-/* "Your bots" heading with the always-visible New bot action (stays at the top while the list scrolls). */
+@media (min-width: 801px) {
+  .layout { grid-template-columns: min(24rem, 42vw) minmax(0, 1fr); }
+  .main { grid-area: 1 / 2 / 3 / 3; }
+}
+/* Chats heading with the New chat action (stays at the top while the list scrolls). */
 .list-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .7rem 1rem .5rem 1.1rem; background: var(--panel); border-bottom: 2px solid var(--rule-strong); }
 .list-head > span { font-weight: 700; font-size: 1.05rem; }
 .list-head .btn { display: inline-flex; align-items: center; gap: .35rem; }
@@ -561,7 +526,7 @@ html, body { overflow: hidden; }
 .sign-sq.urgent { background: var(--sign); color: var(--on-sign); box-shadow: inset 0 0 0 2px var(--rule-strong); }
 .alt-route { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .2rem .8rem; margin: .7rem 0 0; padding-top: .6rem; border-top: 1px solid var(--line); }
 
-/* ---- Phase 4: sheets, swipe rows, pull to refresh, tab bar ---- */
+/* ---- Phase 4: sheets, swipe rows, pull to refresh ---- */
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 60; display: flex; align-items: flex-end; justify-content: center; }
 .sheet { background: var(--panel); color: var(--text); width: 100%; max-width: 40rem; max-height: 88vh; border-radius: 1rem 1rem 0 0; display: flex; flex-direction: column; transition: transform .2s var(--ease-out); outline: none; padding-bottom: env(safe-area-inset-bottom); animation: sheet-in .2s var(--ease-out); }
 @keyframes sheet-in { from { transform: translateY(40%); opacity: .4; } to { transform: none; opacity: 1; } }
@@ -578,11 +543,6 @@ html, body { overflow: hidden; }
 .swipe-top { position: relative; background: var(--panel); touch-action: pan-y; transition: transform .18s var(--ease-out); }
 .swipe-top > .card { margin: 0; }
 .pull-hint { overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: .85rem; transition: height .2s; }
-.tabbar { display: flex; border-top: 1px solid var(--line); background: var(--panel); padding-bottom: env(safe-area-inset-bottom); }
-.tabbar button { flex: 1; border: 0; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .45rem .2rem; font-size: .74rem; min-height: 3.3rem; }
-.tabbar button:active { background: var(--accent-soft); }
-.tabbar-icon { position: relative; display: inline-flex; }
-.tabbar-icon .badge { position: absolute; top: -.35rem; right: -.9rem; font-size: .62rem; padding: 0 .3rem; }
 .bars { display: grid; gap: .35rem; margin: .4rem 0 .8rem; }
 .bar { display: grid; grid-template-columns: minmax(6rem, 38%) 1fr auto; gap: .5rem; align-items: center; font-size: .88rem; }
 .bar-track { background: var(--panel2); border-radius: .25rem; height: .7rem; overflow: hidden; }
@@ -592,7 +552,6 @@ html, body { overflow: hidden; }
 .stat b { display: block; font-size: 1.25rem; }
 .stat small { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .sheet, .swipe-top, .pull-hint { transition: none; animation: none; } }
-.tabbar svg { width: 1.35rem; height: 1.35rem; }
 .auto-actions { display: flex; flex-direction: column; gap: 4px; }
 .auto-actions .btn { white-space: nowrap; }
 /* With Edit and Delete there are three buttons: put them in a row under the text so the name keeps the full width. */
@@ -608,7 +567,7 @@ html, body { overflow: hidden; }
 .top-action:focus-visible { box-shadow: var(--focus); }
 .nav-ico { position: relative; display: inline-grid; place-items: center; }
 .nav-ico .badge { position: absolute; top: -.35rem; right: -.85rem; font-size: .62rem; padding: 0 .3rem; line-height: 1.3; }
-/* More: search, pinned, recently opened, every feature by category. */
+/* Yours: search, pins and groups. */
 .more-page { max-width: 44rem; }
 .more-search { margin: 0 0 .6rem; display: flex; align-items: center; }
 .more-search input { min-height: 3rem; padding-right: 3rem; }
@@ -622,10 +581,7 @@ html, body { overflow: hidden; }
 .pin-btn svg { width: 1.3rem; height: 1.3rem; }
 .pin-btn[aria-pressed="true"] { color: var(--text); }
 .pin-btn[aria-pressed="true"] svg { fill: currentColor; }
-.more-tip { margin: .4rem .2rem 1.2rem; }
-/* Today, Saved and More keep the bottom bar on phones; on wide screens the sidebar already shows it. */
-.main > .signnav { flex: none; }
-@media (min-width: 801px) { .main > .signnav { display: none; } }
+.layout > .signnav { grid-area: 2 / 1; }
 /* Settings → AI → Optional features: one tappable group per kind of switch. */
 .feature-group > summary { display: grid; grid-template-columns: 1fr auto; gap: .1rem .6rem; align-items: baseline; min-height: 3rem; padding: .5rem 0; }
 .feature-group .fg-title { font-weight: 700; }
@@ -637,17 +593,8 @@ html, body { overflow: hidden; }
 .payday-line > .auto-actions { flex: none; min-width: max-content; }
 .loc-banner svg { width: 1rem; height: 1rem; vertical-align: -.15rem; margin-right: .25rem; }
 
-/* Home on a phone: one scrolling column (band, search, bots) so the bots get the screen; the band scrolls away
-   and "Your bots" stays pinned. The band is tighter than before so the first bots show without scrolling. */
 .home-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .sidebar .home-scroll .list { overflow: visible; flex: none; padding-bottom: 1rem; }
-.nextband { padding: .25rem 1rem .75rem; }
-.nextband .num { font-size: 3.4rem; }
-.nextband .lbl { font-size: 1.15rem; }
-.nextband .lbl small { font-size: .85rem; }
-.nextband .next { margin-top: .55rem; padding: .55rem .7rem; min-height: 3rem; }
-.nextband .next .sq { width: 2.5rem; height: 2.5rem; }
-.nextband .more { margin-top: .3rem; min-height: 3rem; }
 .sidebar .list .row { padding-top: .8rem; padding-bottom: .8rem; }
 
 /* Chat: the message box gets its own full-width line, with Add files, Photo, Talk and Send in a row beneath it.
@@ -800,7 +747,7 @@ html, body { overflow: hidden; }
 .chat-top h1 { min-width: 4.5rem; }
 @media (max-width: 480px) {
   .chat-top > .avatar, .chat-top > [class*="avatar"] { display: none; }
-  .chat-top .icon-btn { width: 2.9rem; padding: 0; }
+  .chat-top .icon-btn { width: 3rem; padding: 0; }
 }
 /* Back to latest sits at the side, so it covers as little of the message as possible. */
 .to-live { align-self: flex-end; margin-right: .8rem; min-height: 2.75rem; padding: 0 .95rem; font-size: .88rem; }
@@ -862,3 +809,62 @@ html, body { overflow: hidden; }
 .ix-log { max-height: 14rem; overflow: auto; font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ix-pick { display: flex; flex-direction: column; align-items: flex-start; gap: .1rem; width: 100%; text-align: left; padding: .55rem .2rem; background: none; border: 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); color: inherit; font: inherit; cursor: pointer; }
 .ix-pick small { color: var(--muted); font-size: .84rem; }
+
+.group-toggle { display: flex; align-items: center; justify-content: space-between; gap: .6rem; width: 100%; min-height: 3rem; padding: .45rem 0; font: inherit; font-weight: 700; text-align: left; color: var(--text); background: transparent; border: 0; }
+.group-toggle::after { content: ""; flex: none; width: .55rem; height: .55rem; margin-right: .45rem; border: solid currentColor; border-width: 0 .15rem .15rem 0; transform: rotate(45deg); }
+.group-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
+.group-toggle:focus-visible { box-shadow: var(--focus); }
+.nav-row .sign-row { min-width: 0; overflow-wrap: anywhere; }
+.for-you { padding-top: 0; }
+.chat-top { flex: none; flex-wrap: nowrap; }
+.chat-top .chats-button { border: 2px solid currentColor; font-size: .9rem; }
+@media (min-width: 801px) { .chats-button { display: none; } }
+@media (max-width: 800px) {
+  .layout:not(.tab-home) > .signnav, .main:has(.composer textarea:focus) ~ .signnav { display: none; }
+  .tab-home .composer:not(:has(textarea:focus)) { padding-bottom: .5rem; }
+}
+
+.home-scroll .btn.small { min-height: 3rem; }
+.list-head { flex-wrap: wrap; }
+.more-page .section, .for-you .section { overflow-wrap: anywhere; }
+.more-page .sign-what strong, .for-you .sign-what strong { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .more-page, .for-you { padding-inline: .6rem; }
+  .more-page .section, .for-you .section { padding: .4rem .65rem; }
+  .more-page .sign-row, .for-you .sign-row { gap: .4rem; }
+  .more-page .sign-go, .for-you .sign-go { display: none; }
+  .chat-top { padding-inline: .3rem; gap: .1rem; }
+  .chat-top .icon-btn, .composer .send, .nav-row .pin-btn { width: 48px; height: 48px; }
+  .chat-top .top-action { min-width: 48px; min-height: 48px; padding-inline: .25rem; }
+  .chat-top h1 { min-width: 0; font-size: 1rem; }
+  .chat-top h1 .sub { display: none; }
+  .composer textarea { max-height: min(10rem, 24dvh); }
+}
+.other-bots-foot .btn { display: inline-flex; width: auto; align-items: center; gap: .4rem; }
+.other-bots-foot svg { width: 1.1rem; height: 1.1rem; }
+.group-toggle small, .feed-line small, .feed-item small { display: block; color: var(--muted); font-size: .86rem; font-weight: 400; }
+.chat-actions { position: relative; flex: none; }
+.chat-actions summary { display: grid; place-items: center; width: 48px; height: 48px; list-style: none; cursor: pointer; }
+.chat-actions summary::-webkit-details-marker { display: none; }
+.chat-actions svg { width: 1.4rem; height: 1.4rem; transform: rotate(90deg); }
+.chat-actions > div { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 2px solid var(--rule-strong); border-radius: var(--radius); width: min(13rem, 90vw); }
+.chat-actions button, .for-you > section > button:not(.sign-row), .feed-links button, .feed-line button { min-height: max(48px, 3rem); min-width: 48px; background: transparent; color: var(--text); font-weight: 600; border: 0; padding: .5rem; text-align: left; }
+.chat-actions button { width: 100%; }
+.chat-actions button:disabled { opacity: .55; }
+.chat-actions button:is(:hover,:active), .for-you button.feed-item:is(:hover,:active) { background: var(--panel2); }
+.for-you { max-width: 44rem; overflow-wrap: anywhere; }
+.for-you > section { padding: .85rem 0; border-bottom: 2px solid var(--rule-strong); }
+.for-you h2 { margin: 0 0 .5rem; }
+.for-you .feed-item { display: block; width: 100%; }
+.feed-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed-line, .feed-links { display: flex; align-items: center; gap: .5rem; }
+.feed-line { padding: .4rem 0; border-top: 1px solid var(--line); }
+.feed-line > span { flex: 1; }
+.feed-line button { flex: none; }
+.feed-action .tick { display: grid; place-items: center; width: 1.4rem; height: 1.4rem; border: 2px solid currentColor; border-radius: .25rem; }
+/* An empty box until pressed, so an unfinished task never looks finished. */
+.feed-action .tick svg { width: 1.1rem; height: 1.1rem; visibility: hidden; }
+.feed-action:is(:active, :disabled) .tick svg { visibility: visible; }
+.feed-links { flex-wrap: wrap; gap: 0; padding-block: .5rem; }
+.feed-links button { color: var(--muted); font-size: .87rem; }
+.for-you > section > button:not(.feed-item,.sign-row), .feed-links button, .feed-line button { text-decoration: underline; text-underline-offset: .18em; }

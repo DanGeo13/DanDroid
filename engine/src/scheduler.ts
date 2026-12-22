@@ -1,5 +1,5 @@
 import { countSaved } from "./usage-ledger.ts";
-import { advance, failStreak, getRoutine, getRun, listRoutines, listRuns, addRun, patchRun, markRoutineRan, updateRoutine, type Routine, type Run } from "./routines.ts";
+import { advance, failStreak, getRoutine, getRun, listRoutines, listRuns, addRun, patchRun, changeScript, markRoutineRan, updateRoutine, type Routine, type Run } from "./routines.ts";
 import { logAction } from "./process-log.ts";
 import { currentRunTags, onTurnEnd, onTurnStart, sendToBot, stopBot } from "./agent.ts";
 import { getBot } from "./bots.ts";
@@ -7,7 +7,8 @@ import { notifyUser, onAlert, type Alert } from "./notify.ts";
 import { describeSchedule, inWindow, withTimeZone } from "./schedule.ts";
 import { clip } from "./util.ts";
 import { shortenInstructions } from "./request-size.ts";
-import { afterAiRun, runScript, scriptFailed, scriptSucceeded, usesScript } from "./routine-scripts.ts";
+import { afterAiRun, checkPending, outageLasted, runScript, safeAlert, scriptFailed, scriptSucceeded, usesScript } from "./routine-scripts.ts";
+import { OUTAGE_WAITS, TemporaryFailure } from "./task-code/failure.ts";
 import { automationTokensToday, check, consentFor, decisionEventSeen, guardsOn, inQuiet, policy, rememberDecisionEvent } from "./proactive/policy.ts";
 import { linkDecision, recordDecision, recordResponse } from "./proactive/decisions.ts";
 import { requestBoundApproval, requestNeed, settle } from "./approvals.ts";
@@ -60,15 +61,18 @@ function promptFor(r: Routine, run: Run, extra = "") {
   return bits.join("\n");
 }
 
-export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: { attempt?: number; scheduledFor?: string; extra?: string } = {}): Run | null {
+export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: { attempt?: number; scheduledFor?: string; extra?: string; again?: boolean; scriptRetry?: number } = {}): Run | null {
   if (!getBot(r.botId)) return null;
+  const bySavedScript = usesScript(r, trigger, opts.again);
+  // An alert's text stays with its run, so a retry still knows what happened.
+  const extra = r.schedule.kind === "alert" && opts.extra ? safeAlert(opts.extra) : undefined;
   // Never the same occurrence twice (retries reuse the key on purpose).
   if (trigger !== "retry" && listRuns(r.id, 200).some((x) => x.key === key && ["queued", "running", "succeeded"].includes(x.status))) return null;
   // Guard rails for automatic starts (features.proactive.codo): consent, daily limit, AI budget, quiet hours.
   if (trigger !== "manual" && !okToStart.delete(key) && guardsOn()) {
     const why = trigger === "alert" ? "An alert matched" : trigger === "retry" ? "Retry / held run" : `Scheduled${opts.scheduledFor ? ` for ${new Date(opts.scheduledFor).toLocaleString()}` : ""}`;
-    const v = check({ source: "routine", name: r.title, why, proposed: `Run the routine "${r.title}"`, kind: "routine-run", usesAi: !usesScript(r, trigger) });
-    const held = { routineId: r.id, botId: r.botId, key, trigger, attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor };
+    const v = check({ source: "routine", name: r.title, why, proposed: `Run the routine "${r.title}"`, kind: "routine-run", usesAi: !bySavedScript });
+    const held = { routineId: r.id, botId: r.botId, key, trigger, revision: r.scriptInfo?.revision, attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor };
     if (v.action === "block") return addRun({ ...held, status: "skipped", error: v.reason });
     if (v.action === "defer") return addRun({ ...held, status: "skipped", error: v.decision.reason, retryAt: v.until.toISOString(), extra: opts.extra });
     if (v.action === "ask") {
@@ -87,8 +91,9 @@ export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: 
   if (busy) {
     return addRun({ routineId: r.id, botId: r.botId, key, trigger, status: "skipped", attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor, error: `Previous run ${busy.id} was still ${busy.status}.` });
   }
-  const bySavedScript = usesScript(r, trigger);
-  const run = addRun({ routineId: r.id, botId: r.botId, key, trigger, status: "queued", attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor, via: bySavedScript ? "script" : "ai" });
+  if (trigger === "alert" && extra && !r.system) changeScript(r.id, (x) => void (x.scriptInfo!.alertText = extra));
+  const run = addRun({ routineId: r.id, botId: r.botId, key, trigger, status: "queued", attempt: opts.attempt ?? 1, scheduledFor: opts.scheduledFor, via: bySavedScript ? "script" : "ai",
+    revision: r.scriptInfo?.revision, ...(extra ? { extra } : {}), ...(opts.scriptRetry ? { scriptRetry: opts.scriptRetry } : {}) });
   active.set(r.id, run.id);
   markRoutineRan(r.id);
   // Timeout: the routine's limit or its hard deadline, whichever comes first.
@@ -111,16 +116,21 @@ export function execute(r: Routine, key: string, trigger: Run["trigger"], opts: 
 /** Occurrences you approved (or that already passed the guard rails): they start without asking again. */
 const okToStart = new Set<string>();
 
-/** Runs the saved script (no AI). If it fails, this same run falls back to the AI once. */
+/**
+ * Runs the saved script (no AI). A service being down is not the script's fault: the same script is tried again a little
+ * later. Only when the script itself is broken does this run fall back to the AI, once.
+ */
 async function runBySavedScript(r: Routine, run: Run, extra?: string) {
   patchRun(run.id, { status: "running", startedAt: new Date().toISOString() });
   try {
-    const text = await runScript(r, undefined, r.schedule.kind === "alert" ? extra : undefined);
+    const text = await runScript(r, undefined, r.schedule.kind === "alert" ? extra : undefined, () => getRun(run.id)?.status === "running", nextTryAt(r, run) === null);
     if (getRun(run.id)?.status !== "running") return; // stopped meanwhile (e.g. timed out)
     scriptSucceeded(r.id);
     finish(run.id, "succeeded", text);
   } catch (e) {
     if (getRun(run.id)?.status !== "running") return;
+    if (e instanceof TemporaryFailure && (tryAgainLater(r, run) || !outageLasted(r.id)))
+      return finish(run.id, "failed", "A website or service it needs wasn't available.", true);
     const note = scriptFailed(r.id, (e as Error).message);
     patchRun(run.id, { via: "ai", note, status: "queued", startedAt: undefined });
     try {
@@ -131,11 +141,26 @@ async function runBySavedScript(r: Routine, run: Run, extra?: string) {
   }
 }
 
+/** When the same saved script may run again after an outage: in 1, 5, then 15 minutes. Null when there are no tries left. */
+function nextTryAt(r: Routine, run: Run): number | null {
+  const wait = OUTAGE_WAITS[run.scriptRetry ?? 0];
+  if (!wait) return null;
+  const at = Date.now() + wait * 60_000;
+  return (deadlineFor(r, new Date(run.queuedAt))?.getTime() ?? Infinity) <= at ? null : at;
+}
+
+function tryAgainLater(r: Routine, run: Run): boolean {
+  const at = nextTryAt(r, run);
+  if (at === null) return false;
+  patchRun(run.id, { retryAt: new Date(at).toISOString(), scriptRetry: (run.scriptRetry ?? 0) + 1, note: "Trying the saved code again soon (no AI)." });
+  return true;
+}
+
 /** Built-in routines can say a "successful" run didn't actually do its job. */
 const validators = new Map<string, (run: Run) => string | null>();
 export const addRunValidator = (system: string, fn: (run: Run) => string | null) => validators.set(system, fn);
 
-function finish(runId: string, status: Run["status"], text: string) {
+function finish(runId: string, status: Run["status"], text: string, outage = false) {
   if (status === "succeeded") {
     const cur = getRun(runId);
     const rt = cur ? getRoutine(cur.routineId) : undefined;
@@ -153,6 +178,7 @@ function finish(runId: string, status: Run["status"], text: string) {
   const r = getRoutine(run.routineId);
   if (!r) return;
   if (run.via === "script" && status === "succeeded" && text.trim()) countSaved("routine");
+  if (outage && run.retryAt) return; // the same code runs again soon, so nothing to report yet
   const fromDecision = run.trigger === "decision" || run.trigger === "context";
   if (["succeeded", "failed", "timed_out"].includes(status)) {
     try {
@@ -165,7 +191,7 @@ function finish(runId: string, status: Run["status"], text: string) {
   if (status === "failed" || status === "timed_out") {
     const retry = r.retry ?? { max: 1, delayMinutes: 5 };
     const late = r.deadline ? (deadlineFor(r, new Date())?.getTime() ?? Infinity) <= Date.now() + retry.delayMinutes * 60_000 : false;
-    if (!fromDecision && run.attempt <= retry.max && !late) {
+    if (!fromDecision && !outage && run.attempt <= retry.max && !late) {
       patchRun(runId, { retryAt: new Date(Date.now() + retry.delayMinutes * 60_000).toISOString() });
     } else {
       const bot = getBot(r.botId);
@@ -393,8 +419,14 @@ export function tick(at = new Date()) {
     if (!run.retryAt || run.retried || new Date(run.retryAt) > at) continue;
     patchRun(run.id, { retried: true });
     const r = getRoutine(run.routineId);
-    if (r?.enabled) execute(r, run.key, "retry", { attempt: run.attempt + 1, scheduledFor: run.scheduledFor, ...(run.extra ? { extra: run.extra } : {}) });
+    if (!r?.enabled) continue;
+    const held = run.status === "skipped"; // quiet hours: it hasn't run yet
+    const again = held || run.via === "script";
+    // The job was changed, or a newer run has already taken over: don't repeat the old one.
+    if (again && (run.revision !== r.scriptInfo?.revision || (!held && listRuns(r.id, 50).some((x) => x.key !== run.key && x.queuedAt > run.queuedAt && x.status !== "skipped" && r.schedule.kind !== "alert")))) continue;
+    execute(r, run.key, "retry", { attempt: run.attempt + 1, scheduledFor: run.scheduledFor, again, scriptRetry: run.scriptRetry, ...(run.extra ? { extra: run.extra } : {}) });
   }
+  void checkPending().catch(() => {});
 }
 
 /** After a restart: runs that were in progress are marked failed (and retried if allowed). */

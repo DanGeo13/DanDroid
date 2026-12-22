@@ -45,7 +45,11 @@ export function replyTop(el: HTMLElement, inner: HTMLElement): number | null {
   return Math.max(0, Math.round(reply.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 8));
 }
 
-export function useFollow(resetKey: string) {
+// Keep a reading position only while away from the latest message. The first
+// message distinguishes a reopened conversation from a fresh one with Main.
+const reading = new Map<string, { first: string; top: number }>();
+
+export function useFollow(resetKey: string, first?: string) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   // Following the newest content. Starts true: opening a chat shows its latest messages.
@@ -65,8 +69,15 @@ export function useFollow(resetKey: string) {
     else el.scrollTop = el.scrollHeight;
   }, []);
 
-  // A different chat starts at its latest message.
-  useEffect(() => toEnd(), [resetKey, toEnd]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !first) return;
+    const saved = reading.get(resetKey);
+    if (saved?.first !== first) return toEnd();
+    following.current = false;
+    el.scrollTop = saved.top;
+    setAway(distanceFromEnd(el) > NEAR_END);
+  }, [resetKey, first, toEnd]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -81,6 +92,10 @@ export function useFollow(resetKey: string) {
       else if (el.scrollTop < lastTop) following.current = false;
       lastTop = el.scrollTop;
       wasNear = near;
+      if (first) {
+        if (near) reading.delete(resetKey);
+        else if (!following.current) reading.set(resetKey, { first, top: lastTop });
+      }
       setAway(!following.current);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
@@ -115,7 +130,7 @@ export function useFollow(resetKey: string) {
       el.removeEventListener("wheel", hold);
       ro?.disconnect();
     };
-  }, [resetKey]);
+  }, [resetKey, first]);
 
   return { scroller, content, away, toEnd };
 }

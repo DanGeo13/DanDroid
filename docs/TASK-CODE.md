@@ -37,12 +37,28 @@ The result is faster, cheaper and the same every time.
 
 | What | When |
 |---|---|
-| Write code for a routine | After the AI has done the routine well **once** (routines repeat by nature, so there's no reason to wait) (`afterAiRun` in `engine/src/routine-scripts.ts`). |
-| Catch up after an update | Once, a few minutes after start-up: every routine the AI has *already* done well gets its code, one at a time (`catchUpScripts`). |
-| Fix broken code | When the code fails, the AI does that run instead. Its next good run rewrites the code (`rewrite`). |
-| Give up on code | After 3 code failures in a row, the routine goes back to the AI for good (`scriptFailed`). |
+| Write code for a routine | After the AI has done the routine well **once** (`afterAiRun` in `engine/src/routine-scripts.ts`). |
+| Try it before trusting it | New code runs once in the sandbox with its notifications, saved state and task suggestions thrown away. A draft that fails gets one repair, and a draft that still fails is never saved. |
+| Catch up | A few minutes after each start-up, any routine the AI has already done well and that still has no code gets its chance (`catchUpScripts`). |
+| A website or service is down | Not the code's fault: no AI and no rewrite. The same code runs again after 1, 5 and 15 minutes. If it still can't, that run is reported as failed and the next one uses the code as usual. Nothing is notified or saved by a try that fails (`tryAgainLater` in `engine/src/scheduler.ts`). |
+| The job is to watch for an outage | Code that handles the outage itself ("The site is down") is believed once every retry agrees. |
+| An address is gone for good | After 3 lost runs over at least 2 days, it is treated as broken code. |
+| Fix broken code | When the code itself fails, the AI does that run instead, and its next good run rewrites the code. |
+| Pause code that keeps failing | After 3 real failures in a row the AI does the routine while DanDroid tries to fix the code: after 1, 3, 7 and 14 days, then once a month. It never gives up for good. The routine shows the next try, and a "Try writing the code again" button. |
+| The AI is offline or at its limit | Doesn't use up a try: DanDroid writes the code later. |
+| Quiet hours, a restart | The held or interrupted run comes back as saved code, not as an AI run. |
+| The job is edited or deleted | A new title or time keeps the code. New instructions, conditions or alert mean its old code, saved state, waiting retries and half-written drafts are dropped. |
 | Routines that react to alerts | Also get code (engine 0.17.86). The code reads the alert with `alert()`. |
-| Never | Built-in routines, routines with a judgement condition, and jobs about new text (summarise, draft, reply, review…) stay on AI (`neverScripted`). |
+| Never | Built-in routines, routines with a judgement condition, jobs about new text (summarise, draft, reply, review…) and routines you set to "Always use AI" (`neverScripted`). |
+
+How DanDroid tells an outage from broken code: only the error from its own helper counts (no connection, a time-out, or
+HTTP 408, 425, 429 or 5xx), never text a script made (`engine/src/task-code/failure.ts`). When unsure, it's broken.
+
+Repeated chat requests ("saved answers", `engine/src/recipes/`) follow the same idea: during an outage the code is tried
+once more after 2 seconds, then the AI answers that one time, and no failure is counted.
+
+`engine/test/repeat.test.mjs` proves this over a simulated 60 days: five jobs, four outages, a page that changes and an AI
+that is down for two days.
 
 ## TypeScript (engine 0.17.87)
 
@@ -149,7 +165,8 @@ Every example is run in the real sandbox by `engine/test/task-code.test.mjs` wit
    once, so Dan still gets the job done.
 3. **The code is rewritten.** The reason is kept (`needsRewrite`), and the next good AI run writes fixed code using
    these rules and examples.
-4. **Three strikes.** After 3 code failures in a row, the routine stays on AI and the routine history says why.
+4. **Three strikes.** After 3 code failures in a row the code is paused, the AI does the routine, and DanDroid tries to
+   write working code again after 1, 3, 7 and 14 days, then once a month.
 5. **Failing routines are flagged once.** When any routine fails 3 times in a row (code or AI), Dan gets ONE "keeps
    failing" notification with the reason. After that the failures are only logged, until a success ends the run of
    failures (`failStreak` in `routines.ts`, `KEEPS_FAILING` in `scheduler.ts`).

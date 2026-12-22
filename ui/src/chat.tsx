@@ -8,7 +8,7 @@ import { Markdown } from "./markdown.tsx";
 import { ResponseActions, toast } from "./actions.tsx";
 import { ReplyCard } from "./reply.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { IconBack, IconCamera, IconClip, IconDown, IconEdit, IconMic, IconPhone, IconPlus, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
+import { IconBack, IconCamera, IconClip, IconDown, IconMic, IconMore, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
 import { fileIcon, fileSize, uploadFile, type Attachment } from "./files.ts";
 
 /** Bot picture: emoji on its colour. `size` in rem so it follows the text-size setting. */
@@ -164,8 +164,8 @@ function FileChip({ a }: { a: Attachment }) {
   );
 }
 
-export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh, busy, voiceOk, remote, initial, openSettings, onCall, openBot, onNewChat }: {
-  bot: Bot; messages: Msg[]; tasks?: Task[]; cards: Card[]; busy: boolean; onBack: () => void; onEdit: () => void; refresh: () => void; voiceOk: boolean;
+export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit, refresh, busy, voiceOk, remote, initial, openSettings, onCall, openBot, onNewChat }: {
+  bot: Bot; messages: Msg[]; tasks?: Task[]; cards: Card[]; busy: boolean; onChats?: () => void; onBack: () => void; onEdit: () => void; refresh: () => void; voiceOk: boolean;
   remote: boolean; initial?: { text?: string; attachments?: Attachment[] }; openSettings?: (tab: string) => void; onCall?: () => void; openBot?: (botId: string, text: string) => void;
   /** Main only: start a fresh chat (the current one goes into Earlier chats). */
   onNewChat?: () => void;
@@ -250,10 +250,16 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
   };
   const [sending, setSending] = useState(false);
   // Keeps the newest reply and the live activity in view unless the person has scrolled up to read (follow.ts).
-  const { scroller, content, away, toEnd } = useFollow(bot.id);
+  const { scroller, content, away, toEnd } = useFollow(bot.id, messages[0]?.id);
   useEffect(() => {
     void api(`bots/${bot.id}/read`, { body: {} }).catch(() => {});
   }, [bot.id, messages.length]);
+
+  // Pressing a button while typing must not close the keyboard first: that brings the bottom bar back, the button
+  // moves under the finger and the tap is lost.
+  const keepTyping = (e: MouseEvent) => {
+    if (document.activeElement?.matches(".composer textarea") && (e.target as Element).closest("button, summary")) e.preventDefault();
+  };
 
   const send = async () => {
     const t = text.trim();
@@ -293,9 +299,13 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
   return (
     <>
       <div class="topbar chat-top">
-        <button class="icon-btn" onClick={onBack} aria-label="Back">
-          <IconBack />
-        </button>
+        {onChats ? (
+          <button class="top-action chats-button" onClick={onChats}>Chats</button>
+        ) : (
+          <button class="icon-btn" onClick={onBack} aria-label="Back">
+            <IconBack />
+          </button>
+        )}
         <Avatar bot={bot} size={2.3} live={busy} />
         <h1 style={{ display: "block" }}>
           {bot.name}
@@ -306,21 +316,27 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
             <IconStop />
           </button>
         ) : null}
-        {canCall && onCall ? (
-          <button class="icon-btn" onClick={onCall} aria-label={`Call ${bot.name}`} title={`Call ${bot.name}`}>
-            <IconPhone />
+        {(canCall || (onChats && !remote)) && onCall ? (
+          <button class="top-action" onClick={onCall} title={`Call ${bot.name}`}>
+            <IconMic /> Speak
           </button>
         ) : null}
-        {onNewChat ? (
-          <button class="icon-btn" onClick={onNewChat} disabled={busy} aria-label="New chat" title="New chat">
-            <IconPlus />
-          </button>
-        ) : null}
-        <button class="icon-btn" onClick={onEdit} aria-label="Bot settings" title="Edit bot">
-          <IconEdit />
-        </button>
+        <details class="chat-actions" onFocusOut={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false;
+        }} onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.currentTarget.open = false;
+            e.currentTarget.querySelector("summary")?.focus();
+          }
+        }}>
+          <summary aria-label="Chat options"><IconMore /></summary>
+          <div onClick={(e) => { e.currentTarget.closest("details")!.open = false; }}>
+            {onNewChat && <button disabled={busy} onClick={onNewChat}>New chat</button>}
+            <button onClick={onEdit}>Edit bot</button>
+          </div>
+        </details>
       </div>
-      <div class="messages" ref={scroller}>
+      <div class="messages" ref={scroller} onMouseDown={keepTyping}>
         <div class="msg-list" ref={content}>
         {messages.length === 0 ? (
           <div class="empty">
@@ -427,7 +443,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
         </div>
       ) : slash !== null && !usable.length ? (
         <div class="slash">
-          <div class="slash-item muted">No skills yet. Add some in Settings → Skills.</div>
+          <div class="slash-item muted">No skills yet. Add some in Yours → Settings → Advanced → Skills.</div>
         </div>
       ) : null}
       {pending.length || uploading ? (
@@ -453,6 +469,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
       ) : null}
       <div
         class="composer"
+        onMouseDown={keepTyping}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -494,7 +511,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
           <IconCamera />
         </button>
         {voiceOk ? (
-          <button class={`send mic ${listening ? "on" : ""}`} aria-label="Talk" title="Talk" onClick={talk} disabled={listening}>
+          <button class={`send mic ${listening ? "on" : ""}`} aria-label="Dictate" title="Dictate" onClick={talk} disabled={listening}>
             <IconMic />
           </button>
         ) : null}

@@ -1,4 +1,5 @@
 import { argsFor, executeTool, listConnections } from "./composio.ts";
+import { temporary } from "./task-code/failure.ts";
 import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { needCalendarChoice } from "./needs.ts";
@@ -62,7 +63,7 @@ function findArray(data: any, keys: string[]): any[] {
   return [];
 }
 
-export async function discoverCalendars(): Promise<CalendarDiscovery> {
+export async function discoverCalendars(strict = false): Promise<CalendarDiscovery> {
   const accounts = (await listConnections()).filter((a: any) => a.toolkit === "googlecalendar" && a.status === "ACTIVE");
   const out: CalendarDiscovery = { calendars: [], problems: [], checkedAt: new Date().toISOString() };
   if (!accounts.length) out.problems.push({ accountId: "", accountAlias: "", error: "No Google Calendar account is connected. Connect one in Settings → Connected apps → Google Calendar." });
@@ -75,6 +76,7 @@ export async function discoverCalendars(): Promise<CalendarDiscovery> {
         out.calendars.push({ accountId: a.id, accountAlias: alias, calendarId: String(c.id), name: String(c.summaryOverride ?? c.summary ?? c.id), accessRole: role, writable: role === "owner" || role === "writer", primary: Boolean(c.primary) });
       }
     } catch (e) {
+      if (strict && temporary(e)) throw e;
       out.problems.push({ accountId: a.id, accountAlias: alias, error: explain((e as Error).message) });
     }
   }
@@ -300,8 +302,8 @@ export async function testWrite(target?: { accountId?: string; calendarId?: stri
  * Whether any of your calendars has a timed event overlapping [from, to]
  * (all-day events like holidays don't count). Throws if none can be read.
  */
-export async function busyBetween(from: Date, to: Date): Promise<{ busy: boolean; event?: string; error?: string }> {
-  const found = lastDiscovery() ?? (await discoverCalendars());
+export async function busyBetween(from: Date, to: Date, strict = false): Promise<{ busy: boolean; event?: string; error?: string }> {
+  const found = strict ? await discoverCalendars(true) : lastDiscovery() ?? (await discoverCalendars());
   if (!found.calendars.length) throw new Error(found.problems[0]?.error ?? "No Google Calendar is connected");
   let readable = 0;
   for (const c of found.calendars.filter((x) => x.accessRole !== "freeBusyReader").slice(0, 10)) {
@@ -321,7 +323,8 @@ export async function busyBetween(from: Date, to: Date): Promise<{ busy: boolean
         if (ev.transparency === "transparent" || ev.status === "cancelled") continue;
         if (new Date(st) < to && (!en || new Date(en) > from)) return { busy: true, event: String(ev.summary ?? "an event") };
       }
-    } catch {
+    } catch (e) {
+      if (strict && temporary(e)) throw e;
       /* one unreadable calendar: keep checking the others */
     }
   }

@@ -2,6 +2,7 @@ import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { clip, id as newId, now } from "./util.ts";
 import { argsFor, executeTool } from "./composio.ts";
+import { getSecret } from "./secrets.ts";
 import { discoverCalendars, getDestination, lastDiscovery, SLUGS, type CalendarInfo } from "./calendar.ts";
 
 /**
@@ -70,6 +71,8 @@ export interface ExpectedDay {
   /** Calendars that couldn't be read completely. */
   unchecked: string[];
   problem?: string;
+  /** No calendar is connected yet, so the fix is to connect one, not to try again. */
+  connect?: boolean;
 }
 
 /** NSW forecast districts used by the Bureau's warnings. */
@@ -290,9 +293,12 @@ export async function expectedDay(day: "today" | "tomorrow", at = new Date()): P
   const result: ExpectedDay = { day, date: ymd(start), stops: [], checkedAt: now(), unchecked: [] };
   let calendars: CalendarInfo[] = [];
   try {
-    const discovery = lastDiscovery() ?? await discoverCalendars();
+    const last = lastDiscovery();
+    const discovery = last?.calendars.length ? last : await discoverCalendars();
     calendars = chosenCalendars(discovery.calendars);
+    if (discovery.problems.some((p) => !p.accountId)) result.connect = true;
   } catch (e) {
+    if (!getSecret("composio")) result.connect = true;
     result.problem = "Google Calendar isn't connected, so DanDroid can't see your plans.";
   }
   if (!calendars.length && !result.problem) result.problem = "No calendar chosen. Connect Google Calendar in Settings → Connected apps.";
