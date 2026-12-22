@@ -59,6 +59,7 @@ async function main() {
   await step("server", () => startServer());
   await step("secrets", () => initSecrets());
   await step("bots", () => ensureDefaultBots());
+  await step("move phone AI", async () => (await import("./migrate-local-ai.ts")).migrateLocalAi());
   // How to say names the voice gets wrong (Settings → Voice).
   const { setPronunciations } = await import("./speech-style.ts");
   setPronunciations(settings().voice.pronunciations);
