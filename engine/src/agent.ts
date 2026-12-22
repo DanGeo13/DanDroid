@@ -39,7 +39,7 @@ import { compactToolResults } from "./savings/tool-compact.ts";
 import { randomBytes } from "node:crypto";
 import { beginChatTurn, catchUp, hasMark, otherChats } from "./shared-context.ts";
 import { coreBlock } from "./memory-layers/core.ts";
-import { localAnswer } from "./intelligence/routines.ts";
+import { runIntent } from "./quick/registry.ts";
 import { countUsage, describeTool, endTask, startTask, step as activityStep, update as activityUpdate, currentTask } from "./activity.ts";
 import { domainForSource, providerClass, type Domain } from "./policy.ts";
 
@@ -504,78 +504,14 @@ function plainCodeRequest(bot: Bot, said: string, prev: Quick | null): Quick | n
 async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   const chat = beginChatTurn(bot.id);
   const started = Date.now();
-  let text: string;
-  if (q.kind === "clock") text = `It's ${localAnswer("clock")}.`;
-  else {
-    const tools = await toolsFor(bot, true);
-    const use = async (name: string, input: Record<string, unknown>) => {
-      if (!tools.some((t) => t.spec.name === name)) throw new Error(`This bot can't use ${name}.`);
-      const r = await runTool(bot, tools, { type: "tool_use", id: newTurnId(), name, input }, signal, chat.add);
-      if (r.type !== "tool_result") throw new Error("no result");
-      return { text: String(r.content ?? ""), isError: Boolean(r.isError) };
-    };
-    if (q.kind === "weather") {
-      const r = await use("weather_forecast", { day: q.day, ...(q.place ? { place: q.place } : {}) });
-      // "Which suburb?" and similar are answers too: plain and quick. Only a broken service goes to the AI, and so does
-      // a guessed place that isn't one ("what about Parramatta?" is; "what about Jordan's?" may not be).
-      if (r.isError && (q.guess || !/suburb|couldn't find|no forecast|day must/i.test(r.text))) throw new Error(r.text);
-      text = r.text.replace(/^ERROR:\s*/, "");
-    } else if (q.kind === "check") {
-      const r = await use(q.tool, {});
-      if (r.isError || !r.text.trim()) throw new Error(r.text || "The check did not return a result.");
-      text = r.text;
-    } else if (q.kind === "routine") {
-      text = await runScriptedRoutine(q, use, signal);
-    } else if (q.kind === "tasks") text = (await use("task_list", {})).text || "Your Tasks list is empty.";
-    else if (q.kind === "add-task") {
-      const r = await use("task_add", { title: q.title });
-      if (r.isError) throw new Error(r.text);
-      text = r.text;
-    } else if (q.kind === "calendar") text = await calendarText(q.day, use);
-    else if (q.kind === "my-day") {
-      // Each part is optional: a bot without calendar or weather still gets the rest.
-      const parts: string[] = [];
-      const tryPart = async (f: () => Promise<string>) => { try { parts.push(await f()); } catch (e) { if (signal.aborted) throw e; } };
-      await tryPart(() => calendarText("today", use));
-      await tryPart(async () => { const r = await use("weather_forecast", { day: "today" }); if (r.isError) throw new Error(r.text); return r.text; });
-      await tryPart(async () => `Tasks:\n${(await use("task_list", {})).text || "Your Tasks list is empty."}`);
-      if (!parts.length) throw new Error("No part of today's summary could be read.");
-      text = parts.join("\n\n");
-    } else if (q.kind === "replies") {
-      const r = await use("reply_desk_list", { status: "pending" });
-      if (r.isError) throw new Error(r.text);
-      const items = JSON.parse(r.text) as { sender?: string; service?: string; subject?: string; preview?: string; text?: string; at?: string }[];
-      text = items.length
-        ? `Waiting for your reply (${items.length}):\n${items.slice(0, 8).map((i) => `- ${i.sender || "Someone"} (${i.service || "message"}): ${safe(i.subject || i.preview || i.text || "", 90)}`).join("\n")}${items.length > 8 ? `\n…and ${items.length - 8} more on the Reply Desk.` : ""}`
-        : "Nothing on the Reply Desk is waiting for a reply.";
-    } else if (q.kind === "missed-calls") {
-      const r = await use("phone_notifications", { since_hours: 24, limit: 200 });
-      if (r.isError) throw new Error(r.text);
-      const calls = (JSON.parse(r.text) as { title: string; text: string; postedAt: string }[]).filter((n) => /missed call/i.test(`${n.title} ${n.text}`));
-      text = calls.length
-        ? `Missed calls in the last 24 hours:\n${calls.slice(0, 10).map((c) => `- ${localParts(new Date(c.postedAt)).hm} ${safe((c.text.match(/missed call from\s+(.+)/i)?.[1] ?? c.title.replace(/missed call/i, "")).trim() || "Unknown caller", 60)}`).join("\n")}`
-        : "No missed calls in the last 24 hours (that the phone showed DanDroid).";
-    } else if (q.kind === "routines") {
-      const r = await use("routine_list", {});
-      if (r.isError) throw new Error(r.text);
-      const list = JSON.parse(r.text) as { title: string; scheduleText: string; enabled: boolean; mode: string; nextRunAt: string | null }[];
-      text = list.length
-        ? `Your routines (${list.length}):\n${list.map((x) => `- ${x.title}: ${x.scheduleText}${x.enabled ? "" : " (paused)"} · ${x.mode === "script" ? "saved code, no AI" : "AI"}`).join("\n")}`
-        : "This bot has no routines yet.";
-    } else if (q.kind === "what-i-did") {
-      const r = await use("what_i_did", { days: 1 });
-      if (r.isError) throw new Error(r.text);
-      text = r.text;
-    } else if (q.kind === "journeys") {
-      const r = await use("journeys_today", {});
-      if (r.isError) throw new Error(r.text);
-      const list = JSON.parse(r.text) as { title: string; start: string; place: string | null; onMyWay: boolean; leaveBy: string | null }[];
-      if (!Array.isArray(list)) throw new Error("Journeys didn't return a list.");
-      text = list.length
-        ? `Today's journeys:\n${list.map((j) => `- ${localParts(new Date(j.start)).hm} ${j.title}${j.place ? ` at ${j.place}` : ""}${j.onMyWay ? " (on your way)" : j.leaveBy ? `: leave by ${localParts(new Date(j.leaveBy)).hm}` : ""}`).join("\n")}${list.some((j) => !j.leaveBy && !j.onMyWay) ? "\n(Ask \"how long to drive there?\" for live traffic.)" : ""}`
-        : "No journeys today.";
-    } else throw new Error("No plain-code answer for this.");
-  }
+  const tools = q.kind === "clock" ? [] : await toolsFor(bot, true);
+  const use = async (name: string, input: Record<string, unknown>) => {
+    if (!tools.some((t) => t.spec.name === name)) throw new Error(`This bot can't use ${name}.`);
+    const r = await runTool(bot, tools, { type: "tool_use", id: newTurnId(), name, input }, signal, chat.add);
+    if (r.type !== "tool_result") throw new Error("no result");
+    return { text: String(r.content ?? ""), isError: Boolean(r.isError) };
+  };
+  const text = await runIntent(q, { use, signal, safe, calendarText, runScriptedRoutine });
   signal.throwIfAborted();
   const m = chat.add(bot.id, { role: "assistant", text, status: "done" });
   emit("message", { botId: bot.id, message: m });
