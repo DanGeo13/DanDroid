@@ -32,7 +32,12 @@ export const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?
 /** The days a calendar question can name (the whole phrase must be one of these). */
 export const CAL_DAY = `(?:today|tonight|tomorrow|(?:this |next )?(?:${WEEKDAYS.join("|")})|(?:the )?\\d{1,2}(?:st|nd|rd|th)?(?: of)?(?: (?:${MONTH}))?|(?:${MONTH}) \\d{1,2}(?:st|nd|rd|th)?|this week|next week|the week|the weekend|this weekend|next weekend|the rest of the week)`;
 /** Requests that set something up or need judgement: never a quick answer. */
-export const NOT_QUICK = /\b(remind|reminder|tell me (?:if|when)|let me know|alert|notify|every|each|whenever|routine|set up|schedule|why|should i|compare|warnings?|email|text|message|send|buy|best|cheap|price|shop|website|poem|story)\b/i;
+const setup = /\b(remind|reminder|tell me (?:if|when)|let me know|alert|notify|every|each|whenever|routine|set up|schedule|send|buy)\b/i;
+const judgement = /\b(why|should i|compare)\b/i;
+const topics = /\b(warnings?|email|text|message|best|cheap|price|shop|website|poem|story)\b/i;
+const contact = /(?:^\s*|\b(?:to|and|please)\s+)(?:email|text|message)\b/i;
+export const NOT_QUICK = new RegExp([setup, judgement, topics].map(r => r.source).join("|"), "i");
+export const NOT_RECIPE = new RegExp([setup, judgement, contact].map(r => r.source).join("|"), "i");
 
 /** Lower case, one space, no end punctuation, no "hey Main," or "please can you" at the start. */
 export const tidy = (text: string) => text.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").trim().replace(/[?.!]+$/, "").replace(/^(?:hey |ok |okay |hi )?(?:main|dandroid)?[, ]*/, "").replace(/^(?:please |can you |could you |tell me )+/, "").trim();

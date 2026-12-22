@@ -1,3 +1,4 @@
+import { deleted } from "./attempts.ts";
 import { scriptProblem } from "../task-code/safety.ts";
 import { collection } from "../store.ts";
 import { scriptState } from "../task-code/state.ts";
@@ -35,6 +36,8 @@ export function update(id: string, patch: Partial<Recipe>) {
 }
 
 export function remove(id: string) {
+  const old = get(id);
+  if (old) deleted(old.match.examples);
   recipes.set(recipes.get().filter((r) => r.id !== id));
   scriptState.update((all) => {
     delete all["recipe:" + id];

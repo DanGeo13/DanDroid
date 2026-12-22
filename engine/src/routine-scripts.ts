@@ -305,7 +305,16 @@ export function usesScript(r: Routine, trigger: Run["trigger"]): boolean {
   return r.mode === "script" && !!r.script && !r.forceAi && !r.scriptInfo?.locked && trigger !== "retry" && trigger !== "decision" && trigger !== "context";
 }
 
-const HELPER_DOCS = `Helpers (type: Helpers; every one returns a Promise: always await it):
+export const RECIPE_RULES = [
+  "Recipes only read data. Never take actions.",
+  "Use slots() for anything that changes.",
+  "Calculate money in whole cents with plain arithmetic. Never use floating point amounts.",
+  "Never include codes, keys, passwords or tokens.",
+  "Write an answer that works aloud and on screen.",
+  "Throw an error if data is missing."
+];
+
+export const HELPER_DOCS = `Helpers (type: Helpers; every one returns a Promise: always await it):
 - fetchText(url) -> page text (GET only, at most 10 a run; throws on a network error or a non-2xx answer)
 - fetchJson(url) -> parsed JSON (GET only)
 - calendarList() -> { calendars, problems }

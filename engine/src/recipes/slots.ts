@@ -1,5 +1,5 @@
 import { calendarDays, NOT_A_PLACE, PLACE } from "../quick-answers.ts";
-import { CAL_DAY, NOT_QUICK } from "../quick/registry.ts";
+import { CAL_DAY, NOT_RECIPE } from "../quick/registry.ts";
 import { JUDGEMENT } from "../task-code/judgement.ts";
 import { localParts } from "../time.ts";
 
@@ -30,7 +30,10 @@ export function parsePlace(text: string) {
   const m = text.match(place);
   if (!m || /\b(in|near|at|around) /i.test(text.slice(0, m.index))) return false;
   const value = m[1].toLowerCase();
-  if (NOT_A_PLACE.test(value) || unsafe.test(value) || NOT_QUICK.test(value) || JUDGEMENT.test(value)) return false;
+  // A definite venue stays literal, never a variable place.
+  if (/^the [a-z]+(?: [a-z]+)?$/.test(value) && !unsafe.test(value) && !NOT_RECIPE.test(value) && !JUDGEMENT.test(value))
+    return null;
+  if (NOT_A_PLACE.test(value) || unsafe.test(value) || NOT_RECIPE.test(value) || JUDGEMENT.test(value)) return false;
   // Arbitrary trailing words could be instructions. Only accept familiar compound forms.
   if (
     value.includes(" ") &&

@@ -1,14 +1,15 @@
+import { localParts } from "../time.ts";
 import { parseDate, parseNumber, parsePlace } from "./slots.ts";
 import type { Recipe, Slots } from "./types.ts";
 
-function parts(input: string) {
+export function parts(input: string, at?: number) {
   const text = input
     .trim()
     .toLowerCase()
     .replace(/’/g, "'")
     .replace(/[?!.]+$/, "")
     .replace(/\s+/g, " ");
-  const date = parseDate(text);
+  const date = parseDate(text, at === undefined ? undefined : localParts(new Date(at)));
   if (date === false) return;
   const rest = date
     ? text
@@ -25,7 +26,7 @@ function parts(input: string) {
 }
 
 type Parts = NonNullable<ReturnType<typeof parts>>;
-function template(p: Parts, recipe: Recipe, slots?: Slots) {
+function template(p: Parts, recipe: Pick<Recipe, "slots">, slots?: Slots) {
   let text = p.text;
   const seen = new Set<string>();
   for (const { name, kind, required } of recipe.slots) {
@@ -69,7 +70,8 @@ export function findRecipe(text: string, recipes: Recipe[], attachments?: readon
       if (!p || (request.text.split(" ").length === 1 && p.text.split(" ").length > 2)) continue;
       if (
         (["date", "place", "number"] as const).some(
-          (kind) => request[kind] && !recipe.slots.some((s) => s.kind === kind) && request[kind].words !== (p[kind] || null)?.words,
+          (kind) =>
+            request[kind] && !recipe.slots.some((s) => s.kind === kind) && request[kind].words !== (p[kind] || null)?.words,
         )
       )
         continue;
@@ -99,4 +101,12 @@ export function findRecipe(text: string, recipes: Recipe[], attachments?: readon
     } else second = Math.max(second, score);
   }
   return top - second <= 0.06 ? null : best;
+}
+
+export function requestTemplate(text: string, at?: number) {
+  const p = parts(text, at);
+  if (p && !text.includes("#"))
+    return template(p, {
+      slots: (["date", "place", "number"] as const).map((kind) => ({ name: kind, kind, required: true })),
+    })?.join(" ");
 }

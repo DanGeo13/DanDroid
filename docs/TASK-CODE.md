@@ -160,3 +160,14 @@ Every example is run in the real sandbox by `engine/test/task-code.test.mjs` wit
   must not send, pay, delete or change anything outside DanDroid. Add a test.
 - **New example:** add it to `EXAMPLES` with a `fits` pattern. Follow the shape: read, check (throw), decide, notify,
   save, return. Add it to the table above. The test runs every example automatically.
+
+## Recipes
+
+After you ask the same bot twice in 30 days, DanDroid can test a shortcut in the background. It saves it only if the facts check out. Requests that need judgement or actions stay with AI. Disable a recipe to stop using and learning it. Deleting it stops learning for 90 days.
+
+- Recipes only read data. Never take actions.
+- Use slots() for anything that changes.
+- Calculate money in whole cents with plain arithmetic. Never use floating point amounts.
+- Never include codes, keys, passwords or tokens.
+- Write an answer that works aloud and on screen.
+- Throw an error if data is missing.

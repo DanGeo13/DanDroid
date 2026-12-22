@@ -19,4 +19,6 @@ export interface Recipe {
   createdAt: string;
   needsRewrite?: string;
   disabled?: boolean;
+  /** Learned recipes never apply held effects. */
+  readOnly?: boolean;
 }

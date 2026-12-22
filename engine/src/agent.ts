@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { escalation, type Answer } from "./routing/validate.ts";
 import { AUTO, markEffortUnsupported, pickModel } from "./model-router.ts";
 import { HUMAN_STYLE } from "./speech-style.ts";
@@ -26,6 +27,7 @@ import { calendarDays, quickFollowUp, quickRequest, routineRequest, type Quick }
 import { safe } from "./quick/safe.ts";
 import { list as listRecipes } from "./recipes/store.ts";
 import { findRecipe } from "./recipes/match.ts";
+import { learnRecipe } from "./recipes/learn.ts";
 import { runRecipe } from "./recipes/run.ts";
 import { mcpTokenFor } from "./mcp-server.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
@@ -410,7 +412,14 @@ async function drain(botId: string) {
             if (ctl.signal.aborted) throw e;
           }
         }
-        if (usual) await runWithBackups(bot, chainFor(resolveProvider(bot)), batch, ctl.signal);
+        if (usual) {
+          const boundary = eligible ? messages(botId, undefined, 1)[0]?.id : undefined;
+          const final = await runWithBackups(bot, chainFor(resolveProvider(bot)), batch, ctl.signal);
+          if (boundary && final && !ctl.signal.aborted && !lastFailed.has(botId)) {
+            const end = messages(botId, undefined, 1)[0]?.id;
+            setImmediate(() => void learnFromChat(bot, batch[0], boundary, end, final).catch(() => {}));
+          }
+        }
       } catch (e) {
         if (ctl.signal.aborted) break;
         // One alert per failed turn: an API turn has already shown its error in the chat.
@@ -458,6 +467,7 @@ function chainFor(primary: ProviderConfig): ProviderConfig[] {
 
 /** What one try with one AI has done so far, shared across the tries of a request. */
 interface Attempt {
+  answer?: Answer;
   acted?: boolean;
   escalated?: boolean;
   apiChat?: ReturnType<typeof beginChatTurn>;
@@ -648,7 +658,7 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
   updateSettings((s) => {
     s.lastProvider[bot.id] = { ...report, failed: report.failed.slice(-5), at: new Date().toISOString() };
   });
-  if (res.ok || signal.aborted) return;
+  if (res.ok || signal.aborted) return st.acted ? undefined : st.answer;
   for (const f of res.failed) void noteFailure(provider(f.provider), f.error).catch(() => {});
   if (!st.quiet) throw res.error;
   // Every AI failed: one plain message, naming who was tried.
@@ -812,7 +822,8 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
     h.push({ role: "assistant", content: turn.blocks });
     const calls = turn.blocks.filter((b) => b.type === "tool_use") as Extract<Block, { type: "tool_use" }>[];
     if (cutOff || !calls.length) {
-      const next = escalation(choice, { text: finalText, stopReason: turn.stopReason, toolResults, toolsOffered: !!req.tools.length }, !!st.acted, signal.aborted || !!st.escalated);
+      st.answer = { text: finalText, stopReason: turn.stopReason, toolResults, toolsOffered: !!req.tools.length };
+      const next = escalation(choice, st.answer, !!st.acted, signal.aborted || !!st.escalated);
       if (next) {
         st.escalated = true;
         showRetry(bot.id, chat.add, next.note);
@@ -985,7 +996,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
   let model = bot.model ?? p.defaultModel;
   let effort: string | undefined;
   let choice: ReturnType<typeof pickModel> = null;
-  let offered: Tool[] = [];
+  const offered = await toolsFor(bot, false, true);
   let acted = !!o.st?.acted;
   let finalText = "";
   const toolResults: Answer["toolResults"] = [];
@@ -993,7 +1004,6 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
     const routineId = currentRunTags(bot.id).map(t => getRun(t)?.routineId).find(Boolean);
     // Scoring must never wait for connected apps to fetch their tool list.
     const request = o.request ?? text;
-    offered = await toolsFor(bot, false, true);
     choice = pickModel(p, request, { ...routingContext(bot, request, o.source, routineId,
       estimateTokens(system + sentPrompt), offered, attachments), ...retry });
     model = choice?.model ?? p.defaultModel;
@@ -1113,7 +1123,9 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       if (streamed) lastReply.set(bot.id, streamed);
     }
   }
-  const next = escalation(choice, { text: streamed || finalText, toolResults, toolsOffered: !!offered.length }, acted, signal.aborted || !!o.st?.escalated);
+  const answer = { text: streamed || finalText, toolResults, toolsOffered: !!offered.length };
+  if (o.st) o.st.answer = answer;
+  const next = escalation(choice, answer, acted, signal.aborted || !!o.st?.escalated);
   if (next) {
     if (o.st) o.st.escalated = true;
     showRetry(bot.id, chat.add, next.note);
@@ -1145,4 +1157,32 @@ export async function isolatedSubscription(subId: "chatgpt", prompt: string, sys
     if (event.kind === "usage" && event.usage) void noteUsage(p, event.usage).catch(() => {});
   }
   return { text: text.trim(), provider: p.id, model: p.defaultModel };
+}
+
+export async function learnFromChat(bot: Bot, item: Queued, boundary: string, end: string, final: Answer, draft = writeDraft) {
+  const rows = messages(bot.id, undefined, Infinity);
+  const start = rows.findIndex(m => m.id === boundary);
+  const index = rows.findIndex(m => m.id === item.msgId);
+  const last = rows.findIndex(m => m.id === end);
+  if (index < 0 || start < index || last <= start) return;
+  const turn = rows.slice(start + 1, last + 1);
+  if (!turn.some(m => m.tool) || final.toolResults.some(t => t.isError)) return;
+  const tools = await toolsFor(bot, true);
+  const cards = turn.flatMap(m => m.role === "tool" && m.tool ? [m.tool] : []);
+  const direct = cards.filter(c => c.name !== gw.GATEWAY_NAME);
+  const unmatched = [...direct];
+  for (const card of cards) {
+    if (card.name !== gw.GATEWAY_NAME) continue;
+    const input = card.input as { action?: string; tool?: string; args?: unknown } | undefined;
+    if (input?.action === "discover") continue;
+    if (input?.action !== "execute" || !input.tool || card.isError || card.status !== "done") return;
+    const name = input.tool, args = input.args ?? {};
+    const duplicate = unmatched.findIndex(c => c.name === name && isDeepStrictEqual(c.input ?? {}, args));
+    if (duplicate >= 0) unmatched.splice(duplicate, 1);
+    else direct.push({ ...card, name, input: args });
+  }
+  const calls = direct.map(c => ({ ...c, mayAct: mayAct(tools, c.name, c.input) }));
+  await learnRecipe({ botId: bot.id, source: item.source, request: item.raw ?? item.text, attachments: item.attachments,
+    answer: final.text, stopReason: final.stopReason, calls, earlier: rows.slice(0, index), at: Date.parse(rows[index].at),
+    failed: turn.some(m => m.status === "error" || m.status === "stopped") }, draft);
 }
