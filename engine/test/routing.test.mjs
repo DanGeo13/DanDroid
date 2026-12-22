@@ -60,6 +60,28 @@ const golden = {
   ],
 };
 
+const heldOut = {
+  quick: ["Who is on duty today?", "Text Lee I'm outside", "What's 15% of 80?", "Where is room 14?", "Schedule piano for Tuesday"],
+  everyday: ["How can I stretch my grocery budget?", "What's the difference between debit and credit?",
+    "Write a welcome for new families", "Is Hobart worth visiting in June?", "My neighbours are noisy"],
+  hard: ["Why does my printer show E12?", "Repair this macro for sorting names", "Review both builders' quotes",
+    "Check the itinerary before I send it", "Draft a formal grant submission"],
+  deep: ["Investigate why enrolments fell and propose changes", "Research solar rebates and recommend a system",
+    "Create a whole-school reading strategy", "Audit our holiday spending", "Plan a semester of drama"],
+};
+
+const fresh = {
+  quick: ["Good morning", "Set an alarm for seven", "What date is it?", "Convert 4 kg to grams", "Is the train on time?"],
+  everyday: ["How do I freeze soup?", "Write a thank you note", "What should I teach tomorrow?",
+    "Explain offset accounts", "Compare ferries and trains"],
+  hard: ["Fix the blank page after the update", "Write a spreadsheet formula", "Compare two insurance quotes",
+    "Prepare a full scholarship application", "Check my transfer before paying"],
+  deep: ["Look into rising costs and suggest savings", "Design a five-year savings plan", "Research the history of Perth",
+    "Weigh up flights and choose one", "Work out why our power bills jumped"],
+};
+
+for (const tier of Object.keys(golden)) golden[tier].push(...fresh[tier]);
+
 const dir = fs.mkdtempSync(os.tmpdir() + "/routing-");
 process.env.MAUSDROID_DATA_DIR = dir;
 fs.writeFileSync(dir + "/smart-models.json", JSON.stringify({
@@ -105,7 +127,7 @@ test("only requests to act get the tool adjustment", () => {
   for (const text of ["Email the parents the excursion note", "Pay the electricity bill", "Delete last week's drafts"]) {
     const result = ask(text, "chat", { tools });
     assert.equal(result.score, ask(text).score + 10);
-    assert.equal(result.tier, "quick");
+    assert.equal(result.tier, "everyday");
   }
   for (const text of ["Draft an email to parents", "Remind me to pay the bill", "Explain how to delete a draft"]) {
     assert.equal(ask(text, "chat", { tools }).score, ask(text).score);
@@ -114,8 +136,8 @@ test("only requests to act get the tool adjustment", () => {
 
 test("voice and popup speed, hints, retries and decisions", () => {
   for (const surface of ["assistant-popup", "voice-call"]) {
-    assert.equal(ask("Write a note", surface).tier, "quick");
-    assert.equal(ask("Debug this script", surface).tier, "everyday");
+    assert.equal(ask("Write a note", surface).tier, "everyday");
+    assert.equal(ask("Debug this script", surface).tier, "hard");
     assert.equal(ask("Think harder and explain fractions", surface).tier, "hard");
     assert.equal(ask("Research rail passes", surface).tier, "hard");
   }
@@ -139,12 +161,56 @@ test("speed hints respect the troubleshooting and research minimum tiers", () =>
   }
 });
 
+test("only simple requests qualify for Quick", () => {
+  for (const text of [...golden.quick, "OK", "Text Sam hello", "Schedule lunch tomorrow",
+    "Turn on the fan", "Where is the library?", "Who is on duty?", "8 + 4", "20% of 60",
+    "Convert 20 AUD to USD", "What's my next event?"]) {
+    assert.equal(ask(text).tier, "quick", text);
+  }
+  for (const text of ["What's the difference between rent and board?", "What should I cook?",
+    "The tap is broken", "Teach me chess", "Explain GST", "Which train is better?",
+    "Is this fair?", "Draft a reply", "Any lunch ideas?", "Can I afford this?",
+    "Remind me to bring all the sports equipment to the oval after school tomorrow"]) {
+    assert.notEqual(ask(text).tier, "quick", text);
+    assert.notEqual(ask(text, "voice-call").tier, "quick", text);
+  }
+  assert.equal(ask("Hi", "chat", { attachments: [{ kind: "image/png" }] }).tier, "everyday");
+});
+
+test("task floors survive voice, low allowance and speed hints", async () => {
+  const provider = { id: "chatgpt", label: "Example" };
+  await noteUsage(provider, { used: 0.95, resetsAt: Date.now() + 60000 });
+  try {
+    const floors = {
+      everyday: ["Where is my app?", "When is the website online?"],
+      hard: ["Fix error E123", "Why is the screen blank after the update?", "Build a website",
+        "Debug my macro", "Investigate missed calls", "Find evidence for homework",
+        "Review several quotes", "Check this before I sign", "Write a formal application"],
+      deep: ["Research fares and recommend a route", "Look into delays and make a plan",
+        "Develop a whole-school strategy", "Plan the next several weeks"],
+    };
+    const tiers = Object.keys(floors);
+    for (const [floor, tasks] of Object.entries(floors)) {
+      for (const text of tasks) {
+        for (const surface of ["chat", "voice-call", "background"]) {
+          for (const prefix of ["", "Quick answer: "]) {
+            const actual = ask(prefix + text, surface).tier;
+            assert.ok(tiers.indexOf(actual) >= tiers.indexOf(floor), text);
+          }
+        }
+      }
+    }
+  } finally {
+    await noteUsage(provider, { used: 0.1 });
+  }
+});
+
 test("only background steps down until reset or a newer report", async () => {
   const p = { id: "chatgpt", label: "Example" };
   await noteUsage(p, { used: 0.9, resetsAt: Date.now() + 60000 });
-  assert.equal(ask("Briefly debug this", "background").tier, "everyday");
+  assert.equal(ask("Briefly debug this", "background").tier, "hard");
   assert.equal(ask("Quick answer: investigate delays", "background").tier, "hard");
-  assert.equal(ask("Debug this script", "background").tier, "everyday");
+  assert.equal(ask("Debug this script", "background").tier, "hard");
   assert.equal(ask("Debug this script").tier, "hard");
   assert.equal(ask("Debug this script", "routine").tier, "hard");
   await noteUsage(p, { used: 0.1 });
@@ -174,14 +240,67 @@ test("migration, slot order, supported efforts and other providers", () => {
 test("prompt, media and tool costs add up at the boundaries", () => {
   const score = extra => ask("Hi", "chat", extra).score;
   assert.equal(score({ requestTokens: 3000 }), 5);
-  assert.equal(score({ requestTokens: 3001 }), 20);
-  assert.equal(score({ requestTokens: 15000 }), 20);
-  assert.equal(score({ requestTokens: 15001 }), 40);
+  assert.equal(score({ requestTokens: 3001 }), 50);
+  assert.equal(score({ requestTokens: 15000 }), 50);
+  assert.equal(score({ requestTokens: 15001 }), 70);
   assert.equal(score({ promptTokens: 60000 }), 5);
-  assert.equal(score({ promptTokens: 60001 }), 15);
+  assert.equal(score({ promptTokens: 60001 }), 5);
   assert.equal(score({ tools: Array(9).fill({ name: "send", acts: true }) }), 5);
   const attached = kind => score({ attachments: [{ kind, bytes: 1024 }] });
   assert.equal(attached("application/pdf") - attached("image/png"), 10);
   assert.equal(attached("audio/wav") - attached("image/png"), 20);
   assert.equal(score({ retries: 10 }), 100);
+});
+test("held-out requests match at least 85% with no two-tier drops", t => {
+  const tiers = Object.keys(golden);
+  const misses = [];
+  let total = 0;
+  for (const [tier, requests] of Object.entries(heldOut)) {
+    for (const text of requests) {
+      total++;
+      const actual = ask(text).tier;
+      if (actual !== tier) misses.push({ text, tier, actual });
+    }
+  }
+  t.diagnostic(`Held out ${total - misses.length}/${total}. Misses ${JSON.stringify(misses)}`);
+  assert.equal(total, 20);
+  assert.ok(misses.length <= total * 0.15);
+  for (const { text, tier, actual } of misses) {
+    assert.ok(tiers.indexOf(tier) - tiers.indexOf(actual) < 2, text);
+  }
+});
+
+test("ages and durations alone do not imply long-range planning", () => {
+  for (const text of ["Explain tides for a 12 year old", "Suggest books for a 10-year-old",
+    "Plan a party for a five-year-old", "How much can I save over three years?"]) {
+    assert.equal(ask(text).tier, "everyday", text);
+  }
+  for (const text of ["Make a two-term plan", "Design a five-year program",
+    "Plan lessons for the next 12 weeks", "Plan savings over six months"]) {
+    assert.equal(ask(text).tier, "deep", text);
+  }
+});
+
+test("short acknowledgements stay Quick", () => {
+  for (const text of ["Thanks, that's perfect", "Great, cheers", "OK got it", "Thank you, that’s helpful"]) {
+    assert.equal(ask(text).tier, "quick", text);
+  }
+  assert.equal(ask("Thanks, suggest a book").tier, "everyday");
+});
+
+test("short rain, calendar and travel facts qualify for Quick", () => {
+  for (const text of ["Is it raining?", "Will it rain in Sydney tomorrow?", "What's on today?",
+    "What is on tomorrow?", "What's on this week?", "What's the date Friday?",
+    "How far is Penrith from Bondi?", "How long to drive to Newcastle?"]) {
+    assert.equal(ask(text).tier, "quick", text);
+  }
+  assert.equal(ask("How long to drive to Newcastle from the centre of Sydney during rush hour?").tier, "everyday");
+});
+
+test("device faults stay at least Hard under speed pressure", () => {
+  for (const text of ["Printer says offline", "Wi-Fi won’t connect", "My phone won't charge",
+    "It keeps saying paper jam", "No internet even though it's connected"]) {
+    assert.equal(ask(text, "voice-call").tier, "hard", text);
+    assert.equal(ask("Quick answer: " + text).tier, "hard", text);
+  }
 });

@@ -46,7 +46,7 @@ test("smart models: routines that worked before think less; a failed repeat step
   assert.equal(broke.effort, "high", "standard steps up to heavy after a failure");
   assert.match(broke.reason, /didn't work/);
   assert.equal(eff(ask, { routineId: "rt_new" }), "medium", "a new routine isn't stepped down");
-  assert.equal(eff("Check the school site", { routineId: "rt_broke" }), "medium", "a quick job that failed steps up one level");
+  assert.equal(eff("What time is it in Tokyo?", { routineId: "rt_broke" }), "medium", "a quick job that failed steps up one level");
 });
 
 test("smart models: ChatGPT uses Dan's models when set; other AIs keep their default", () => {
