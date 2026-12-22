@@ -1,8 +1,8 @@
 # The tool gateway (one tool for the AI)
 
-**What it is.** The AI no longer needs every tool definition in its context. It gets one tool, `dandroid_gateway`, and reaches every tool its bot is allowed to use through it. Code: `engine/src/gateway.ts`. It plugs into the agent in `engine/src/agent.ts` (`gatewayToolFor`, `leanLocalTurn`). Tests: `engine/test/gateway.test.mjs` and `engine/test/local-model.test.mjs`. Benchmark: `node engine/scripts/gateway-bench.mjs`.
+**What it is.** The AI no longer needs every tool definition in its context. It gets one tool, `dandroid_gateway`, and reaches every tool its bot is allowed to use through it. Code: `engine/src/gateway.ts`. It plugs into the agent in `engine/src/agent.ts` (`gatewayToolFor`). Tests: `engine/test/gateway.test.mjs`. Benchmark: `node engine/scripts/gateway-bench.mjs`.
 
-**Why.** Phone-only mode failed with `request (49854 tokens) exceeds the available context size (4096 tokens)`. Tool definitions were a large part of that request. The main bot's 88 built-in tools take about **15,150 tokens**, nearly four times the phone model's whole memory. The gateway takes **338 tokens**.
+**Why.** Sending one tool saves space. In a test with 88 tools, the definitions took about 15,150 tokens. The gateway took 338.
 
 ## How the AI uses it
 
@@ -34,19 +34,16 @@ Example workflow ("find my bills and add missing reminders"):
 - **Time limits.** Each tool call has 2 minutes. A workflow has at most 20 steps.
 - **Never blind replays.** A saved workflow stores each tool's schema fingerprint. If a tool changed, the saved workflow is not used and the AI plans again. Replayed steps still go through approvals and the duplicate check.
 - **Restarts.** Workflow state is saved after every step (`gateway-workflows`). At start-up, a workflow that was running is marked *interrupted*. Its finished steps are kept. A step that was mid-way is **not** re-run, and the AI is told to check it (it may already have happened). Steps that never started run when it's resumed.
-- **Small results.** Fields nobody reads are dropped (etags, page tokens, encoded blobs, empty values). Results longer than about 1,500 characters are shortened. The full copy stays on the phone as `r_…` and the AI can fetch it with `status`. In phone-only mode, each result is also fitted to what's left of the model's memory.
+- **Small results.** Fields nobody reads are dropped (etags, page tokens, encoded blobs, empty values). Results longer than about 1,500 characters are shortened. The full copy stays on the phone as `r_…` and the AI can fetch it with `status`.
 - **A tool name in the wrong place.** Small models sometimes put a tool's name in `action`. A read-only tool then runs as if `execute` was used. A tool that changes things, runs something or asks first is never run this way: the AI is told how to ask for it properly. ("Read-only" means its name has no change word such as add, send, run, start or stop, and it never asks first.)
-- **The internet is allowed.** Phone-only mode keeps the *thinking* on the phone. Tools still use the internet: `web_search`, `web_fetch` and `weather_forecast` (Open-Meteo, free, no key).
-- **No empty answers after tools.** If the phone's AI uses tools and then says nothing, it gets one more try with tools off, asked to answer in plain words. Tool calls it wrote out as text (`<tool_call>…`) are never shown as its answer. Routine runs are left out of the chat history it sees, so their long instructions don't crowd its memory or get acted on by mistake.
 - **No AI router.** Matching, validation, chaining, retries and replays are plain code. The only reasoning comes from the AI that called the gateway.
 
 ## Where it's on
 
 Setting `tool_gateway` (say "set tool gateway to …" in chat, or use `settings_change`):
 
-- `local` (default): the phone's own AI gets the gateway in phone-only mode. Before this change it had no tools at all.
-- `all`: every bot on an API model gets only the gateway instead of its full tool list. This is off by default, so existing bots keep working exactly as before until you choose it.
-- `off`: the phone's AI goes back to no tools.
+- `off` (default) gives API bots their full list of allowed tools.
+- `all` gives API bots the gateway instead.
 
 ChatGPT subscription bots use DanDroid's MCP server as before. They are unchanged.
 
@@ -58,11 +55,7 @@ Run from `engine/` with `node scripts/gateway-bench.mjs`. Main bot, built-in too
 |---|---|---|
 | Tool definitions in every request | 88 tools, ~15,148 tokens | 1 tool, ~338 tokens (−97.8%) |
 | One discovery answer | — | ~215 tokens on average (6 representative queries) |
-| Phone-only request (4,096-token model) | Failed: 49,854 tokens (Dan's error) | Every round fits under 4,096 tokens, including the tool and its results (asserted in `local-model.test.mjs`) |
-| Add a task in phone-only mode | Not possible (no tools) | 3 model rounds: discover → execute → answer. Checked end to end against a simulated phone. |
 | Two independent 150 ms steps | — | Run together in under 290 ms (asserted) |
-
-Not yet measured: real latency and tool-call success rate with Gemma on the phone. Those numbers need runs on the POCO; the automated tests use a scripted model. A 2-billion-parameter model may still choose tools badly at times. The gateway's plain error messages, which list the expected arguments and "did you mean" names, are there to help it recover.
 
 ## One phone for now
 

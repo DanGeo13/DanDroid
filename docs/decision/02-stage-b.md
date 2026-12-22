@@ -1,5 +1,7 @@
 # Decision Intelligence — Stage B: the Decision Engine and model runner
 
+> Since engine 0.17.90 Decision Intelligence no longer uses an on-phone model: plain rules decide first, then ChatGPT (quick). This file is kept as history.
+
 Stage B adds the parts everything else will build on. Nothing in DanDroid acts on a decision yet: the only caller
 is the "Test a decision" box in Settings. Stages C–F connect it to routines, notifications, email, travel and
 finance, always behind the existing policy checks.

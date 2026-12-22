@@ -2,7 +2,6 @@
 # Gets the two native pieces that are too big for git:
 #  - libnode.so (nodejs-mobile 18.20.4, the JavaScript runtime)
 #  - libtsbridge.so (built-in Tailscale, compiled from ./tsbridge)
-#  - libllamaserver.so (the on-phone AI model runner, llama.cpp, built by scripts/build-llama.sh)
 #  - libsherpa-onnx-jni.so + libonnxruntime.so (on-phone speech, sherpa-onnx, by scripts/fetch-sherpa.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,9 +18,6 @@ if [ ! -f "$LIBS/libnode.so" ]; then
 fi
 if [ ! -f "$LIBS/libtsbridge.so" ]; then
   ./tsbridge/build.sh
-fi
-if [ ! -f "$LIBS/libllamaserver.so" ]; then
-  ./scripts/build-llama.sh
 fi
 ./scripts/fetch-sherpa.sh
 echo "native libraries ready"

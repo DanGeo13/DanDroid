@@ -11,7 +11,7 @@ how things work now. Where work stands is in [STATUS.md](STATUS.md).
 - [FROLLO-IMPORT.md](FROLLO-IMPORT.md): Frollo transaction import
 - [GEOFENCE.md](GEOFENCE.md): Place-based (geofence) routines — prepared, not switched on
 - [HOW-TO-RELEASE.md](HOW-TO-RELEASE.md): How to release a DanDroid update
-- [LIVE_ACTIVITY.md](LIVE_ACTIVITY.md): Live activity, who did the work, and Local AI only
+- [LIVE_ACTIVITY.md](LIVE_ACTIVITY.md): Live activity and who did the work
 - [MAIN-AND-HELPERS.md](MAIN-AND-HELPERS.md): Main, helpers, settings by chat, and "What I did"
 - [RELEASING.md](RELEASING.md): Releasing updates
 - [STATUS.md](STATUS.md): Where work stands
@@ -38,9 +38,6 @@ how things work now. Where work stands is in [STATUS.md](STATUS.md).
 - [integrations/usage-ledger.md](integrations/usage-ledger.md): Usage ledger (always on)
 - [integrations/voice-timing.md](integrations/voice-timing.md): Voice timing (Phase 8 step A / 8.7)
 - [integrations/webhook-file-triggers.md](integrations/webhook-file-triggers.md): Webhook and new-file triggers (part of `features.proactive.codo`)
-- [local-first.md](local-first.md): Phone model first
-- [local-model.md](local-model.md): On-phone AI model (Phase 6)
-- [local-specialists.md](local-specialists.md): On-phone specialists
 - [memory/MEMORY.md.schema.md](memory/MEMORY.md.schema.md): MEMORY.md schema
 - [memory/architecture.md](memory/architecture.md): Memory architecture (Phase 3)
 - [voice/local-voice.md](voice/local-voice.md): On-phone voice (Phase 8, steps C and D)

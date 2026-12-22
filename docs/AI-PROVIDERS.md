@@ -8,6 +8,5 @@ The AI providers a bot can use:
   (`model-router.ts`). It keeps its own conversation (session id). Claude Code was removed in 0.17.87: bots and
   settings that used it move to ChatGPT on start-up; don't add it back.
 - **API-key / OpenAI-compatible endpoints** (OpenRouter etc.), in `providers/openai.ts` and `providers/anthropic.ts`.
-- **The on-phone model:** the "local" provider, which calls llama-server at `http://127.0.0.1:8740-8760/v1`.
-  "Phone model first" (`local-first.ts`, off by default since 0.17.86) lets it answer simple messages first. It escalates
-  everything else by replying `ESCALATE`.
+
+The on-phone model was removed in 0.17.90; bots that used it move to ChatGPT with smart model choice on start-up (`engine/src/migrate-local-ai.ts`). Don't add it back.
