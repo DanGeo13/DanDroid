@@ -14,6 +14,7 @@ import { webFetch, webSearch, tailnetFetch } from "./web.ts";
 import { notifyUser } from "../notify.ts";
 import { askQuestion } from "../approvals.ts";
 import { readMemory } from "../memory.ts";
+import * as offers from "../offers.ts";
 import { factsContext, forgetDetail, remember, type Saved } from "../remembered.ts";
 import { feature } from "../features.ts";
 import * as features from "../features.ts";
@@ -398,7 +399,7 @@ export function toolCatalog() {
 /** Every tool a bot may use right now (its switches + connected apps). */
 let extraTools: Tool[] | null = null;
 /** Built-in tools plus the routine tools (built on first use). */
-const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...journeyTools(), ...placeReminderTools(), ...workflowTools(), ...selfTools(), ...goalTools()])];
+const allBuiltins = () => [...builtins, ...(extraTools ??= [...routineTools(), ...calendarTools(), ...briefTools(), ...auditTools(), ...locationTools(), ...callTools(), ...improveTools(), ...shareTools(), ...adminTools(), ...mediaTools(), ...voiceCheckTools(), ...replyDeskTools(), ...offerTools(), ...journeyTools(), ...placeReminderTools(), ...workflowTools(), ...selfTools(), ...goalTools()])];
 
 /** When a routine stops by itself (routine_create / routine_update). */
 const endSchema = {
@@ -1288,6 +1289,47 @@ function voiceCheckTools(): Tool[] {
     },
   ];
 }
+
+// ---------------- Step-by-step offers ----------------
+
+function offerTools(): Tool[] {
+  return [{
+    group: "core",
+    spec: {
+      name: "step_offer",
+      description: "Offer the person a few steps that would deal with something (an email that needs a form and a reply, a plan with several parts). They see one card with what you found and each step, and tap OK on each one; nothing runs until then, and you can't approve for them. create: title, found, checked (what you really looked at), steps. list: offers still waiting. change: rewrite one step they haven't approved (offer_id, step_id, step). skip: leave out one step, or dismiss: the whole offer, only when they ask. Use this instead of asking about each action in turn. For a single action use the normal tool.",
+      inputSchema: obj({
+        action: { type: "string", enum: ["create", "list", "change", "skip", "dismiss"] },
+        title: str("Up to 8 words"), found: str("1 or 2 plain sentences: what you found and why it matters"),
+        checked: { type: "array", items: { type: "string" }, description: "What you already looked at, e.g. 'Your calendar: Friday morning is free'" },
+        steps: { type: "array", items: offerStep }, offer_id: str("For change, skip and dismiss"), step_id: str("For change and skip"), step: offerStep,
+      }, ["action"]),
+    },
+    run: async (c, i) => {
+      const id = String(i.offer_id ?? ""), sid = String(i.step_id ?? "");
+      switch (i.action) {
+        case "create": {
+          const o = offers.createOffer(c.bot.id, i, fromPerson(c.bot.id) ? "your chat" : activity.getTask(activity.currentTask(c.bot.id) ?? "")?.source ?? "a routine");
+          return `The card "${o.title}" (${o.id}) is in this chat and in For you. Nothing has been done yet: each step waits for their tap. Don't repeat the steps; say in a line what you found.`;
+        }
+        case "list": return JSON.stringify(offers.openOffers(), null, 1);
+        case "change": offers.changeStep(id, sid, i.step); return "Changed. It waits for their tap.";
+        case "skip": offers.skipStep(id, sid); return "Skipped.";
+        case "dismiss": offers.dismissOffer(id); return "Dismissed.";
+      }
+      return { text: "action is create, list, change, skip or dismiss.", isError: true };
+    },
+  }];
+}
+const offerStep = {
+  type: "object",
+  description: "reply: reply_id, text (the exact reply, no sign-off). calendar: title, start, minutes, location, notes. todo: title, due, note. ask: text (a job for you to do once they tap). Paying and buying are never steps: make them a todo.",
+  properties: {
+    do: { type: "string", enum: ["reply", "calendar", "todo", "ask"] }, reply_id: str("Reply Desk message id"), text: str("reply / ask"), title: str("calendar / todo"),
+    start: str("Local YYYY-MM-DDTHH:MM"), minutes: { type: "number" }, location: str("Place"), notes: str("Event notes"), due: str("YYYY-MM-DD"), note: str("To-do note"),
+  },
+  required: ["do"],
+};
 
 // ---------------- Reply Desk and Resources ----------------
 

@@ -72,6 +72,7 @@ import { CommitmentInputError, committedAppointments, recheckAppointment, review
 import * as brief from "./brief.ts";
 import * as audio from "./audio-overview.ts";
 import * as rd from "./reply-desk.ts";
+import { approveStep, dismissOffer, getOffer, openOffers, skipStep } from "./offers.ts";
 import * as res from "./resources.ts";
 import * as payday from "./payday.ts";
 import * as frollo from "./frollo-import.ts";
@@ -273,10 +274,24 @@ route("GET", "/api/for-you", () => json({
     // With nothing urgent, show a few open tasks without counting them as needing him.
     return { count: g.needsYou, items: (items.length ? items : g.canWait).slice(0, 3).map(({ id, title }) => ({ id, title })) };
   }),
+  offers: section(() => openOffers()),
   headsUp: section(() => headsUps()),
   briefs: section(() => brief.listBriefings().map(({ id, date }) => ({ id, date }))),
   work: section(() => ongoing().map(({ id, title, status, needsYou, nextCheckAt }) => ({ id, title, status, needsYou, nextCheckAt }))),
 }));
+// Step-by-step offers: he approves or skips one step at a time. Bots have no way to approve.
+const offerCall = async (fn: () => unknown, oid: string) => {
+  try { await fn(); } catch (e) { throw new HttpError(409, errorText(e)); }
+  return json(getOffer(oid));
+};
+route("GET", "/api/offers/:id", (_r, [id]) => {
+  const o = getOffer(id);
+  if (!o) throw new HttpError(404, "That offer is no longer there.");
+  return json(o);
+});
+route("POST", "/api/offers/:id/dismiss", (_r, [id]) => offerCall(() => dismissOffer(id), id));
+route("POST", "/api/offers/:id/steps/:sid/approve", (req, [id, sid]) => offerCall(() => approveStep(id, sid, req.body ?? {}), id));
+route("POST", "/api/offers/:id/steps/:sid/skip", (_r, [id, sid]) => offerCall(() => skipStep(id, sid), id));
 const safeAnswerText = (s: string) => secret(s) ? "[hidden]" : s;
 route("GET", "/api/learned", () => json(learned.list().map(r => {
   const state = r.disabled ? "off" : r.stats.failsInARow >= 3 ? "resting" : "on";

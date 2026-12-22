@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { CardView } from "./chat.tsx";
 import type { Bot, Card } from "./types.ts";
+import { OfferCard, type Offer } from "./offers.tsx";
 import { IconCheck } from "./icons.tsx";
 import { ScreenHeader } from "./nav/header.tsx";
 import { feature, forYouItems, parseLink, type Feature, type NavContext, type Route } from "./nav/registry.ts";
@@ -12,6 +13,7 @@ type Head = { id: string; title: string; detail: string; why: string; remembered
 type Feed = {
   replies: Preview<{ id: string; sender: string; app: string; text: string }> | null;
   tasks: Preview<{ id: string; title: string }> | null;
+  offers: Offer[] | null;
   headsUp: Head[] | null;
   work: { id: string; title: string; status: string; needsYou: boolean; nextCheckAt?: string }[] | null;
   briefs: { id: string; date: string }[] | null;
@@ -96,7 +98,7 @@ export function ForYou({ ctx, cards, bots, open, go, refresh, onCounts }: {
   open: (f: Feature) => void; go: Go; refresh: Retry; onCounts: (replies: number, tasks: number) => void;
 }) {
   const { data, error, retry } = useRoute<Feed>("for-you");
-  const { replies, tasks, headsUp: heads, work, briefs } = data ?? {};
+  const { replies, tasks, offers, headsUp: heads, work, briefs } = data ?? {};
   const [allHeads, setAllHeads] = useState(false);
   const [cardError, setCardError] = useState(false);
   const cached = useRef(data);
@@ -132,6 +134,11 @@ export function ForYou({ ctx, cards, bots, open, go, refresh, onCounts }: {
         </div>)}
       </section>}
       {error ? <Problem name="your updates" retry={retry} /> : !data && <p role="status">Loading updates…</p>}
+      {offers === null && <Problem name="suggested steps" retry={retry} />}
+      {!!offers?.length && <section>
+        <h2>Suggested steps</h2>
+        {offers.map((o) => <OfferCard key={o.id} offer={o} changed={retry} />)}
+      </section>}
       {replies === null && <Problem name="messages" retry={retry} />}
       {!!replies?.count && <section>
         <h2>Messages to reply to</h2>
@@ -148,7 +155,7 @@ export function ForYou({ ctx, cards, bots, open, go, refresh, onCounts }: {
         {heads.slice(0, allHeads ? undefined : 3).map((h) => <HeadCard key={h.id} head={h} go={go} done={retry} />)}
         {heads.length > 3 && !allHeads && <button onClick={() => setAllHeads(true)}>{`Show ${heads.length - 3} more`}</button>}
       </section>}
-      {!cards.length && replies?.count === 0 && tasks?.count === 0 && heads?.length === 0 && !error &&
+      {!cards.length && replies?.count === 0 && tasks?.count === 0 && heads?.length === 0 && offers?.length === 0 && !error &&
         <p role="status">Nothing needs you right now.</p>}
       <Day go={go} briefs={briefs} retry={retry} />
       {!tasks?.count && todo}

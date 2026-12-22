@@ -68,6 +68,8 @@ export interface ChatMessage {
   card?: { kind: "reply"; id: string };
   /** This line says "I'll remember: …" about a saved detail (remembered.ts), with Undo. */
   remembered?: { id: string; undone?: true };
+  /** This line is a step-by-step offer (offers.ts), shown as its card. */
+  offer?: { id: string };
   /** Decision model suggestion on your own message (switch decisions.conversations): save as a loose end / memory. */
   noted?: { kind: "loose-end" | "remember"; status: "suggested" | "saved" | "dismissed" };
 }
