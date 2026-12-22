@@ -14,7 +14,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -213,10 +212,17 @@ class Voice(private val ctx: Context) {
     @Volatile private var preferredSet = false
     @Volatile private var dropLanguage = false
 
+    /** Every guess behind the last words heard, for the engine to choose from. */
+    @Volatile var lastGuesses: SpeechHints.Guesses = SpeechHints.none
+        private set
+
     /** Starts listening (must be called on the main thread). */
-    fun listen(l: Listener, silenceMs: Long = 0, service: android.content.ComponentName? = if (preferredSet) preferred else null) {
+    fun listen(l: Listener, silenceMs: Long = 0, service: android.content.ComponentName? = if (preferredSet) preferred else null, plain: Boolean = false) {
         recognizer?.destroy()
         recognizer = null
+        lastGuesses = SpeechHints.none
+        val serviceName = service?.flattenToShortString() ?: "default"
+        val hinted = !plain && SpeechHints.allowed(serviceName)
         if (!available()) return l.onError("Speech recognition isn't available on this phone. Install or enable Google's speech services.")
         if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             return l.onError("DanDroid needs microphone permission (Settings → Voice & assistant → Microphone).", SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
@@ -238,9 +244,16 @@ class Voice(private val ctx: Context) {
             }
             override fun onResults(results: Bundle?) {
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                lastGuesses = SpeechHints.from(results)
+                if (plain) SpeechHints.refuse(serviceName) // it works, but only without the hints
                 if (text.isBlank()) l.onError("I didn't catch that.", SpeechRecognizer.ERROR_NO_MATCH) else l.onFinal(text)
             }
             override fun onError(error: Int) {
+                // An older speech service may reject the hints: ask the same one again, once, without them.
+                if (hinted && error == SpeechRecognizer.ERROR_CLIENT && recognizer === r) {
+                    main.postDelayed({ if (recognizer === r) listen(l, silenceMs, service, plain = true) }, 150)
+                    return
+                }
                 l.onError(
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "I didn't catch that."
@@ -259,7 +272,8 @@ class Voice(private val ctx: Context) {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
-        if (!dropLanguage) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        SpeechHints.add(intent, plain = !hinted)
+        if (!dropLanguage) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, SpeechHints.language())
         if (silenceMs > 0) {
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMs)
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMs)
@@ -347,6 +361,8 @@ class Voice(private val ctx: Context) {
         var text: String? = null
         var err: String? = null
         var code = -1
+        val hinted = SpeechHints.allowed(ON_DEVICE)
+        lastGuesses = SpeechHints.none
         main.post {
             recognizer?.destroy()
             val r = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) }.getOrElse { e -> err = "On-device recognition couldn't start: ${e.message}"; latch.countDown(); return@post }
@@ -361,10 +377,15 @@ class Voice(private val ctx: Context) {
                 override fun onPartialResults(p: Bundle?) { p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(partial) }
                 override fun onResults(results: Bundle?) {
                     text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    lastGuesses = SpeechHints.from(results)
                     if (text.isNullOrBlank()) code = SpeechRecognizer.ERROR_NO_MATCH
                     latch.countDown()
                 }
-                override fun onError(error: Int) { code = error; err = "On-device listening failed (code $error)."; latch.countDown() }
+                override fun onError(error: Int) {
+                    // The sound has been used up, so this try is lost; the next one goes without the hints.
+                    if (hinted && error == SpeechRecognizer.ERROR_CLIENT) SpeechHints.refuse(ON_DEVICE)
+                    code = error; err = "On-device listening failed (code $error)."; latch.countDown()
+                }
             })
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -375,7 +396,8 @@ class Voice(private val ctx: Context) {
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16_000)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, SpeechHints.language())
+            SpeechHints.add(intent, plain = !hinted)
             if (silenceMs > 0) {
                 intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMs)
                 intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMs)

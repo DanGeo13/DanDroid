@@ -1,5 +1,7 @@
 # Voice — current state (Phase 8 pre-work)
 
+> Dictation changed in engine 0.17.98: see [dictation.md](dictation.md).
+
 Checked against `main` after Phase 4 (PR #80), before any Phase 8 code. File references are to that commit.
 
 **Result: the baseline in the Phase 8 plan (§0) does not match DanDroid.** Checks 2 and 4 match in part. Checks 1, 3 and 5 differ in ways that change what 8.1, 8.2, 8.4 and 8.6 should do. As the plan instructs, work stops here until the plan is re-based.

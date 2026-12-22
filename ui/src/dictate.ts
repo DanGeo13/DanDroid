@@ -1,17 +1,32 @@
 import { api } from "./api.ts";
 
+/** What was meant, from what the phone heard (engine/src/dictation: plain code, no AI). If that can't be reached: as heard. */
+const tidied = (heard: { text: string; guesses?: string[]; scores?: number[] | null }) =>
+  heard.text.trim()
+    ? api<{ text: string }>("dictation/tidy", { body: heard }).then((r) => r.text, () => heard.text)
+    : Promise.resolve("");
+
+/** Tells the phone which names and words you use, so it listens for them. An older app can't take them; never waits long. */
+async function sendHints(shell: any) {
+  if (!shell?.setDictationWords) return;
+  const list = api<{ hints: string[] }>("dictation/words").then((r) => shell.setDictationWords(JSON.stringify(r.hints)));
+  await Promise.race([list, new Promise((resolve) => setTimeout(resolve, 700))]).catch(() => {});
+}
+
 /**
  * Speech to text. In the app: Google's speech pop-up on the visible screen
  * (the most reliable way); otherwise the phone's background listener.
  */
-export function dictate(): Promise<string> {
+export async function dictate(): Promise<string> {
   const shell = (window as any).MausDroidShell;
   if (shell?.dictate) {
+    await sendHints(shell);
     return new Promise((resolve, reject) => {
-      (window as any).mausdroidDictation = (text: string | null, error: string | null) => {
+      // An older app gives only the first two.
+      (window as any).mausdroidDictation = (text: string | null, error: string | null, guesses?: string[], scores?: number[] | null) => {
         delete (window as any).mausdroidDictation;
         if (error) reject(new Error(error));
-        else resolve(text ?? "");
+        else void tidied({ text: text ?? "", guesses, scores }).then(resolve);
       };
       if (!shell.dictate()) {
         delete (window as any).mausdroidDictation;
@@ -51,9 +66,11 @@ export function startInstructionRecording(report: (state: InstructionRecordingSt
   const receive = (receivedId: string, state: InstructionRecordingState, value: string | null) => {
     if (receivedId !== id) return;
     if (state !== "recording" && state !== "processing") clear();
-    report(state, value);
+    if (state === "done" && value) void tidied({ text: value }).then((text) => report(state, text));
+    else report(state, value);
   };
   phone.mausdroidInstructionDictation = receive;
+  void sendHints(shell); // used when the recording is turned into words, after you finish talking
   try {
     shell.startInstructionDictation(id);
   } catch (e) {

@@ -4,6 +4,7 @@ import { lazyScreen } from "./lazy.tsx";
 import { groupFeatures, shown } from "./feature-groups.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { fileSize } from "./files.ts";
+import { WordsIUse } from "./words.tsx";
 import { api } from "./api.ts";
 import type { Bot, Provider } from "./types.ts";
 import { IconBack, IconRing, IconSpark } from "./icons.tsx";
@@ -2013,6 +2014,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
         </label>
         <p class="help">The assistant bot uses its own AI (e.g. your ChatGPT sign-in), skills and connected apps. Say “use the … skill” to pick a skill.</p>
       </div>
+      <WordsIUse />
       <CallSettings />
       <OnPhoneVoice s={s} reloadSettings={reload} />
       <div class="section">

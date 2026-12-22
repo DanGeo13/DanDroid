@@ -1,4 +1,5 @@
 import { enqueueSpeech } from "./speech-queue.ts";
+import { hints, understand } from "./dictation/words.ts";
 import { bridge } from "./bridge.ts";
 import { listenWithRetry, type ListenAttempt } from "./listen-retry.ts";
 import { emit, subscribe } from "./events.ts";
@@ -539,7 +540,7 @@ export function sentenceStart(phrases: { seq: number; text: string }[], seq: num
   return phrases[i].seq;
 }
 
-type Heard = { text?: string; missed?: boolean; error?: string; nods?: number; code?: number; message?: string };
+type Heard = { text?: string; guesses?: string[]; scores?: number[]; missed?: boolean; error?: string; nods?: number; code?: number; message?: string };
 /**
  * One listen: after an interruption, on-device with a pre-roll so the first word is kept. A recoverable
  * failure (codes 8, 11, 13 or a timeout) is retried twice with a short wait, then the phone's other
@@ -549,6 +550,7 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
   const silenceMs = opts.silenceMs ?? silenceFor(speechPrefs().beat);
   const timeoutSec = opts.timeoutSec ?? 30;
   const wait = (timeoutSec + 10) * 1000;
+  const words = hints();
   const options: { name: string; run: () => Promise<Heard> }[] = [];
   // DanDroid's own on-phone recognizer (Settings → Voice → On-phone voice) goes first when chosen. In a call it is
   // fed from the call's open microphone, pre-roll included: switching to a second microphone after your voice was
@@ -557,12 +559,12 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
   if (settings().voice.listenEngine === "local" && l.local) {
     options.push({
       name: "DanDroid on-phone recognizer",
-      run: () => bridge<Heard>("/voice/listen-local", { engine: "moonshine", prerollMs: Math.max(opts.preroll || 0, 500), silenceMs, timeoutSec }, wait).catch((e) => ({ error: (e as Error).message }) as Heard),
+      run: () => bridge<Heard>("/voice/listen-local", { engine: "moonshine", prerollMs: Math.max(opts.preroll || 0, 500), silenceMs, timeoutSec, words }, wait).catch((e) => ({ error: (e as Error).message }) as Heard),
     });
   } else if (settings().voice.listenEngine === "local") {
     options.push({
       name: "DanDroid on-phone recognizer",
-      run: () => bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "", listenEngine: "local" }, wait).catch((e) => ({ text: "", missed: false, error: (e as Error).message })),
+      run: () => bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "", listenEngine: "local", words }, wait).catch((e) => ({ text: "", missed: false, error: (e as Error).message })),
     });
   }
   // On-device recognition from DanDroid's own microphone whenever the phone has it: it doesn't depend on
@@ -572,7 +574,7 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
       name: "on-device",
       run: async () => {
         const nod = speechPrefs().natural && allowListenSound(true) ? { backchannel: true, ...voiceParams() } : {};
-        const r = await bridge<Heard>("/voice/listen-local", { prerollMs: opts.preroll || 300, silenceMs, timeoutSec, ...nod }, wait).catch((e) => ({ error: (e as Error).message }) as Heard);
+        const r = await bridge<Heard>("/voice/listen-local", { prerollMs: opts.preroll || 300, silenceMs, timeoutSec, words, ...nod }, wait).catch((e) => ({ error: (e as Error).message }) as Heard);
         if (r.nods) lastListenSoundAt = Date.now(); // the phone nodded while you talked: that counts
         return r;
       },
@@ -580,7 +582,7 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
   }
   options.push({
     name: "phone speech service",
-    run: () => bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "" }, wait).catch((e) => ({ text: "", missed: false, error: (e as Error).message })),
+    run: () => bridge<Heard>("/voice/listen", { soft: true, silenceMs, timeoutSec, service: settings().voice.recognizer ?? "", words }, wait).catch((e) => ({ text: "", missed: false, error: (e as Error).message })),
   });
   const res = await listenWithRetry(options, { stop: () => l.active === false });
   const okAttempt = [...res.attempts].reverse().find((a) => a.status === "ok");
@@ -589,7 +591,9 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
     l.listenLog.push(...res.attempts);
     if (l.listenLog.length > 30) l.listenLog.splice(0, l.listenLog.length - 30);
   }
-  return res.message ? { ...res.reply, message: res.message } : res.reply;
+  // The likeliest guess, without the ums, and your own names spelled right (plain code, no AI).
+  const reply = res.reply.text ? { ...res.reply, text: understand(res.reply) } : res.reply;
+  return res.message ? { ...reply, message: res.message } : reply;
 }
 
 /**

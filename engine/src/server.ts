@@ -60,6 +60,7 @@ import { runRoutineNow } from "./scheduler.ts";
 import { describeSchedule, nextOccurrence, validateSchedule } from "./schedule.ts";
 import * as subs from "./subscriptions.ts";
 import * as voice from "./voice.ts";
+import * as dictation from "./dictation/words.ts";
 import * as files from "./files.ts";
 import * as calendar from "./calendar.ts";
 import { CalendarPlanningError, checkCalendarPlan } from "./calendar-planning.ts";
@@ -646,10 +647,25 @@ route("PUT", "/api/settings/voice", (req) => {
 });
 route("POST", "/api/voice/listen", async (req) => {
   // Busy / disconnected / timed-out listens are retried twice; if it still fails, one plain message.
-  const run = () => bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "", listenEngine: settings().voice.listenEngine ?? "phone" }, 60_000).catch((e) => ({ text: "", error: errorText(e) }));
+  const run = () => bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "", listenEngine: settings().voice.listenEngine ?? "phone", words: dictation.hints() }, 60_000).catch((e) => ({ text: "", error: errorText(e) }));
   const res = await (await import("./listen-retry.ts")).listenWithRetry([{ name: "phone speech service", run }]);
-  return json(res.message ? { ...res.reply, error: res.message } : res.reply);
+  const reply = res.reply as typeof res.reply & dictation.HeardWords;
+  return json({ ...reply, ...(reply.text ? { text: dictation.understand(reply) } : {}), ...(res.message ? { error: res.message } : {}) });
 });
+// Dictation: "Words I use", and turning what the phone heard into what was meant (plain code, no AI).
+route("GET", "/api/dictation/words", () => json({ words: dictation.listWords(), hints: dictation.hints(), suggestions: dictation.suggestions(), max: dictation.MAX_WORDS }));
+route("POST", "/api/dictation/words", (req) => {
+  try {
+    return json(dictation.putWord(req.body ?? {}));
+  } catch (e) {
+    if (e instanceof dictation.WordError) throw new HttpError(400, e.message);
+    throw e;
+  }
+});
+route("DELETE", "/api/dictation/words/:word", (_r, [word]) => (dictation.removeWord(decodeURIComponent(word)), json({ ok: true })));
+route("POST", "/api/dictation/tidy", (req) => json({ text: dictation.understand(req.body ?? {}) }));
+route("POST", "/api/dictation/compare", (req) => json({ offer: dictation.fixedWord(String(req.body?.before ?? "").slice(0, 10_000), String(req.body?.after ?? "").slice(0, 10_000)) }));
+route("POST", "/api/dictation/decline", (req) => (dictation.decline(String(req.body?.word ?? "").slice(0, 60)), json({ ok: true })));
 route("GET", "/api/voice/recognizers", async () => json(await bridge("/voice/recognizers", {})));
 route("GET", "/api/voice/engines", async () => json(await bridge("/voice/engines", {})));
 route("POST", "/api/voice/voices", async (req) => json(await bridge("/voice/voices", { engine: String(req.body?.engine ?? "") }, 20_000)));
@@ -952,9 +968,9 @@ route("GET", "/api/voice/state", async () => json(bridgeAvailable() ? await brid
 route("POST", "/api/bots/:id/voice", (req, [id]) => json(voice.sendByVoice(id, String(req.body?.text ?? ""))));
 route("GET", "/api/assistant", () => {
   const b = voice.assistantBot();
-  return json({ botId: b?.id ?? null, botName: b?.name ?? null, emoji: b?.emoji ?? null, color: b?.color ?? null, speak: settings().assistant.speak, recognizer: settings().voice.recognizer ?? "" });
+  return json({ botId: b?.id ?? null, botName: b?.name ?? null, emoji: b?.emoji ?? null, color: b?.color ?? null, speak: settings().assistant.speak, recognizer: settings().voice.recognizer ?? "", words: dictation.hints() });
 });
-route("POST", "/api/assistant/ask", async (req) => json(await voice.askAssistant(String(req.body?.text ?? ""), attachmentsFrom(req.body?.attachments), req.body?.screen)));
+route("POST", "/api/assistant/ask", async (req) => json(await voice.askAssistant(dictation.understand(req.body ?? {}), attachmentsFrom(req.body?.attachments), req.body?.screen)));
 
 // Calendars (Google Calendar through Composio, all connected accounts)
 route("GET", "/api/calendars", async (req) => json({ destination: calendar.getDestination(), ...(req.query.get("refresh") === "0" && calendar.lastDiscovery() ? calendar.lastDiscovery()! : await calendar.discoverCalendars()) }));

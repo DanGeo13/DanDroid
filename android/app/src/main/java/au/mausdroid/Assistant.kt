@@ -327,6 +327,7 @@ class AssistPanel(private val ctx: Context, private val close: () -> Unit) {
                 val a = engine("/api/assistant", null, 5000)
                 botId = a.optString("botId").ifBlank { null }
                 speak = a.optBoolean("speak", true)
+                SpeechHints.setWords(a.optJSONArray("words"))
                 // The speech service chosen in Settings (else Google's first).
                 voice.chosen = a.optString("recognizer").takeIf { it.isNotBlank() }?.let { android.content.ComponentName.unflattenFromString(it) }
                 ui { title.text = "${a.optString("emoji")} ${a.optString("botName", "DanDroid")}"; listen() }
@@ -349,7 +350,7 @@ class AssistPanel(private val ctx: Context, private val close: () -> Unit) {
             override fun onFinal(text: String) {
                 heard.text = "“$text”"
                 mic.text = "🎤  Talk"
-                ask(text)
+                ask(text, voice.lastGuesses)
             }
             override fun onError(message: String, code: Int) {
                 statusLine.text = message
@@ -358,11 +359,11 @@ class AssistPanel(private val ctx: Context, private val close: () -> Unit) {
         })
     }
 
-    private fun ask(text: String) {
+    private fun ask(text: String, guesses: SpeechHints.Guesses = SpeechHints.none) {
         statusLine.text = "Thinking…"
         Thread {
             try {
-                val body = JSONObject().put("text", text)
+                val body = guesses.addTo(JSONObject().put("text", text))
                 val ids = org.json.JSONArray()
                 files.forEach { ids.put(it.optString("id")) }
                 if (includeScreen) {

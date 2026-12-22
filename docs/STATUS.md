@@ -56,7 +56,12 @@ it describes.
     breaks is rewritten and never given up on, and a restart or quiet hours no longer turn a run into an AI run. In a
     simulated 60 days, 253 successful runs needed 13 AI answers (`engine/test/repeat.test.mjs`). Rules:
     [TASK-CODE.md](TASK-CODE.md). Desktop tests: 658 run, 655 pass, 3 skipped. Not tested on the phone.
-  - In progress: more accurate dictation (branch `dictation`; the phone part needs a new app), then the other parts.
+  - **More accurate dictation** (branch `dictation`, engine 0.17.98, app 0.19.10): "Words I use" in Settings → Voice &
+    assistant, the best of the phone's guesses, no ums, spoken corrections ("3 pm, no sorry, 4 pm"), and chat dictation
+    goes into the message box to check before sending. Plain code, no AI ([voice/dictation.md](voice/dictation.md)). The
+    phone half (Australian English, hints, several guesses) needs a new app, so it waits for Dan's "Release". Its Kotlin was
+    type-checked, not built or run. Desktop tests: 665 run, 662 pass, 3 skipped. Not tested on the phone.
+  - Next: the other parts, starting with the password and secret check.
 
 ## Merged since 7 Dec 2026
 

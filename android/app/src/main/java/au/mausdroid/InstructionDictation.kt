@@ -16,7 +16,6 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.Locale
 
 /** Captures first, then feeds the complete recording to the phone's offline recognizer. */
 class InstructionDictation(
@@ -153,6 +152,8 @@ class InstructionDictation(
                     completeText(current, null)
                     return
                 }
+                // The speech service may not take the hints: the next try goes without them.
+                if (error == SpeechRecognizer.ERROR_CLIENT) SpeechHints.refuse(ON_DEVICE)
                 val message = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                         "No speech was recognised. Please try again."
@@ -165,13 +166,14 @@ class InstructionDictation(
         })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, SpeechHints.language())
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, input)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE)
             .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+        SpeechHints.add(intent, plain = !SpeechHints.allowed(ON_DEVICE))
         val started = runCatching { recognizer.startListening(intent) }
         if (started.isFailure) {
             runCatching { output.close() }

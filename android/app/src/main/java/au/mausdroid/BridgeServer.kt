@@ -106,6 +106,7 @@ class BridgeServer(
                 "/voice/listen" -> {
                     // The microphone can only be used by one listener: stop the interruption watcher first.
                     watch.stop()
+                    SpeechHints.setWords(body.optJSONArray("words"))
                     if (body.has("service")) voice.chosen = body.optString("service").takeIf { it.isNotBlank() }?.let { android.content.ComponentName.unflattenFromString(it) }
                     // DanDroid's own on-phone recognizer when chosen; any problem (not "didn't hear anything") falls back to the phone's.
                     var fellBack: String? = null
@@ -119,7 +120,7 @@ class BridgeServer(
                     val (text, error, code) = heard ?: voice.listenBlocking(body.optLong("timeoutSec", 45), body.optLong("silenceMs", 0))
                     val missed = code == android.speech.SpeechRecognizer.ERROR_NO_MATCH || code == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                     when {
-                        text != null -> ok(JSONObject().put("text", text).put("by", if (heard != null) "local" else "phone").apply { fellBack?.let { put("fallback", it) } })
+                        text != null -> ok(JSONObject().put("text", text).put("by", if (heard != null) "local" else "phone").apply { if (heard == null) voice.lastGuesses.addTo(this); fellBack?.let { put("fallback", it) } })
                         missed -> ok(JSONObject().put("text", "").put("missed", true).apply { fellBack?.let { put("fallback", it) } })
                         body.optBoolean("soft") -> ok(JSONObject().put("text", "").put("error", error ?: "No speech").put("code", code))
                         else -> err(Response.Status.BAD_REQUEST, error ?: "No speech")
@@ -182,6 +183,7 @@ class BridgeServer(
                 "/voice/local-available" -> ok(JSONObject().put("onDevice", voice.onDeviceAvailable()))
                 "/voice/listen-local" -> {
                     // On-device only, fed from the call microphone with a short pre-roll (your first word is kept).
+                    SpeechHints.setWords(body.optJSONArray("words"))
                     val pfd = watch.openFeed(body.optInt("prerollMs", 500)) ?: return err(Response.Status.INTERNAL_ERROR, "The microphone couldn't be opened.")
                     try {
                         // While you talk at length: a soft "mm-hmm" about 8 s in, then at most every 15 s.
@@ -208,7 +210,7 @@ class BridgeServer(
                             }
                         }
                         // "missed" = it heard sound but no words (not just silence), so the call can ask you to say it again.
-                        if (text != null) ok(JSONObject().put("text", text).put("missed", text.isBlank() && code != android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT).put("code", code).put("nods", nods))
+                        if (text != null) ok(JSONObject().put("text", text).put("missed", text.isBlank() && code != android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT).put("code", code).put("nods", nods).also { voice.lastGuesses.addTo(it) })
                         else ok(JSONObject().put("text", "").put("error", error ?: "No speech").put("code", code).put("nods", nods))
                     } finally { watch.closeFeeds(); runCatching { pfd.close() } }
                 }
