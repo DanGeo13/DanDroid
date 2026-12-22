@@ -55,7 +55,6 @@ async function main() {
 
   // A task left "running" when DanDroid last stopped can't still be running (live activity history).
   await step("activity", async () => (await import("./activity.ts")).settleInterrupted());
-  await step("team tasks", async () => (await import("./intelligence/tasks.ts")).settleInterruptedTasks());
   await step("server", () => startServer());
   await step("secrets", () => initSecrets());
   await step("bots", () => ensureDefaultBots());
@@ -126,11 +125,6 @@ async function main() {
   await step("auto-update", () => startAutoUpdate());
   const ts = settings().tailscale;
   if (bridgeAvailable() && ts.enabled) await step("tailscale", () => bridge("/tailscale/start", { hostname: ts.hostname, authKey: getSecret("tailscale:authkey") ?? "" }));
-  if (bridgeAvailable()) await step("local-model", async () => {
-    const experts = await import("./intelligence/lifecycle.ts");
-    if (experts.prefs().enabled) await experts.unload().catch(() => {});
-    await (await import("./local-model.ts")).resume();
-  });
   if (bridgeAvailable()) await step("ready", () => bridge("/engine/ready", { version: config.version, port: config.port }));
   console.log(`DanDroid engine ${config.version} on http://127.0.0.1:${config.port}/?t=${config.platform === "desktop-dev" ? config.localToken : "…"}`);
 }

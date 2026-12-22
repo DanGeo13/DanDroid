@@ -10,6 +10,7 @@ import { load } from "./_load.mjs";
 import { fakeModel, startEngine, useModel } from "./_engine.mjs";
 import { fakeComposio } from "./_composio.mjs";
 
+process.env.MAUSDROID_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "md-quick-"));
 const q = await load("src/quick-answers.ts");
 
 test("follow-ups to a quick answer: only the day or the place changes, and normal chat isn't taken", () => {
@@ -55,9 +56,9 @@ test("plain-code checks and saved-code routines are matched by exact phrases onl
   assert.equal(q.routineRequest("run a mile", routines), null);
 });
 
-/** A stand-in phone: location, and the model runner, recording every model it's asked to start. */
+/** Record any unexpected model bridge calls. */
 async function fakePhone() {
-  const st = { calls: [], models: [], running: null, port: 8753 };
+  const st = { calls: [] };
   const server = http.createServer((req, res) => {
     let b = "";
     req.on("data", (d) => (b += d));
@@ -68,9 +69,6 @@ async function fakePhone() {
       if (req.url === "/secret/decrypt") return send({ plain: Buffer.from(body.cipher, "base64").toString() });
       if (req.url === "/location/get") return send({ permission: "granted", latitude: -33.81, longitude: 151.0, accuracy_m: 10 });
       if (req.url.startsWith("/local-model/")) st.calls.push(req.url);
-      if (req.url === "/local-model/status")
-        return send({ available: true, state: st.running ? "ready" : "off", model: st.running, port: st.port, error: null, models: st.models.map((name) => ({ name, size: 1_800_000_000 })), ramTotal: 12e9, ramFree: 6e9, storageFree: 50e9 });
-      if (req.url === "/local-model/start") return (st.running = body.name), send({ ok: true });
       return send({});
     });
   });
@@ -187,7 +185,7 @@ test("quick weather bypasses AI and gateway all lets the bot fetch a page", { ti
     assert.deepEqual(model.seen[0].tools.map(t => t.function.name), ["dandroid_gateway"]);
     await ask("what are the opening hours on that page?", /open 9 to 5/);
     assert.equal(ph.starts(), 0);
-    assert.ok(!ph.st.calls.includes("/local-model/expert/start"), "no specialist model was loaded");
+    assert.deepEqual(ph.st.calls, []);
   } finally {
     await e.stop();
     model.close();

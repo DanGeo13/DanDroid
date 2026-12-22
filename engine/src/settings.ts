@@ -53,11 +53,14 @@ export interface Settings {
   composio: { userId?: string; sessionId?: string; mcpUrl?: string; /** Your own sign-in setups (auth configs) for apps Composio doesn't manage, e.g. eBay. */ authConfigs?: Record<string, string> };
   website: { relayUrl?: string; deviceId?: string; enabled: boolean };
   tailscale: { enabled: boolean; hostname: string };
-  /** The on-phone AI model (local-model.ts): which file, its context size, and whether to start it with DanDroid. */
-  localModel?: { model?: string; contextSize?: number; autoStart?: boolean; /** The AIModels folder the person granted (a content:// tree link). */ folder?: string };
   /** Decision Intelligence mode. Older runner settings are ignored. */
   decision?: Partial<import("./decision/manager.ts").DecisionPrefs>;
-  experts?: Partial<import("./intelligence/lifecycle.ts").ExpertPrefs>;
+  experts?: {
+    // Keep the saved choice so supervised automations stay supervised.
+    enabled?: boolean;
+    workflowReviewer?: "claude" | "chatgpt";
+    external?: "explicit" | "blocked";
+  };
   gateway?: "all" | "off";
   /** One conversation across AIs and bots (shared-context.ts): "acrossBots" off hides other bots' chats. */
   sharedContext?: { acrossBots?: boolean };

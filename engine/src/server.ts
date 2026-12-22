@@ -1,6 +1,4 @@
-import { expertActivity } from "./intelligence/assistant.ts";
-import * as experts from "./intelligence/lifecycle.ts";
-import * as expertBench from "./intelligence/benchmark.ts";
+import { reviewPrefs, saveReviewPrefs } from "./workflow/review-prefs.ts";
 import * as smartModels from "./model-router.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -93,7 +91,6 @@ import { ledgerSummary, voiceSummary } from "./usage-ledger.ts";
 import * as proactive from "./proactive/automations.ts";
 import { savePolicy } from "./proactive/policy.ts";
 import { heartbeat } from "./proactive/heartbeat.ts";
-import * as localModel from "./local-model.ts";
 import { answerNote, NoteError } from "./conversation-notes.ts";
 import * as localVoice from "./local-voice.ts";
 
@@ -198,7 +195,7 @@ const route = (method: string, pattern: string, h: Handler, open = false) =>
 function state() {
   return {
     version: { engine: config.version, apk: config.apkVersion, platform: config.platform },
-    bots: bots.listBots().map((b) => ({ ...b, last: bots.lastMessage(b.id) ?? null, busy: busyBots().includes(b.id), expertActivity: expertActivity(b.id) })),
+    bots: bots.listBots().map((b) => ({ ...b, last: bots.lastMessage(b.id) ?? null, busy: busyBots().includes(b.id) })),
     cards: pendingCards(),
     seq: currentSeq(),
     unreadAlerts: unreadImportant(),
@@ -653,7 +650,7 @@ route("POST", "/api/goals/:id/review", (req, [id]) => goalErr(async () =>
   json(await wfSupervision.superviseRun(id, String(req.body?.run ?? ""), req.body?.provider))));
 route("POST", "/api/goals/:id/report-failure", (_req, [id]) => goalErr(async () => {
   const supervision = wfSupervision.reportFailure(id);
-  const prefs = experts.prefs();
+  const prefs = reviewPrefs();
   if (prefs.external !== "blocked" && prefs.workflowReviewer) {
     try {
       const repair = await wfSupervision.investigateFailure(id, "", prefs.workflowReviewer);
@@ -1285,107 +1282,14 @@ route("PUT", "/api/tailscale", async (req) => {
   if (bridgeAvailable()) await bridge(s.enabled ? "/tailscale/start" : "/tailscale/stop", { hostname: s.hostname, authKey: getSecret("tailscale:authkey") ?? "" });
   return json(publicSettings());
 });
-// The on-phone AI model (Phase 6): download, start, stop, remove.
-route("GET", "/api/local-model", async () => json(await localModel.status()));
-route("POST", "/api/local-model/download", async (req) => {
-  try {
-    return json(await localModel.download(req.body ?? {}));
-  } catch (e) {
-    throw new HttpError(400, (e as Error).message);
-  }
-});
-route("POST", "/api/local-model/import", async (req) => {
-  try {
-    return json(await localModel.importFile(String(req.body?.uri ?? "")));
-  } catch (e) {
-    throw new HttpError(400, (e as Error).message);
-  }
-});
-route("POST", "/api/local-model/cancel", async () => json(await bridge("/local-model/cancel", {})));
-route("POST", "/api/local-model/start", async (req) => {
-  try {
-    const alias = await localModel.start(req.body?.name, req.body?.contextSize ? Number(req.body.contextSize) : undefined);
-    emit("settings.changed");
-    return json({ ok: true, model: alias });
-  } catch (e) {
-    throw new HttpError(400, (e as Error).message);
-  }
-});
-route("POST", "/api/local-model/stop", async () => (await localModel.stop(), json({ ok: true })));
-route("POST", "/api/local-model/delete", async (req) => (await localModel.remove(String(req.body?.name ?? "")), json({ ok: true })));
 route("GET", "/api/shared-context", () => json({ acrossBots: settings().sharedContext?.acrossBots !== false }));
 route("PUT", "/api/shared-context", (req) => {
   const b = req.body ?? {};
   if (typeof b.acrossBots === "boolean") updateSettings((s) => void (s.sharedContext = { ...(s.sharedContext ?? {}), acrossBots: b.acrossBots }));
   return json({ acrossBots: settings().sharedContext?.acrossBots !== false });
 });
-// The AIModels folder (granted once with Android's folder picker; read only).
-route("GET", "/api/local-model/folder", async () => json(await localModel.folderList()));
-route("PUT", "/api/local-model/folder", async (req) => {
-  const tree = String(req.body?.tree ?? "");
-  if (tree && !/^content:\/\//.test(tree)) throw new HttpError(400, "Choose the folder with the phone's folder picker.");
-  updateSettings((s) => {
-    s.localModel = { ...(s.localModel ?? {}), folder: tree || undefined };
-  });
-  return json(await localModel.folderList());
-});
-const specialistStatus = async (refresh = false) => ({ ...await experts.status(refresh), ...expertBench.testStatus() });
-route("GET", "/api/experts", async () => json(await specialistStatus()));
-// Team tasks (intelligence/tasks.ts): inspect, pause, resume or cancel the specialists' saved work.
-route("GET", "/api/team-tasks", async () => json((await import("./intelligence/tasks.ts")).listTeamTasks(20)));
-route("GET", "/api/team-roles", async () => json((await import("./intelligence/roles.ts")).roleOverview()));
-route("POST", "/api/team-tasks/:id/:action", async (_req, [id, action]) => {
-  const t = await import("./intelligence/tasks.ts");
-  if (action === "pause" || action === "cancel") return json(t.controlTeamTask(id, action));
-  if (action !== "resume") throw new HttpError(404, "Not found");
-  const task = t.getTeamTask(id);
-  if (!task) throw new HttpError(404, "That task is no longer kept.");
-  if (task.status === "paused") return json(t.controlTeamTask(id, "resume"));
-  if (task.status !== "interrupted") throw new HttpError(409, "Only a paused or interrupted task can be resumed.");
-  // An interrupted task continues as the same request, keeping its finished steps (assistant.ts queueResume).
-  (await import("./intelligence/assistant.ts")).queueResume(task.botId, task.id);
-  sendToBot(task.botId, task.objective);
-  return json(task);
-});
-route("PUT", "/api/experts", async (req) => {
-  const before = experts.prefs().enabled;
-  const after = experts.savePrefs(req.body ?? {});
-  if (before && !after.enabled && bridgeAvailable()) {
-    expertBench.stopTest();
-    await experts.unload().catch(() => {});
-  }
-  emit("settings.changed");
-  return json(await specialistStatus());
-});
-route("POST", "/api/experts/discover", async () => json(await specialistStatus(true)));
-route("POST", "/api/experts/unload", async () => {
-  expertBench.stopTest();
-  await experts.unload();
-  return json(await specialistStatus());
-});
-// The model setup wizard (intelligence/wizard.ts): tests every specialist in turn with the other on-phone AIs paused.
-route("GET", "/api/experts/wizard", async () => json((await import("./intelligence/wizard.ts")).wizardStatus()));
-route("POST", "/api/experts/wizard/:action", async (req, [action]) => {
-  const w = await import("./intelligence/wizard.ts");
-  try {
-    if (action === "start") {
-      const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((id: unknown): id is string => typeof id === "string").slice(0, 50) : undefined;
-      return json(await w.startWizard(ids, req.body?.mode === "skills" ? "skills" : "check"));
-    }
-    if (action === "close") return json(w.closeWizard());
-    if (action === "retry" || action === "skip" || action === "stop") return json(await w.wizardAction(action));
-  } catch (e) {
-    throw new HttpError(409, (e as Error).message);
-  }
-  throw new HttpError(404, "Not found");
-});
-// The skills benchmark's results (intelligence/skills-bench.ts): scores and roles, and each model's answers to read.
-route("GET", "/api/skills-bench", async () => json((await import("./intelligence/skills-bench.ts")).skillsSummary()));
-route("GET", "/api/skills-bench/:id", async (_req, [id]) => {
-  const result = (await import("./intelligence/skills-bench.ts")).skillsResult(id);
-  if (!result) throw new HttpError(404, "This model hasn't taken the skills benchmark.");
-  return json(result);
-});
+route("GET", "/api/review-prefs", () => json(reviewPrefs()));
+route("PUT", "/api/review-prefs", (req) => json(saveReviewPrefs(req.body ?? {})));
 // Share results: every answer in one file, saved to Downloads, then the share sheet with the scores.
 // Tasks (todos.ts): the person's list, with suggestions. Start hands a task to Main as the person's own message.
 const replySuggestions = () => rd.listItems({ attention: "needs" }).map((r) => ({ id: r.id, sender: r.sender, text: r.text, subject: r.subject, reason: r.reason }));
@@ -1423,34 +1327,6 @@ route("GET", "/api/helpers", () => json(helpers.helperList()));
 route("POST", "/api/helpers/:id/close", (_r, [id]) => {
   if (!helpers.closeHelper(id, "you closed it")) throw new HttpError(404, "No such helper.");
   return json({ ok: true });
-});
-route("POST", "/api/skills-bench/share", async () => {
-  const bench = await import("./intelligence/skills-bench.ts");
-  const text = bench.skillsReport(config.version);
-  const summary = bench.skillsSummary();
-  if (!summary.models.length) throw new HttpError(409, "No model has taken the skills benchmark yet.");
-  const name = `DanDroid skills benchmark ${new Date().toISOString().slice(0, 10)}.md`;
-  const file = files.saveFile(name, "text/markdown", Buffer.from(text, "utf8"));
-  if (!bridgeAvailable()) return json({ file: file.id, name: file.name, location: null, shared: false });
-  const saved = await (await import("./downloads.ts")).saveToDownloads(file);
-  const lines = [`DanDroid skills benchmark (${summary.models.length} model${summary.models.length === 1 ? "" : "s"})`,
-    ...Object.entries(summary.roleLabels).map(([role, label]) => `${label}: ${summary.roles[role] ? `${summary.roles[role]!.name} (${summary.roles[role]!.score})` : "no model scored " + summary.minimum}`),
-    `Every answer: ${saved.location}`];
-  const shared = await bridge("/share/send", { kind: "chooser", text: lines.join("\n") }).then(() => true, () => false);
-  return json({ file: file.id, name: saved.name, location: saved.location, shared });
-});
-route("DELETE", "/api/skills-bench/:id", async (_req, [id]) => {
-  const bench = await import("./intelligence/skills-bench.ts");
-  bench.forgetSkills(id);
-  return json(bench.skillsSummary());
-});
-route("POST", "/api/experts/test", async (req) => {
-  if (callSession.anyLiveCall()) throw new HttpError(409, "Wait until the phone call finishes to test a specialist.");
-  try {
-    return json(expertBench.startTest(String(req.body?.id ?? ""), req.body?.benchmark === true));
-  } catch (e) {
-    throw new HttpError(400, (e as Error).message);
-  }
 });
 // Decision Intelligence settings and test requests.
 route("GET", "/api/decision", async () => json(await (await import("./decision/manager.ts")).decisionStatus()));

@@ -2,7 +2,7 @@
  * Live activity: what DanDroid is actually doing for a request, as typed events.
  *
  * Every event comes from the code that does the work (the agent loop, a tool call, a model call, a fallback, an
- * approval, the on-phone specialists). Nothing here runs on a timer and nothing is guessed: a step exists only because
+ * approval). Nothing here runs on a timer and nothing is guessed: a step exists only because
  * something started it, and it shows a percentage only when the caller has real counts. Summaries are short
  * operational descriptions ("Checking upcoming calendar events"), never the model's private reasoning, prompts, keys
  * or tool inputs beyond what the person would recognise (a search query, a website's name).
@@ -272,7 +272,6 @@ export function describeTool(name: string, input: Record<string, unknown> = {}):
     case name === "notify_user" || name === "call_user": return T("respond", "notifications", name === "call_user" ? "Calling you" : "Sending you a notification");
     case name === "ask_user" || name === "approval_prompt": return T("approval", "approval", "Waiting for your answer");
     case name.startsWith("improve_") || name.startsWith("work_"): return T("capabilities", "codex", "Working on a DanDroid improvement");
-    case name === "local_model": return T("capabilities", "local-model", "Checking the on-phone AI");
     case name === "shell": return T("typescript", "security", "Running a command on the phone");
     default: return T("capabilities", "skill", `Using ${name.replace(/^composio__/, "").replace(/_/g, " ").toLowerCase()}`);
   }

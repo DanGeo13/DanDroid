@@ -5,6 +5,8 @@
  * "every morning…"), goes to the AI as usual. Each one runs through the bot's real tool, so approvals and the
  * "What I did" log are exactly the same as when the AI uses it.
  */
+import { deterministicRequest } from "./intelligence/routines.ts";
+
 export type Quick =
   | { kind: "clock" }
   | { kind: "weather"; day: string; place?: string; guess?: boolean }
@@ -52,10 +54,10 @@ export function quickRequest(text: string): Quick | null {
 
   if (/^(?:show(?: me)?|list|read(?: me)?|what's on|what is on|what are) (?:my )?(?:tasks|task list|to-?dos?|to-?do list)$/.test(t)) return { kind: "tasks" };
 
-  // The checks the specialists' plain code already answered (exact phrases only), now answered for every bot.
-  if (/^(?:check |show (?:me )?)?(?:the )?(?:current )?weather warnings(?: for my plans)?$/.test(t)) return { kind: "check", tool: "weather_warnings" };
-  if (/^(?:check |show (?:me )?|list )?(?:my )?upcoming bills$/.test(t)) return { kind: "check", tool: "upcoming_bills" };
-  if (/^(?:check |find |show (?:me )?)?(?:my )?duplicate calendar events today$/.test(t)) return { kind: "check", tool: "calendar_duplicates_today" };
+  const check = deterministicRequest(t);
+  if (check === "weather") return { kind: "check", tool: "weather_warnings" };
+  if (check === "bills") return { kind: "check", tool: "upcoming_bills" };
+  if (check === "duplicates") return { kind: "check", tool: "calendar_duplicates_today" };
 
   if (/^(?:who(?:'s| is) waiting (?:on|for) me|what needs (?:a |my )?(?:reply|replies|answer)|(?:any|what) (?:messages|emails|texts) (?:do i need to|to|should i) (?:reply|answer|respond)(?: to)?|(?:show|list|check)(?: me)? (?:the |my )?reply desk|any (?:messages|emails|texts) waiting(?: for me| for a reply)?|who do i need to (?:reply|get back) to)$/.test(t)) return { kind: "replies" };
 

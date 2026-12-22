@@ -39,7 +39,7 @@ test("live activity: a step per real model call and tool call, ended with the re
     assert.equal(tools.length, 1, "exactly one step for the one tool call");
     assert.equal(task.steps.length, models.length + tools.length, "no step that didn't come from real work");
     assert.equal(tools[0].summary, "Looking back through your chats");
-    assert.ok(models.every((s) => s.provider === "local-model"), "the stand-in model runs on this machine");
+    assert.ok(models.every((s) => s.provider === "local-model"));
     assert.deepEqual(task.providers.sort(), ["local-model", "native"]);
     assert.ok(task.steps.every((s) => s.status === "completed" && s.endedAt));
     const last = (await e.call(`/api/bots/${bot.id}/messages`)).data.filter((m) => m.role === "assistant").at(-1);
@@ -87,7 +87,7 @@ test("policy: own devices count as local", async () => {
 });
 
 test("only designated modules call providers directly", () => {
-  const allowed = new Set(["agent.ts", "models.ts", "intelligence/lifecycle.ts", "decision/decide.ts"]);
+  const allowed = new Set(["agent.ts", "models.ts", "decision/decide.ts"]);
   const src = path.join(root, "engine/src");
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? walk(path.join(d, x.name)) : x.name.endsWith(".ts") ? [path.join(d, x.name)] : []));
   for (const f of walk(src)) {
@@ -96,8 +96,6 @@ test("only designated modules call providers directly", () => {
     const text = fs.readFileSync(f, "utf8");
     if (/import \{[^}]*\b(runCli|anthropicTurn|openaiTurn)\b[^}]*\} from "[./]+providers\//.test(text)) assert.ok(allowed.has(rel), `${rel} calls an AI directly; route it through agent.ts`);
   }
-  assert.doesNotMatch(read("engine/src/intelligence/lifecycle.ts"), /runCli\(|anthropicTurn\(/, "the specialists use only the local runner");
-  assert.match(read("engine/src/intelligence/lifecycle.ts"), /http:\/\/127\.0\.0\.1:\$\{port\}\/v1/, "…on this phone");
 });
 test("live activity UI: events build the stream in order, and every capability has a pictogram and a spoken name", async () => {
   const ui = await load("../ui/src/activity.tsx");

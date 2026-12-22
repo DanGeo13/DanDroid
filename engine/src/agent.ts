@@ -5,7 +5,6 @@ import { addMessage, getBot, history, messages, patchMessage, setHistory, update
 import { emit } from "./events.ts";
 import { checkMessage } from "./conversation-notes.ts";
 import { provider, renamedProvider, settings, updateSettings, type ProviderConfig } from "./settings.ts";
-import { ensureRunning, isRunnerUrl } from "./local-model.ts";
 import { getSecret, hasSecret } from "./secrets.ts";
 import { allFailedMessage, classifyFailure, fallbackOrder, runChain, switchNote, type Failure, type ProviderReport } from "./fallback.ts";
 import { pendingCards } from "./approvals.ts";
@@ -39,11 +38,7 @@ import { compactToolResults } from "./savings/tool-compact.ts";
 import { randomBytes } from "node:crypto";
 import { beginChatTurn, catchUp, hasMark, otherChats } from "./shared-context.ts";
 import { coreBlock } from "./memory-layers/core.ts";
-import { answerLocally, expertActivity, NoLocalExpert, showActivity } from "./intelligence/assistant.ts";
-import { planTask } from "./intelligence/orchestrator.ts";
-import { expertLoads, prefs as expertPrefs, specialistsReady } from "./intelligence/lifecycle.ts";
-import { deterministicRequest, localAnswer } from "./intelligence/routines.ts";
-import { EXTERNAL_REQUEST } from "./intelligence/router.ts";
+import { localAnswer } from "./intelligence/routines.ts";
 import { countUsage, describeTool, endTask, startTask, step as activityStep, update as activityUpdate, currentTask } from "./activity.ts";
 import { domainForSource, providerClass, type Domain } from "./policy.ts";
 
@@ -209,12 +204,11 @@ const turnDomain = new Map<string, Domain>();
 function modelStep(botId: string | undefined, p: ProviderConfig, domain: Domain): string | undefined {
   if (!botId || !currentTask(botId)) return undefined;
   const cls = providerClass(p, domain);
-  // Short names: "Local AI" for anything on your own devices, otherwise the service's own name (Claude, ChatGPT…).
-  const name = cls === "local-model" ? "Local AI" : p.label;
+  const name = p.label;
   const first = !seenModel.has(currentTask(botId)!);
   seenModel.add(currentTask(botId)!);
   return activityStep(botId, {
-    stage: first ? "understand" : "respond", capability: cls === "local-model" ? "local-model" : cls === "codex-dev" ? "codex" : "remote-ai",
+    stage: first ? "understand" : "respond", capability: cls === "codex-dev" ? "codex" : "remote-ai",
     provider: cls, source: name, summary: first ? `Understanding your request · ${name}` : `Working out the reply · ${name}`,
   });
 }
@@ -360,7 +354,6 @@ async function drain(botId: string) {
       const task = startTask(botId, batch.map((b) => b.raw ?? b.text).join(" "), batch[0]?.source);
       const taskStart = task.at;
       let outcome: "completed" | "failed" | "blocked" = "completed";
-      if (specialistsReady() || expertActivity(botId)) showActivity(botId, null);
       for (const l of turnStartListeners) {
         try {
           l(botId, tags);
@@ -375,43 +368,16 @@ async function drain(botId: string) {
         // follow-ups to the last one ("Tomorrow?", "And Saturday?"): plain code answers in about a second, no AI, and
         // before any model is chosen or started.
         const prevQuick = takeLastQuick(botId, batch[0]?.msgId);
-        const quick = usual && said && !batch[0].attachments?.length ? plainCodeRequest(bot, said, prevQuick) : null;
+        const quick = said && !batch[0].attachments?.length ? plainCodeRequest(bot, said, prevQuick) : null;
         if (quick) {
           try {
             await runQuick(bot, quick, said, ctl.signal);
             usual = false;
           } catch (e) {
             if (ctl.signal.aborted) throw e;
-            showActivity(botId, null); // couldn't: the AI answers as usual
           }
         }
-        // One model per turn: a specialist that was loaded and then couldn't finish isn't followed by a second
-        // on-phone model in the same turn (that's minutes of loading); an online AI may still take over.
-        let specialistLoaded = false;
-        if (usual && !skipSpecialists.delete(botId) && specialistsReady() && batch.every((b) => b.source === "you")) {
-          const loadsBefore = expertLoads();
-          try {
-            await runSpecialistTurn(bot, batch, ctl.signal);
-            usual = false;
-          } catch (e) {
-            specialistLoaded = expertLoads() > loadsBefore;
-            if (!(e instanceof UseUsualAI) || ctl.signal.aborted || expertPrefs().external === "blocked") throw e instanceof UseUsualAI && e.cause instanceof Error ? e.cause : e;
-            const who = resolveProvider(bot).label;
-            activityStep(botId, { stage: "capabilities", capability: "remote-ai", status: "completed", summary: `${e.message} So ${who} is answering as usual.` });
-            showActivity(botId, null);
-          }
-        }
-        if (!usual) {
-          /* answered by the specialists */
-        } else {
-          const own = resolveProvider(bot);
-          const chain = specialistLoaded ? chainFor(own).filter((x) => !isRunnerUrl(x.baseUrl)) : chainFor(own);
-          if (specialistLoaded && !chain.length) {
-            skipSpecialists.add(botId);
-            throw new Error(`${SECOND_MODEL} Send your message again and your usual AI will answer it.`);
-          }
-          await runWithBackups(bot, chain, batch, ctl.signal);
-        }
+        if (usual) await runWithBackups(bot, chainFor(resolveProvider(bot)), batch, ctl.signal);
       } catch (e) {
         if (ctl.signal.aborted) break;
         // One alert per failed turn: an API turn has already shown its error in the chat.
@@ -498,9 +464,6 @@ function announceSwitch(bot: Bot, st: Attempt, from: ProviderConfig, to: Provide
 
 /** The quick answer each bot's last turn got, for follow-ups ("Tomorrow?"). Any other turn clears it. */
 const lastQuick = new Map<string, { q: Quick; at: number }>();
-/** Bots whose next typed message skips the specialists (one was loaded and couldn't finish last turn). */
-const skipSpecialists = new Set<string>();
-const SECOND_MODEL = "The on-phone specialist couldn't finish, and DanDroid doesn't start a second on-phone AI in the same turn (that takes minutes).";
 /** A follow-up only counts within this long of the answer it follows. */
 const FOLLOW_UP_MS = 30 * 60_000;
 
@@ -535,13 +498,12 @@ function plainCodeRequest(bot: Bot, said: string, prev: Quick | null): Quick | n
 async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   const chat = beginChatTurn(bot.id);
   const started = Date.now();
-  showActivity(bot.id, "Quick answer · plain code, no AI");
   let text: string;
-  if (q.kind === "clock") text = `It's ${fmtLong(new Date())}.`;
+  if (q.kind === "clock") text = `It's ${localAnswer("clock")}.`;
   else {
     const tools = await toolsFor(bot, true);
     const use = async (name: string, input: Record<string, unknown>) => {
-      if (!tools.some((t) => t.spec.name === name)) throw new UseUsualAI(`This bot can't use ${name}.`);
+      if (!tools.some((t) => t.spec.name === name)) throw new Error(`This bot can't use ${name}.`);
       const r = await runTool(bot, tools, { type: "tool_use", id: newTurnId(), name, input }, signal, chat.add);
       if (r.type !== "tool_result") throw new Error("no result");
       return { text: String(r.content ?? ""), isError: Boolean(r.isError) };
@@ -571,7 +533,7 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
       await tryPart(() => calendarText("today", use));
       await tryPart(async () => { const r = await use("weather_forecast", { day: "today" }); if (r.isError) throw new Error(r.text); return r.text; });
       await tryPart(async () => `Tasks:\n${(await use("task_list", {})).text || "Your Tasks list is empty."}`);
-      if (!parts.length) throw new UseUsualAI("No part of today's summary could be read.");
+      if (!parts.length) throw new Error("No part of today's summary could be read.");
       text = parts.join("\n\n");
     } else if (q.kind === "replies") {
       const r = await use("reply_desk_list", { status: "pending" });
@@ -606,13 +568,12 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
       text = list.length
         ? `Today's journeys:\n${list.map((j) => `- ${localParts(new Date(j.start)).hm} ${j.title}${j.place ? ` at ${j.place}` : ""}${j.onMyWay ? " (on your way)" : j.leaveBy ? `: leave by ${localParts(new Date(j.leaveBy)).hm}` : ""}`).join("\n")}${list.some((j) => !j.leaveBy && !j.onMyWay) ? "\n(Ask \"how long to drive there?\" for live traffic.)" : ""}`
         : "No journeys today.";
-    } else throw new UseUsualAI("No plain-code answer for this.");
+    } else throw new Error("No plain-code answer for this.");
   }
   signal.throwIfAborted();
   const m = chat.add(bot.id, { role: "assistant", text, status: "done" });
   emit("message", { botId: bot.id, message: m });
   activityStep(bot.id, { stage: "respond", capability: "rules", status: "completed", summary: `Answered by plain code in ${((Date.now() - started) / 1000).toFixed(1)} s (no AI)` });
-  showActivity(bot.id, null);
   if (q.kind === "weather" || q.kind === "calendar") {
     const { guess, ...kept } = q as Extract<Quick, { kind: "weather" }>;
     lastQuick.set(bot.id, { q: kept as Quick, at: Date.now() });
@@ -636,7 +597,7 @@ const safe = (t: string, max: number) => {
 async function calendarText(phrase: string, use: (name: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>) {
   const now = localParts(new Date());
   const span = calendarDays(phrase, now.ymd, now.wd);
-  if (!span) throw new UseUsualAI(`"${phrase}" isn't a day plain code understands.`);
+  if (!span) throw new Error(`"${phrase}" isn't a day plain code understands.`);
   const hm = (iso: string) => localParts(new Date(iso)).hm;
   const sections: string[] = [];
   let partial = false;
@@ -663,7 +624,7 @@ async function calendarText(phrase: string, use: (name: string, input: Record<st
  */
 async function runScriptedRoutine(q: Extract<Quick, { kind: "routine" }>, use: (name: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>, signal: AbortSignal) {
   const r = getRoutine(q.id);
-  if (!r || !usesScript(r, "manual")) throw new UseUsualAI(`"${q.title}" doesn't run by saved code.`);
+  if (!r || !usesScript(r, "manual")) throw new Error(`"${q.title}" doesn't run by saved code.`);
   const started = await use("routine_run_now", { id: q.id });
   if (started.isError) throw new Error(started.text);
   const runId = listRuns(q.id, 1)[0]?.id;
@@ -708,8 +669,6 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
           throw e;
         }
       } else {
-        // The phone's own AI: start it first if it's off (after a restart, an update, or the phone freeing memory).
-        if (isRunnerUrl(p.baseUrl)) await ensureRunning((summary) => activityStep(bot.id, { stage: "capabilities", capability: "local-model", status: "running", summary }));
         await runApiTurn(bot, p, batch, signal, st, i === 0, exclude);
       }
     },
@@ -1127,144 +1086,4 @@ export async function isolatedSubscription(subId: "chatgpt", prompt: string, sys
     if (event.kind === "usage" && event.usage) void noteUsage(p, event.usage).catch(() => {});
   }
   return { text: text.trim(), provider: p.id, model: p.defaultModel };
-}
-
-/** The specialists can't take this request before any reply was shown; message says why, in plain words. */
-class UseUsualAI extends Error {
-  constructor(message: string, cause?: unknown) {
-    super(message, { cause });
-    this.name = "UseUsualAI";
-  }
-}
-
-async function runSpecialistTurn(bot: Bot, batch: Queued[], signal: AbortSignal) {
-  const chat = beginChatTurn(bot.id);
-  const raw = batch.map((item) => item.raw ?? item.text).join("\n\n");
-  const objective = batch.map((item) => item.text).join("\n\n");
-  const explicit = batch.length === 1 ? EXTERNAL_REQUEST.exec(raw) : null;
-  const attachments = batch.flatMap((item) => item.attachments ?? []);
-  const deterministic = !attachments.length && !playbookContext(bot) ? deterministicRequest(raw) : undefined;
-  let p = "local";
-  let externalLabel: string | undefined;
-  let model = "TypeScript";
-  let text: string;
-  try {
-    if (explicit) {
-      if (expertPrefs().external === "blocked") throw new Error("External inference is blocked in specialist settings.");
-      if (attachments.length) throw new Error("Send a text-only request to the external expert.");
-      const request = raw.slice(explicit[0].length).replace(/^\s*(?:to\b[: ]*|[:,-]\s*)?/i, "").trim();
-      if (!request) throw new Error("Include the task you want to send to the external expert.");
-      const name = "ChatGPT";
-      externalLabel = name;
-      showActivity(bot.id, `${name} · Sending the requested text to your subscription`);
-      const timeout = AbortSignal.timeout(120_000);
-      const ctl = new AbortController();
-      const stop = () => ctl.abort();
-      timeout.addEventListener("abort", stop, { once: true });
-      signal.addEventListener("abort", stop, { once: true });
-      try {
-        signal.throwIfAborted();
-        const result = await isolatedSubscription("chatgpt", request,
-          "Respond to the person's supplied request. Do not retrieve DanDroid data or execute actions on the person's behalf.", ctl.signal, false, "operational");
-        ({ text, provider: p, model } = result);
-      } finally {
-        timeout.removeEventListener("abort", stop);
-        signal.removeEventListener("abort", stop);
-      }
-    } else if (deterministic) {
-      showActivity(bot.id, "TypeScript · Running the requested check");
-      if (deterministic === "clock") text = localAnswer("clock");
-      else {
-        const tools = await toolsFor(bot, true);
-        const name = { weather: "weather_warnings", bills: "upcoming_bills", duplicates: "calendar_duplicates_today" }[deterministic];
-        const tool = tools.find((t) => t.spec.name === name);
-        if (!tool) throw new UseUsualAI("This bot can't run that check itself.");
-        const result = await runTool(bot, [tool], { type: "tool_use", id: newTurnId(), name, input: {} }, signal, chat.add);
-        if (result.type !== "tool_result" || result.isError) throw new Error(result.type === "tool_result" ? result.content : "The check did not return a result.");
-        text = result.content;
-      }
-    } else {
-      const plan = planTask({ text: raw, images: attachments.some((a) => a.kind === "image"), responsibilities: expertPrefs().responsibilities });
-      // Specialists only look things up; anything that changes something goes to the bot's usual AI with its approvals.
-      if (plan.acts) throw new UseUsualAI("This asks DanDroid to do something, which the on-phone specialists can only advise on.");
-      const tools = await toolsFor(bot, true);
-      const blocks = toBlocks(attachments);
-      const supported = attachments.every((a) => a.kind === "text" || a.kind === "image") &&
-        blocks.filter((b) => b.type === "image").length === attachments.filter((a) => a.kind === "image").length;
-      if (!supported) throw new UseUsualAI("The on-phone specialists can't read this kind of attachment.");
-      const system = [bot.persona || `You are ${bot.name}, a helpful assistant.`, approvalContext(bot),
-        clip(coreBlock(bot.id).text, 1800), clip(memoryContext(bot.id), 1200), playbookContext(bot, true),
-        otherChats(bot.id, { maxChars: 700, perItem: 160, hours: 48 }), `It is ${fmtLong(new Date())} (${settings().timeZone}).`].filter(Boolean).join("\n\n");
-      const result = await answerLocally({
-        id: bot.id, text: raw, system, history: phoneHistory(bot.id, batch.length, 4096, waitingIds(bot.id)), plan,
-        current: [{ type: "text", text: objective || "(see attached)" }, ...blocks], tools: tools.map((t) => t.spec),
-        run: async (call) => await runTool(bot, tools, call, signal, chat.add) as Extract<Block, { type: "tool_result" }>, signal,
-      }).catch((e) => {
-        if (signal.aborted) throw e;
-        // Nothing has been shown yet and the specialists only read, so the usual AI can start cleanly.
-        if (e instanceof NoLocalExpert) throw new UseUsualAI(`${e.message}`, e);
-        throw new UseUsualAI(`The on-phone specialist couldn't finish (${errorText(e)}).`, e);
-      });
-      ({ text, model } = result);
-    }
-    signal.throwIfAborted();
-    if (!text) throw new Error("The expert didn't return a reply.");
-    const reply = chat.add(bot.id, { role: "assistant", text, status: "done" });
-    emit("message", { botId: bot.id, message: reply });
-    // Keep the existing shared chat and provider catch-up paths.
-    const h = history(bot.id);
-    const fresh = h.length === 0;
-    const exclude = [...batch.map((b) => b.msgId).filter((id): id is string => Boolean(id)), ...chat.pending(waitingIds(bot.id)), reply.id];
-    const caught = fresh || hasMark(bot.id, "api") ? catchUp(bot.id, "api", { fresh, exclude }) : "";
-    h.push({ role: "user", content: [{ type: "text", text: caught ? `${caught}\n\n${raw}` : raw }] },
-      { role: "assistant", content: [{ type: "text", text }] });
-    setHistory(bot.id, h);
-    chat.mark("api", waitingIds(bot.id));
-    lastReply.set(bot.id, text);
-    const report = { provider: p, model, fallback: false, failed: [] };
-    lastReport.set(bot.id, report);
-    updateSettings((s) => void (s.lastProvider[bot.id] = { ...report, at: new Date().toISOString() }));
-    const cur = getBot(bot.id);
-    if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
-    showActivity(bot.id, model === "TypeScript" ? "TypeScript · Completed" : `${externalLabel ?? model} · Reply ready`);
-  } catch (e) {
-    if (!(e instanceof UseUsualAI)) showActivity(bot.id, signal.aborted ? "Stopped." : "Specialist request needs attention.");
-    throw e;
-  }
-}
-
-/**
- * The recent chat as plain text turns (the phone model gets no tool history), as much as its memory (context size)
- * comfortably holds: about half of it, the rest is for instructions, the new message and the reply. Replies from any
- * AI count: it's one conversation.
- */
-export function phoneHistory(botId: string, skipUserTurns: number, ctx = 4096, exclude: string[] = []): Msg[] {
-  const skipIds = new Set(exclude);
-  // Routine runs (and the answers to them) are left out: their long instructions crowd the phone model's small
-  // memory and it may act on them instead of on what the person just asked.
-  let inRoutine = false;
-  const all = messages(botId, undefined, 80).filter((m) => {
-    if (m.role === "user") inRoutine = String(m.source ?? "").startsWith("routine");
-    return !inRoutine && (m.role === "user" || m.role === "assistant") && m.text?.trim() && m.status !== "streaming" && m.status !== "error" && m.status !== "stopped" && !skipIds.has(m.id);
-  });
-  // The newest user messages are this request (sent separately, with any call instructions).
-  let skip = skipUserTurns;
-  while (skip > 0 && all.length && all[all.length - 1].role === "user") (all.pop(), skip--);
-  const budget = Math.max(2500, Math.min(24_000, Math.floor((ctx - 1500) * 3.5 * 0.5)));
-  const out: Msg[] = [];
-  let chars = 0;
-  let dropped = false;
-  for (let i = all.length - 1; i >= 0; i--) {
-    const t = clip(all[i].text, 1500);
-    if (chars + t.length > budget || out.length >= 30) {
-      dropped = true;
-      break;
-    }
-    chars += t.length;
-    out.unshift({ role: all[i].role as "user" | "assistant", content: [{ type: "text", text: t }] });
-  }
-  while (out.length && out[0].role !== "user") (out.shift(), (dropped = true));
-  // Tells it there's more it can't see, so it passes on questions about older parts instead of guessing.
-  if (dropped && out[0]) out[0] = { role: "user", content: [{ type: "text", text: "(Older messages in this chat aren't shown here.)" }, ...out[0].content] };
-  return out;
 }

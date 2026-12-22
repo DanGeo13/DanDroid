@@ -320,15 +320,7 @@ test("a routine with an end date pauses itself (not deleted) once the date passe
   assert.ok(log.entries.some((e) => e.what === 'Stopped "Price watch" on its end date'));
 });
 
-test("the phone's AI: routine runs stay out of its memory, days read right", () => {
-  const bot = m.createBot({ name: "Phoney" });
-  m.addMessage(bot.id, { role: "user", text: "hi", source: "you" });
-  m.addMessage(bot.id, { role: "assistant", text: "Hello!" });
-  m.addMessage(bot.id, { role: "user", text: "In connected work Gmail only, find messages from notifications… (This is your routine)", source: "routine: File new notifications" });
-  m.addMessage(bot.id, { role: "assistant", text: "Filed 3 messages." });
-  m.addMessage(bot.id, { role: "user", text: "what is the weather tomorrow", source: "you" });
-  const h = m.phoneHistory(bot.id, 1);
-  assert.deepEqual(h.map((x) => x.content.at(-1).text), ["hi", "Hello!"], "the routine and its answer are left out; the new question is sent separately");
+test("weather dates and descriptions", () => {
   const sat = new Date("2026-12-12T02:00:00Z");
   assert.notEqual(m.dayFor("tomorrow", sat), m.dayFor("today", sat));
   assert.match(m.dayFor("monday", sat), /^\d{4}-\d{2}-\d{2}$/);
