@@ -68,6 +68,12 @@ test("Start hands the task to Main as the person's message; bots add and suggest
     const added = (await e.call("/api/todos", "POST", { title: "Book a dentist appointment", important: true })).data;
     assert.equal(added.title, "Book a dentist appointment");
     let g = (await e.call("/api/todos")).data;
+    const feed = (await e.call("/api/for-you")).data;
+    assert.equal(feed.tasks.count, g.needsYou);
+    assert.deepEqual(feed.tasks.items[0], { id: added.id, title: added.title });
+    assert.ok(feed.tasks.items.length <= 3 && feed.replies.items.length <= 3);
+    assert.equal(feed.replies.count, (await e.call("/api/state")).data.pendingReplies);
+    assert.ok(Array.isArray(feed.alerts) && Array.isArray(feed.work) && Array.isArray(feed.briefs));
     assert.equal(g.important[0].id, added.id);
     assert.equal((await e.call("/api/state")).data.tasksNeedYou, 1);
 
@@ -86,6 +92,9 @@ test("Start hands the task to Main as the person's message; bots add and suggest
     const calls = model.seen.length;
     await e.call(`/api/bots/${r.botId}/messages`, "POST", { text: "Please add buy milk to my tasks" });
     await e.until(async () => (await e.call("/api/todos")).data.canWait.some((x) => /^buy milk$/i.test(x.title)), "task_add added it");
+    const quiet = (await e.call("/api/for-you")).data.tasks, view = (await e.call("/api/todos")).data;
+    assert.equal(quiet.count, view.needsYou, "a task that can wait is never counted");
+    if (!view.needsYou) assert.ok(quiet.items.some((x) => /^buy milk$/i.test(x.title)), "but it is shown");
     assert.equal(model.seen.length, calls, "no AI was asked");
     // Said loosely, the AI still does it with the tool.
     await e.call(`/api/bots/${r.botId}/messages`, "POST", { text: "could you jot down that I need to add milk somewhere" });

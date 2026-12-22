@@ -2,11 +2,11 @@
  * The navigation registry: the single source of truth for every screen in DanDroid.
  *
  * Every feature registers here once: its ID, name, plain description, category, pictogram, route, search words,
- * parent (where it lives), deep link, visibility rule and whether it can be pinned. The bottom bar, the More
- * directory, universal search, deep links (notification taps, `settings:phone`, `feature:<id>`) and the "which tab
+ * parent (where it lives), deep link, visibility rule and whether it can be pinned. The bottom bar, the Yours
+ * menu, universal search, deep links (notification taps, `settings:phone`, `feature:<id>`) and the "which tab
  * is lit" rule all read from this list, so a new screen added here appears everywhere automatically.
  *
- * Rules (NAVIGATION_RULES.md): at most five primary destinations, every listed feature within three taps of Home,
+ * Rules (NAVIGATION_RULES.md): three primary destinations, every listed feature within three taps of Chat,
  * one canonical destination per feature, plain names. engine/test/navigation.test.mjs enforces them.
  *
  * This file is plain data and pure functions (no Preact), so tests can load it directly. Everything is
@@ -16,6 +16,8 @@
 /** Every screen the app can show. `kind` is the screen; the other fields are what it opens on. */
 export type Route =
   | { kind: "list" }
+  | { kind: "chats" }
+  | { kind: "foryou" }
   | { kind: "more"; search?: boolean }
   | { kind: "chat"; botId: string }
   | { kind: "edit"; botId: string | null }
@@ -49,17 +51,15 @@ export type IconKey =
   | "inbox" | "calendar" | "mic" | "link" | "more" | "bell" | "check" | "news" | "doc" | "arrow" | "ring" | "cloud"
   | "bot" | "plus" | "spark" | "clock" | "wrench" | "memory" | "chart" | "gear" | "globe" | "chat" | "search" | "droid" | "car";
 
-/** Categories in the More directory, in this order. Plain names Dan would use. */
+/** The five rows in Yours, in display order. */
 export const CATEGORIES = [
-  { id: "needs-you", name: "Needs you" },
-  { id: "day", name: "Your day" },
-  { id: "money", name: "Money" },
-  { id: "bots", name: "Bots and talking" },
-  { id: "automations", name: "Automations" },
-  { id: "saved", name: "Saved and memory" },
-  { id: "settings", name: "Settings" },
+  { id: "automations", name: "Goals and routines", note: "Jobs and reminders" },
+  { id: "saved", name: "Saved and memory", note: "Links, notes and facts" },
+  { id: "money", name: "Money and travel", note: "Bills, trips and weather" },
+  { id: "apps", name: "Connected apps", note: "Calendar, mail and more" },
+  { id: "settings", name: "Settings", note: "AI, voice and phone" },
 ] as const;
-export type CategoryId = (typeof CATEGORIES)[number]["id"];
+export type CategoryId = (typeof CATEGORIES)[number]["id"] | "bots" | "needs-you";
 
 /** What a visibility rule can look at. Only facts, never an AI guess. */
 export interface NavContext {
@@ -85,7 +85,7 @@ export interface Feature {
   keywords: string[];
   /** Where it lives: a primary destination's ID, or another feature's. Primary destinations have none. */
   parent?: string;
-  /** Position in the bottom bar (1–5) for primary destinations. */
+  /** Position in the bottom bar (1–3) for primary destinations. */
   primary?: number;
   /** Short label for the bottom bar. */
   tabLabel?: string;
@@ -95,9 +95,9 @@ export interface Feature {
   needs?: string[];
   /** When it's offered. Absent: always. */
   visible?: (c: NavContext) => boolean;
-  /** Shown in the More directory and search (false for screens that need a target, like one journey). */
+  /** Shown in its parent and search (false for screens that need a target, like one journey). */
   listed?: boolean;
-  /** Can be pinned to the top of More. */
+  /** Can be pinned to the top of Yours. */
   pinnable?: boolean;
   /** Bots it belongs to (bot names), for the bot's own shortcuts. */
   bots?: string[];
@@ -105,63 +105,56 @@ export interface Feature {
 
 /** Settings pages, in the order the Settings screen shows them (must match SETTINGS_TABS in settings.tsx). */
 export const SETTINGS_PAGES: { tab: string; id: string; description: string; icon: IconKey; keywords: string[]; needs?: string[]; category?: CategoryId }[] = [
-  { tab: "Overview", id: "settings-overview", description: "What DanDroid looks after for you, and the few things that need you", icon: "gear", keywords: ["settings", "overview", "preferences", "options", "change a setting"] },
-  { tab: "AI", id: "settings-ai", description: "ChatGPT sign-in, backups, decisions and workflow review", icon: "spark", keywords: ["sign in", "login", "chatgpt", "model", "brain", "workflow review", "review", "decision", "decisions", "optional features", "switches", "options", "check-ins", "swipe", "save ai use"] },
-  { tab: "AI brain", id: "settings-ai-brain", description: "Choose models and thinking effort for Smart bots", icon: "spark", keywords: ["model", "brain", "smart", "quick", "hard", "effort", "thinking"] },
-  { tab: "Things I've learned", id: "settings-learned", description: "Review or turn off saved answers", icon: "spark", keywords: ["saved answers", "learned", "without AI", "AI calls saved"] },
-  { tab: "Voice & assistant", id: "settings-voice", description: "Voices, speech, calls and the phone's assistant button", icon: "mic", keywords: ["voice", "speech", "speak", "listen", "assistant", "calls", "hands-free"] },
-  { tab: "Appearance", id: "settings-appearance", description: "Text size and light or dark", icon: "doc", keywords: ["text size", "bigger", "font", "zoom", "dark", "light", "theme", "look"] },
-  { tab: "Connected apps", id: "settings-apps", description: "Google Calendar, Gmail and other apps your bots can use", icon: "link", keywords: ["calendar", "gmail", "google", "composio", "apps", "connect", "integrations"] },
-  { tab: "Tools", id: "settings-tools", description: "What each bot is allowed to do", icon: "wrench", keywords: ["tools", "permissions", "allowed", "web", "browser"] },
-  { tab: "Skills", id: "settings-skills", description: "Add skills to your bots", icon: "plus", keywords: ["skills", "marketplace", "install", "add"] },
+  { tab: "Overview", id: "settings-overview", description: "Ask for a change", icon: "gear", keywords: ["What DanDroid looks after for you, and the few things that need you", "settings", "overview", "preferences", "options", "change a setting"] },
+  { tab: "AI", id: "settings-ai", description: "Sign-in and options", icon: "spark", keywords: ["ChatGPT sign-in, backups, decisions and workflow review", "sign in", "login", "chatgpt", "model", "brain", "workflow review", "review", "decision", "decisions", "optional features", "switches", "options", "check-ins", "swipe", "save ai use"] },
+  { tab: "AI brain", id: "settings-ai-brain", description: "Thinking and models", icon: "spark", keywords: ["Choose models and thinking effort for Smart bots", "model", "brain", "smart", "quick", "hard", "effort", "thinking"] },
+  { tab: "Things I've learned", id: "settings-learned", category: "saved", description: "Review or turn off saved answers", icon: "spark", keywords: ["saved answers", "learned", "without AI", "AI calls saved"] },
+  { tab: "Voice & assistant", id: "settings-voice", description: "Speech and calls", icon: "mic", keywords: ["Voices, speech, calls and the phone's assistant button", "voice", "speech", "speak", "listen", "assistant", "calls", "hands-free"] },
+  { tab: "Appearance", id: "settings-appearance", description: "Text size and theme", icon: "doc", keywords: ["Text size and light or dark", "text size", "bigger", "font", "zoom", "dark", "light", "theme", "look"] },
+  { tab: "Connected apps", id: "settings-apps", category: "apps", description: "Calendar and mail", icon: "link", keywords: ["Google Calendar, Gmail and other apps your bots can use", "calendar", "gmail", "google", "composio", "apps", "connect", "integrations"] },
+  { tab: "Tools", id: "settings-tools", description: "Bot permissions", icon: "wrench", keywords: ["What each bot is allowed to do", "tools", "permissions", "allowed", "web", "browser"] },
+  { tab: "Skills", id: "settings-skills", description: "Add bot skills", icon: "plus", keywords: ["Add skills to your bots", "skills", "marketplace", "install", "add"] },
   { tab: "Routines & alerts", id: "settings-routines", description: "Reminders and routines on a schedule, quiet hours and recent alerts", icon: "clock", keywords: ["reminder", "remind me", "routine", "schedule", "every day", "weekday", "repeat", "alarm", "quiet hours", "alerts", "new routine"], category: "automations" },
-  { tab: "Phone", id: "settings-phone", description: "Notifications, battery, autostart and notification reading", icon: "droid", keywords: ["phone", "battery", "notifications", "autostart", "permissions", "background"], needs: ["Android app"] },
-  { tab: "Website & devices", id: "settings-website", description: "Use DanDroid from a computer, QR pairing and linked devices", icon: "globe", keywords: ["website", "computer", "pc", "qr", "pair", "devices", "remote", "tailscale"] },
-  { tab: "Memory", id: "settings-memory", description: "Playbook, what your bots know about you, and GitHub access", icon: "memory", keywords: ["memory", "playbook", "about me", "notes", "github"] },
+  { tab: "Phone", id: "settings-phone", description: "Phone permissions", icon: "droid", keywords: ["Notifications, battery, autostart and notification reading", "phone", "battery", "notifications", "autostart", "permissions", "background"], needs: ["Android app"] },
+  { tab: "Website & devices", id: "settings-website", description: "Link a computer", icon: "globe", keywords: ["Use DanDroid from a computer, QR pairing and linked devices", "website", "computer", "pc", "qr", "pair", "devices", "remote", "tailscale"] },
+  { tab: "Memory", id: "settings-memory", description: "Playbook and access", icon: "memory", keywords: ["Playbook, what your bots know about you, and GitHub access", "memory", "playbook", "about me", "notes", "github"] },
 ];
 
 export const FEATURES: Feature[] = [
-  // ---- Primary destinations (the bottom bar). Never more than five; their order never changes. ----
-  { id: "home", name: "Home", tabLabel: "Home", primary: 1, description: "What needs you, and your bots", category: "bots", icon: "inbox", route: { kind: "list" }, owns: ["list", "chat", "edit"], keywords: ["start", "bots", "chats", "main"], listed: false },
-  { id: "today", name: "Today", tabLabel: "Today", primary: 2, description: "Your day: plans, bills, journeys and weather", category: "day", icon: "calendar", route: { kind: "today" }, owns: ["today"], keywords: ["day", "schedule", "plans", "agenda", "calendar"], listed: false },
-  { id: "talk", name: "Talk", tabLabel: "Talk", primary: 3, description: "A hands-free call with your main bot", category: "bots", icon: "mic", route: { kind: "call" }, owns: ["call"], links: ["call:"], keywords: ["call", "voice", "hands-free", "speak", "phone call"], listed: false },
-  { id: "saved", name: "Saved", tabLabel: "Saved", primary: 4, description: "Links and documents you've saved", category: "saved", icon: "link", route: { kind: "resources" }, owns: ["resources"], links: ["resources:"], keywords: ["saved", "links", "documents", "files", "bookmarks", "resources"], listed: false },
-  { id: "more", name: "More", tabLabel: "More", primary: 5, description: "Search and every feature, by category", category: "settings", icon: "more", route: { kind: "more" }, owns: ["more"], keywords: ["menu", "all", "everything", "search", "find"], listed: false },
+  { id: "home", name: "Chat", tabLabel: "Chat", primary: 1, description: "Main, earlier chats and your bots", category: "bots", icon: "chat", route: { kind: "list" }, owns: ["list", "chats", "chat", "edit"], keywords: ["start", "bots", "chats", "main"], listed: false },
+  { id: "for-you", name: "For you", tabLabel: "For you", primary: 2, description: "Things that need you and your day ahead", category: "needs-you", icon: "inbox", route: { kind: "foryou" }, owns: ["foryou"], keywords: ["waiting", "needs you"], listed: false },
+  { id: "more", name: "Yours", tabLabel: "Yours", primary: 3, description: "Search and every feature, by category", category: "settings", icon: "gear", route: { kind: "more" }, owns: ["more"], keywords: ["menu", "all", "everything", "search", "find"], listed: false },
 
-  // ---- Needs you ----
-  { id: "notifications", name: "Notifications", description: "Alerts from your bots and routines", category: "needs-you", icon: "bell", route: { kind: "alerts" }, owns: ["alerts"], parent: "home", keywords: ["alerts", "notifications", "unread", "bell"], pinnable: true },
-  { id: "tasks", name: "Tasks", description: "Your to-do list, with suggestions you can start", category: "needs-you", icon: "check", route: { kind: "tasks" }, owns: ["tasks"], parent: "home", links: ["tasks"], keywords: ["tasks", "to do", "todo", "to-do", "list", "remind", "chores", "jobs to do", "suggested"], pinnable: true },
-  { id: "reply-desk", name: "Reply Desk", description: "Messages that may need a reply, with drafts", category: "needs-you", icon: "chat", route: { kind: "replydesk" }, owns: ["replydesk"], parent: "home", links: ["replydesk:"], keywords: ["reply", "messages", "email", "whatsapp", "drafts", "respond", "inbox"], pinnable: true, bots: ["Inbox"] },
-  { id: "approvals", name: "Approvals", description: "Everything waiting for your OK", category: "needs-you", icon: "check", route: { kind: "approvals" }, owns: ["approvals"], parent: "home", links: ["approvals"], keywords: ["approve", "ok", "waiting", "consent", "permission"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
+  { id: "talk", name: "Talk", description: "A hands-free call with your main bot", category: "bots", parent: "home", icon: "mic", route: { kind: "call" }, owns: ["call"], links: ["call:"], keywords: ["call", "voice", "hands-free", "speak", "phone call"], pinnable: true },
+  { id: "new-bot", name: "New bot", description: "Make a new bot with its own job", category: "bots", parent: "home", icon: "plus", route: { kind: "edit", botId: null }, owns: [], keywords: ["create bot", "add bot", "new assistant"], pinnable: true },
 
-  // ---- Your day ----
-  { id: "briefing", name: "Morning Brief", description: "Today's briefing, to read or listen to", category: "day", icon: "news", route: { kind: "briefing" }, owns: ["briefing"], parent: "today", links: ["briefing:", "audio:"], keywords: ["brief", "briefing", "morning", "summary", "podcast", "audio", "listen"], pinnable: true },
-  { id: "arrange", name: "Arrange a time", description: "Check calendars and suggest a time", category: "day", icon: "calendar", route: { kind: "arrange" }, owns: ["arrange"], parent: "today", keywords: ["meeting", "appointment", "book", "time", "clash", "calendar", "schedule"], pinnable: true },
-  { id: "journeys", name: "Journeys", description: "Leave-by times, tolls and public transport", category: "day", icon: "car", route: { kind: "journeys" }, owns: ["journeys"], parent: "today", links: ["journey:"], keywords: ["drive", "traffic", "leave", "travel", "trip", "transport", "train", "bus", "toll", "commute"], pinnable: true },
-  { id: "journey", name: "Journey", description: "One trip: when to leave and how", category: "day", icon: "car", route: null, owns: ["journey"], parent: "journeys", keywords: [], listed: false },
-  { id: "places", name: "Places", description: "Where your calendar says you'll be", category: "day", icon: "ring", route: { kind: "places" }, owns: ["places"], parent: "today", links: ["places:"], keywords: ["places", "locations", "where", "venue", "address"], pinnable: true },
-  { id: "weather", name: "Weather", description: "Warnings for places in your plans", category: "day", icon: "cloud", route: { kind: "weather" }, owns: ["weather"], parent: "today", links: ["weather:"], keywords: ["weather", "rain", "storm", "warning", "forecast"], pinnable: true },
+  { id: "notifications", name: "Notifications", description: "Alerts from your bots and routines", category: "needs-you", parent: "for-you", icon: "bell", route: { kind: "alerts" }, owns: ["alerts"], keywords: ["alerts", "notifications", "unread", "bell"], pinnable: true },
+  { id: "reply-desk", name: "Reply Desk", description: "Messages that may need a reply, with drafts", category: "needs-you", parent: "for-you", icon: "chat", route: { kind: "replydesk" }, owns: ["replydesk"], links: ["replydesk:"], keywords: ["reply", "messages", "email", "whatsapp", "drafts", "respond", "inbox"], pinnable: true, bots: ["Inbox"] },
+  { id: "tasks", name: "Tasks", description: "Your to-do list, with suggestions you can start", category: "needs-you", parent: "for-you", icon: "check", route: { kind: "tasks" }, owns: ["tasks"], links: ["tasks"], keywords: ["tasks", "to do", "todo", "to-do", "list", "remind", "chores", "jobs to do", "suggested"], pinnable: true },
+  { id: "approvals", name: "Approvals", description: "Everything waiting for your OK", category: "needs-you", parent: "for-you", icon: "check", route: { kind: "approvals" }, owns: ["approvals"], links: ["approvals"], keywords: ["approve", "ok", "waiting", "consent", "permission"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
+  { id: "today", name: "Today", description: "Your day: plans, bills, journeys and weather", category: "needs-you", parent: "for-you", icon: "calendar", route: { kind: "today" }, owns: ["today"], keywords: ["day", "schedule", "plans", "agenda", "calendar"], pinnable: true },
+  { id: "briefing", name: "Morning Brief", description: "Today's briefing, to read or listen to", category: "needs-you", parent: "for-you", icon: "news", route: { kind: "briefing" }, owns: ["briefing"], links: ["briefing:", "audio:"], keywords: ["brief", "briefing", "morning", "summary", "podcast", "audio", "listen"], pinnable: true },
 
-  // ---- Money ----
-  { id: "tracker", name: "Tracker", description: "Bills, payday and savings", category: "money", icon: "doc", route: { kind: "payday" }, owns: ["payday"], parent: "today", links: ["payday:"], keywords: ["money", "bills", "payday", "pay", "savings", "budget", "expenses", "spending", "frollo", "transactions"], pinnable: true },
+  { id: "goals", name: "Goals", description: "Describe a goal once; it becomes a workflow that runs by itself", category: "automations", parent: "more", icon: "spark", route: { kind: "goals" }, owns: ["goals"], links: ["goals:"], keywords: ["goals", "workflows", "when this happens", "trigger"], pinnable: true },
+  { id: "automations", name: "Automations", description: "What DanDroid does by itself, and suggestions", category: "automations", parent: "more", icon: "spark", route: { kind: "automations" }, owns: ["automations"], links: ["automations"], keywords: ["automatic", "check-ins", "guard rails", "suggested"], pinnable: true },
+  { id: "jobs", name: "Ongoing jobs", description: "Jobs your bots are working on, and repeating tasks", category: "automations", parent: "more", icon: "check", route: { kind: "jobs" }, owns: ["jobs"], links: ["jobs:"], keywords: ["jobs", "work list", "assign", "bot jobs", "repeating"], pinnable: true },
+  { id: "activity", name: "What I did", description: "Everything DanDroid did, who started it, and how it went", category: "automations", parent: "more", icon: "clock", route: { kind: "activity" }, owns: ["activity"], keywords: ["activity", "log", "history", "runs", "what did you do", "process log", "failures"] },
 
-  // ---- Bots and talking ----
-  { id: "new-bot", name: "New bot", description: "Make a new bot with its own job", category: "bots", icon: "plus", route: { kind: "edit", botId: null }, owns: [], parent: "home", keywords: ["create bot", "add bot", "new assistant"], pinnable: true },
+  { id: "saved", name: "Saved", description: "Links and documents you've saved", category: "saved", parent: "more", icon: "link", route: { kind: "resources" }, owns: ["resources"], links: ["resources:"], keywords: ["saved", "links", "documents", "files", "bookmarks", "resources"], pinnable: true },
+  { id: "memory", name: "Memory", description: "What your bots remember, and how it's used", category: "saved", parent: "more", icon: "memory", route: { kind: "memory" }, owns: ["memory"], keywords: ["memory", "remember", "notes", "facts", "loose ends"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
 
-  // ---- Automations ----
-  { id: "automations", name: "Automations", description: "What DanDroid does by itself, and suggestions", category: "automations", icon: "spark", route: { kind: "automations" }, owns: ["automations"], parent: "more", links: ["automations"], keywords: ["automatic", "check-ins", "guard rails", "suggested"], pinnable: true },
-  { id: "goals", name: "Goals", description: "Describe a goal once; it becomes a workflow that runs by itself", category: "automations", icon: "spark", route: { kind: "goals" }, owns: ["goals"], parent: "more", links: ["goals:"], keywords: ["goals", "workflows", "when this happens", "trigger"], pinnable: true },
-  { id: "activity", name: "What I did", description: "Everything DanDroid did, who started it, and how it went", category: "automations", icon: "clock", route: { kind: "activity" }, owns: ["activity"], parent: "goals", keywords: ["activity", "log", "history", "runs", "what did you do", "process log", "failures"] },
-  { id: "jobs", name: "Work list", description: "Jobs your bots are working on, and repeating tasks", category: "automations", icon: "check", route: { kind: "jobs" }, owns: ["jobs"], parent: "more", links: ["jobs:"], keywords: ["jobs", "work list", "assign", "bot jobs", "repeating"], pinnable: true },
-  { id: "improvements", name: "Improvements", description: "Ask for changes to DanDroid and follow them", category: "automations", icon: "wrench", route: { kind: "improve" }, owns: ["improve"], parent: "more", links: ["improve:"], keywords: ["improve", "feature request", "fix", "update", "change dandroid"], pinnable: true, bots: ["Improver"] },
+  { id: "tracker", name: "Tracker", description: "Bills, payday and savings", category: "money", parent: "more", icon: "doc", route: { kind: "payday" }, owns: ["payday"], links: ["payday:"], keywords: ["money", "bills", "payday", "pay", "savings", "budget", "expenses", "spending", "frollo", "transactions"], pinnable: true },
+  { id: "journeys", name: "Journeys", description: "Leave-by times, tolls and public transport", category: "money", parent: "more", icon: "car", route: { kind: "journeys" }, owns: ["journeys"], links: ["journey:"], keywords: ["drive", "traffic", "leave", "travel", "trip", "transport", "train", "bus", "toll", "commute"], pinnable: true },
+  { id: "journey", name: "Journey", description: "One trip: when to leave and how", category: "money", parent: "journeys", icon: "car", route: null, owns: ["journey"], keywords: [], listed: false },
+  { id: "weather", name: "Weather", description: "Warnings for places in your plans", category: "money", parent: "more", icon: "cloud", route: { kind: "weather" }, owns: ["weather"], links: ["weather:"], keywords: ["weather", "rain", "storm", "warning", "forecast"], pinnable: true },
+  { id: "places", name: "Places", description: "Where your calendar says you'll be", category: "money", parent: "more", icon: "ring", route: { kind: "places" }, owns: ["places"], links: ["places:"], keywords: ["places", "locations", "where", "venue", "address"], pinnable: true },
+  { id: "arrange", name: "Arrange a time", description: "Check calendars and suggest a time", category: "money", parent: "more", icon: "calendar", route: { kind: "arrange" }, owns: ["arrange"], keywords: ["meeting", "appointment", "book", "time", "clash", "calendar", "schedule"], pinnable: true },
 
-  // ---- Saved and memory ----
-  { id: "memory", name: "Memory", description: "What your bots remember, and how it's used", category: "saved", icon: "memory", route: { kind: "memory" }, owns: ["memory"], parent: "more", keywords: ["memory", "remember", "notes", "facts", "loose ends"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
-  { id: "indexers", name: "Indexers", description: "Torznab feeds and Prowlarr", category: "saved", icon: "globe", route: { kind: "indexers" }, owns: ["indexers"], parent: "more", links: ["indexers:"], keywords: ["indexers", "indexer", "torznab", "prowlarr", "torrent", "trackers", "feeds"], pinnable: true },
-  { id: "usage", name: "Usage", description: "AI use and limits", category: "saved", icon: "chart", route: { kind: "usage" }, owns: ["usage"], parent: "more", keywords: ["usage", "tokens", "limits", "cost", "credits"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
-
+  { id: "usage", name: "Usage", description: "AI use and limits", category: "settings", parent: "more", icon: "chart", route: { kind: "usage" }, owns: ["usage"], keywords: ["AI use and limits", "usage", "tokens", "limits", "cost", "credits"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
+  { id: "indexers", name: "Indexers", description: "Search sources", category: "settings", parent: "more", icon: "globe", route: { kind: "indexers" }, owns: ["indexers"], links: ["indexers:"], keywords: ["Torznab feeds and Prowlarr", "indexers", "indexer", "torznab", "prowlarr", "torrent", "trackers", "feeds"], pinnable: true },
+  { id: "improvements", name: "Improvements", description: "Request changes", category: "settings", parent: "more", icon: "wrench", route: { kind: "improve" }, owns: ["improve"], links: ["improve:"], keywords: ["Ask for changes to DanDroid and follow them", "improve", "feature request", "fix", "update", "change dandroid"], pinnable: true, bots: ["Improver"] },
   // ---- Settings (one entry per settings page) ----
-  ...SETTINGS_PAGES.map((p): Feature => ({ id: p.id, name: p.tab === "Memory" ? "Memory settings" : p.tab === "Overview" ? "Settings" : p.tab, description: p.description, category: p.category ?? "settings", icon: p.icon, route: { kind: "settings", tab: p.tab }, owns: [], tab: p.tab, parent: "more", keywords: ["settings", ...p.keywords], needs: p.needs, pinnable: true })),
+  ...SETTINGS_PAGES.map((p): Feature => ({ id: p.id, name: p.tab === "Memory" ? "Memory settings" : p.tab === "Overview" ? "All settings by chat" : p.tab, description: p.description, category: p.category ?? "settings", icon: p.icon, route: { kind: "settings", tab: p.tab }, owns: [], tab: p.tab, parent: "more", keywords: ["settings", ...p.keywords], needs: p.needs, pinnable: true })),
 ];
 
 const byId = new Map(FEATURES.map((f) => [f.id, f]));
@@ -183,8 +176,9 @@ export function primaryFor(r: Route): Feature {
   return f ?? PRIMARY[0];
 }
 
-/** Taps from Home to reach a feature: a primary destination is 1, each level below adds 1. */
+/** Shortest path from Chat. Grouped rows take a third tap. Search also reaches Advanced items in three taps. */
 export function taps(f: Feature): number {
+  if (f.parent === "more" && f.category !== "apps") return 3;
   let n = 1;
   for (let cur = f, i = 0; !cur.primary && cur.parent && i < 10; i++) (cur = feature(cur.parent)!), n++;
   return n;
@@ -252,8 +246,23 @@ export function searchFeatures(q: string, c: NavContext): Feature[] {
   return scored.sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name)).map(([, f]) => f);
 }
 
-/** The More directory: listed, offered features grouped by category, in category then registry order. */
-export function directory(c: NavContext): { id: CategoryId; name: string; items: Feature[] }[] {
-  const list = offered(c).filter((f) => f.listed !== false && f.route);
-  return CATEGORIES.map((cat) => ({ id: cat.id, name: cat.name, items: list.filter((f) => f.category === cat.id) })).filter((g) => g.items.length);
+export const forYouItems = (c: NavContext) => offered(c).filter((f) => f.parent === "for-you");
+
+const advanced = ["settings-ai-brain", "usage", "settings-tools", "settings-skills", "settings-memory", "indexers", "improvements", "settings-overview"];
+export const isAdvanced = (f: Feature) => advanced.includes(f.id);
+
+function order(f: Feature) {
+  if (isAdvanced(f)) return 100 + advanced.indexOf(f.id);
+  if (f.id === "goals") return -2;
+  if (f.id === "settings-routines") return -1;
+  return 0;
+}
+
+export function directory(c: NavContext) {
+  const list = offered(c).filter((f) => f.parent === "more" && f.listed !== false && f.route).sort((a, b) => order(a) - order(b));
+  return CATEGORIES.map((cat) => ({ ...cat, items: list.filter((f) => f.category === cat.id) })).filter((g) => g.items.length);
+}
+
+export function waitingCount(cards: number, pendingReplies: number, tasksNeedYou: number) {
+  return cards + pendingReplies + tasksNeedYou;
 }

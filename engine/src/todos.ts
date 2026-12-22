@@ -153,7 +153,7 @@ export interface TodoView {
   suggested: Suggestion[];
   canWait: Todo[];
   doneToday: Todo[];
-  /** For the Home band: important tasks plus bot suggestions (reply suggestions are already counted by Reply Desk). */
+  /** For the For you badge: important tasks plus bot suggestions (reply suggestions are already counted by Reply Desk). */
   needsYou: number;
 }
 

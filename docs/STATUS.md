@@ -43,11 +43,16 @@ it describes.
   access tokens or other `MAUSDROID_*` settings; only the one-run token it needs in a chat. Prowlarr uses the same
   filter (`engine/src/child-env.ts`). Desktop tests: 628, 625 pass, 0 fail, 3 skipped. Not tested on the phone.
 - **Stage 5, assistant support** (one PR per part):
-  - **Never, even with your OK** (branch `never-list`, engine 0.17.95): moving money, trading, buying and driving Meta
+  - **Never, even with your OK** (merged as #149, engine 0.17.95): moving money, trading, buying and driving Meta
     accounts are refused in plain code (`engine/src/never.ts`), before any approval, "always allow" or admin right, and
     again where the action would run. Reading and drafting still work. In the background browser it reads the page to see
     what a click would press; no list can know every pay button on every site. Desktop tests: 643 run, 640 pass, 3 skipped. Not tested on the phone.
-  - Next: three tabs (Chat, For you, Yours), which Dan asked for on 22 Dec, then the other parts.
+  - **Three tabs** (branch `three-tabs`, engine 0.17.96), asked for by Dan on 22 Dec: Chat opens Main; For you lists what
+    needs him, then replies, tasks, heads-ups, today and running jobs (`GET /api/for-you`); Yours holds search and five
+    rows, with rarely used settings under Advanced. On for everyone, no switch. Desktop tests: 648 run, 645 pass, 3 skipped.
+    Not tested on the phone.
+  - In progress: repeating tasks stay on saved code (branch `repeat-tasks`), then more accurate dictation (needs a new app
+    for the phone part), then the other parts.
 
 ## Merged since 7 Dec 2026
 

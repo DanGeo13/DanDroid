@@ -25,7 +25,7 @@ function localDate(date: Date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-const todayDate = () => localDate(new Date());
+export const todayDate = () => localDate(new Date());
 function reminderInputDate(at?: string) {
   const date = at ? new Date(at) : new Date(Date.now() + 60 * 60_000);
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -69,24 +69,51 @@ function Status({ error, load }: { error: string; load: () => void }) {
 const openExpenses = (expenses: Expense[]) => expenses.filter((expense) => expense.nextDueDate !== null).sort((a, b) => a.nextDueDate!.localeCompare(b.nextDueDate!));
 
 type Stop = { key: string; start: string; title: string; venue?: string; place?: { id: string; name: string }; home?: boolean };
-type DayPlans = { stops: Stop[]; problem?: string };
+type DayPlans = { stops: Stop[]; problem?: string; connect?: boolean };
 type TodayJourney = { key: string; title: string; start: string; place?: string; onMyWay: boolean; drive: { options: { leaveBy: string; lateMinutes: number }[] } | null };
-type Load<T> = { data: T | null; error: string };
-
 const hm = (iso: string) => {
   const d = new Date(iso);
   return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "am" : "pm"}`;
 };
 
-/** Loads one route on its own, so a slow or failing route never blanks the rest of the screen. */
-function useRoute<T>(path: string): Load<T> {
-  const [state, setState] = useState<Load<T>>({ data: null, error: "" });
+const cache = new Map<string, unknown>();
+export function useRoute<T>(path: string) {
+  const [data, setData] = useState<T | null>(() => cache.get(path) as T ?? null);
+  const [error, setError] = useState("");
+  const [revision, refresh] = useState(0);
   useEffect(() => {
     let live = true;
-    api<T>(path).then((data) => live && setState({ data, error: "" })).catch((e) => live && setState({ data: null, error: (e as Error).message || "Couldn't load this." }));
-    return () => { live = false; };
-  }, [path]);
-  return state;
+    setError("");
+    const timer = setTimeout(() => live && setError("Taking longer than usual."), 8000);
+    api<T>(path).then((value) => {
+      if (!live) return;
+      cache.set(path, value);
+      setData(value);
+      setError("");
+    }).catch((e) => live && setError(e.message || "Couldn't load this.")).finally(() => clearTimeout(timer));
+    return () => { live = false; clearTimeout(timer); };
+  }, [path, revision]);
+  return { data, error, retry: () => refresh((n) => n + 1) };
+}
+
+export function useDay() {
+  const journeys = useRoute<{ journeys: TodayJourney[] }>("journeys");
+  const todayPlans = useRoute<DayPlans>("places/expected?day=today");
+  const weather = useRoute<{ affecting?: { title: string; related: { place: string }[] }[] }>("weather");
+  const x = weather.data?.affecting?.[0];
+  const warning = x ? { title: x.title.replace(/\s+for\s+.*$/i, ""), places: [...new Set(x.related.map((r) => r.place))], plans: x.related.length } : null;
+  const journeyKeys = new Set((journeys.data?.journeys ?? []).map((j) => j.key));
+  const todayStops = (todayPlans.data?.stops ?? []).filter((s) => !s.home);
+  return { journeys, todayPlans, weather, warning, journeyKeys, todayStops };
+}
+
+export function upcomingPlans(day: ReturnType<typeof useDay>, now = new Date()) {
+  const stops = new Map(day.todayStops.map((s) => [s.key, s]));
+  for (const j of day.journeys.data?.journeys ?? []) {
+    if (!stops.has(j.key)) stops.set(j.key, { ...j, venue: j.place, place: undefined });
+  }
+  return [...stops.values()].filter((s) => Date.parse(s.start) >= now.getTime() && localDate(new Date(s.start)) === localDate(now))
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).slice(0, 3);
 }
 
 type Next = { icon: ComponentChildren; title: string; status: string; note?: string; onClick: () => void };
@@ -117,7 +144,7 @@ function nextBill(overview: Overview, openTracker: () => void): Next | null {
   return { icon: <IconDoc />, title: `${expense.title} · ${dollars(expense.amountCents)}`, status: waiting && find(waiting.expenseId) === expense ? "Waiting for your OK" : isOverdue ? "Overdue" : `Due ${dateLabel(expense.nextDueDate!)}`, onClick: openTracker };
 }
 
-function PlanRows({ plans, journeyKeys, openJourney, openPlaces }: { plans: Stop[]; journeyKeys: Set<string>; openJourney: (key: string) => void; openPlaces: () => void }) {
+export function PlanRows({ plans, journeyKeys, openJourney, openPlaces }: { plans: Stop[]; journeyKeys: Set<string>; openJourney: (key: string) => void; openPlaces: () => void }) {
   return <>{plans.map((s) => {
     const where = s.place?.name || s.venue;
     return <SignRow key={s.key} icon={<IconRing />} title={`${hm(s.start)} · ${s.title}`} note={where || "No venue yet"} onClick={() => (where && journeyKeys.has(s.key) ? openJourney(s.key) : openPlaces())} />;
@@ -143,18 +170,8 @@ function PlaceReminders() {
 
 export function Today({ onBack, openTracker, openArrange, openPlaces, openWeather, openJourneys, openBriefing, openJourney }: { onBack: () => void; openTracker: () => void; openArrange: () => void; openPlaces: () => void; openWeather: () => void; openJourneys: () => void; openBriefing: () => void; openJourney: (key: string) => void }) {
   const { data, error, load } = useOverview();
-  const [warning, setWarning] = useState<{ title: string; places: string[]; plans: number } | null>(null);
-  const journeys = useRoute<{ journeys: TodayJourney[] }>("journeys");
-  const todayPlans = useRoute<DayPlans>("places/expected?day=today");
+  const { journeys, todayPlans, warning, journeyKeys, todayStops } = useDay();
   const tomorrowPlans = useRoute<DayPlans>("places/expected?day=tomorrow");
-  useEffect(() => {
-    void api("weather").then((w) => {
-      const x = w?.affecting?.[0];
-      setWarning(x ? { title: String(x.title).replace(/\s+for\s+.*$/i, ""), places: [...new Set<string>(x.related.map((r: any) => r.place))], plans: x.related.length } : null);
-    }).catch(() => {});
-  }, []);
-  const journeyKeys = new Set((journeys.data?.journeys ?? []).map((j) => j.key));
-  const todayStops = (todayPlans.data?.stops ?? []).filter((s) => !s.home);
   const tomorrowStops = (tomorrowPlans.data?.stops ?? []).filter((s) => !s.home).slice(0, 5);
   // "Next" band: a journey first, then a bill waiting on Dan, then the weather warning, otherwise nothing.
   const nextItem: Next | null = nextJourney(journeys.data?.journeys ?? [], openJourney)

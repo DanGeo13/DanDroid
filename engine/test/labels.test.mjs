@@ -20,7 +20,7 @@ test("bot descriptions read as plain words, not instructions", () => {
 });
 
 test("screens are titled with the names used in the bottom bar and More", () => {
-  const titles = { "ui/src/resources.tsx": "Saved", "ui/src/jobs.tsx": "Work list", "ui/src/alerts.tsx": "Notifications", "ui/src/reply.tsx": "Reply Desk" };
+  const titles = { "ui/src/resources.tsx": "Saved", "ui/src/jobs.tsx": "Ongoing jobs", "ui/src/alerts.tsx": "Notifications", "ui/src/reply.tsx": "Reply Desk" };
   for (const [file, name] of Object.entries(titles)) {
     assert.match(read(file), new RegExp(`<h1>${name}</h1>`), file);
     assert.ok(nav.FEATURES.some((f) => f.name === name), `${name} is a registry name`);

@@ -83,19 +83,35 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     page.on("pageerror", (x) => errors.push(String(x)));
     page.on("request", (r) => loaded.push(r.url()));
 
-    // Off (the default): no tab bar, no screen chunks downloaded.
+    // Off (the default): no extra bar, no screen chunks downloaded.
     await page.goto(`${e.base}/`);
-    await page.waitForSelector(".signnav");
-    // Approvals, Memory and Usage live in More (the old extra bar on Home is gone).
-    const fromMore = async (name) => {
-      if (!(await page.locator(".more-page").count())) await page.locator(".signnav button:visible", { hasText: "More" }).click();
+    await page.waitForSelector(".signnav:visible");
+    const tab = (name) => page.locator(".signnav button:visible", { hasText: name }).click();
+    const openGroup = async (name) => {
+      const button = page.getByRole("button", { name, exact: true });
+      if (await button.getAttribute("aria-expanded") !== "true") await button.click();
+    };
+    const openFeature = async (name, group) => {
+      await tab(group ? "Yours" : "For you");
+      if (!group) return page.locator(".feed-links").getByRole("button", { name, exact: true }).click();
+      await openGroup(group);
+      if (name === "Usage") await openGroup("Advanced");
       await page.locator(".sign-row", { has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) }).first().click();
     };
-    await page.locator(".signnav button:visible", { hasText: "More" }).click();
-    await page.waitForSelector(".more-page");
+    await page.waitForSelector(".chat-top .chats-button");
+    assert.equal(await page.evaluate(() => window.mausdroidBack()), false);
+    assert.equal(await page.locator(".chat-top [aria-label=Back]").count(), 0);
+    assert.equal(await page.locator(".signnav button:visible").count(), 3);
+    await tab("Yours");
+    await openGroup("Settings");
+    assert.equal(await page.locator(".more-page > section").count(), 5);
+    assert.equal(await page.locator(".group-toggle[aria-expanded=true]").count(), 1);
     assert.equal(await page.locator(".tabbar").count(), 0, "no extra bar on Home");
+    await openGroup("Advanced");
     assert.equal(await page.locator('.sign-row:has-text("Usage")').count(), 0, "nothing new shows while the flag is off");
-    await page.locator('button[aria-label="Back"]').click();
+    assert.equal(await page.locator('.topbar [aria-label="Back"]').count(), 0);
+    assert.equal(await page.evaluate(() => window.mausdroidBack()), true);
+    await page.waitForSelector(".chat-top");
 
     // A pretend bot card and automation step (answers are captured, never sent to the engine).
     const now = new Date().toISOString();
@@ -110,15 +126,18 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
 
     for (const name of ["ui.nebula", "ui.pant"]) assert.equal((await e.call("/api/features", "PUT", { name, on: true })).status, 200);
     await page.reload();
-    await page.waitForSelector(".signnav");
+    await page.waitForSelector(".signnav:visible");
     assert.equal(await page.locator(".tabbar").count(), 0, "still no extra bar on Home");
     assert.ok(!loaded.some((u) => /chunks\/(approvals|usage|memory-screen)-/.test(u)), "screens aren't downloaded until opened");
-    await page.locator(".signnav button:visible", { hasText: "More" }).click();
-    await page.waitForSelector(".more-page");
-    assert.match(await page.locator(".more-page").innerText(), /Approvals[\s\S]*Automations[\s\S]*Memory[\s\S]*Usage/);
+    await tab("Yours");
+    for (const [group, label] of [["Goals and routines", "Automations"], ["Saved and memory", "Memory"], ["Settings", "Usage"]]) {
+      await openGroup(group);
+      if (label === "Usage") await openGroup("Advanced");
+      assert.match(await page.locator(".more-page").innerText(), new RegExp(label));
+    }
 
     // Approvals: both items listed; Edit opens a sheet; approve with changes.
-    await fromMore("Approvals");
+    await openFeature("Approvals");
     await page.waitForSelector("text=Post the newsletter");
     assert.ok(loaded.some((u) => /chunks\/approvals-/.test(u)), "loaded on first open");
     await page.waitForSelector("text=Send the email to Sam?");
@@ -151,7 +170,7 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     await page.locator('button[aria-label="Back"]').click();
 
     // Automations: New routine sheet, schedule list.
-    await fromMore("Automations");
+    await openFeature("Automations", "Goals and routines");
     await page.waitForSelector("text=Schedule: next 7 days");
     await page.locator('button:has-text("New routine")').click();
     await page.waitForSelector('[role="dialog"] >> text=What should the bot do each time?');
@@ -160,10 +179,10 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     await page.locator('button[aria-label="Back"]').click();
 
     // Memory and Usage.
-    await fromMore("Memory");
+    await openFeature("Memory", "Saved and memory");
     await page.waitForSelector("text=Remembered facts");
     await page.locator('button[aria-label="Back"]').click();
-    await fromMore("Usage");
+    await openFeature("Usage", "Settings");
     await page.waitForSelector("text=Saved by each setting");
     assert.match(await page.locator(".bars").nth(1).innerText(), /You \(chats\)/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 400, "no sideways scrolling on a phone");
