@@ -32,10 +32,9 @@ export interface ProviderConfig {
 export const PROVIDER_PRESETS: ProviderConfig[] = [
   // Your subscriptions: sign in with your account (no API keys). Each runs the company's official program.
   { id: "chatgpt", label: "ChatGPT", kind: "subscription", subId: "chatgpt", defaultModel: "default", models: ["default"], runOn: "phone", enabled: false, needsKey: false, note: "Sign in with your ChatGPT account (Plus, Pro, Business or Edu). ChatGPT answers and uses DanDroid's tools with your approvals; it doesn't run commands or edit files." },
-  // Other models: API keys, free services, and local models.
+  // Other models: API keys and free services.
   { id: "openrouter", label: "OpenRouter (many models, some free)", kind: "openai", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "openrouter/auto", models: ["openrouter/auto"], enabled: false, needsKey: true, free: true, note: "Models ending in :free cost nothing." },
   { id: "groq", label: "Groq (free tier)", kind: "openai", baseUrl: "https://api.groq.com/openai/v1", defaultModel: "llama-3.3-70b-versatile", models: ["llama-3.3-70b-versatile"], enabled: false, needsKey: true, free: true },
-  { id: "local", label: "Local / custom model (phone, PC or any device)", kind: "openai", baseUrl: "http://127.0.0.1:11434/v1", defaultModel: "llama3.2", models: [], enabled: false, needsKey: false, free: true, note: "Any OpenAI-compatible server: on this phone, your PC over Tailscale, or another device." },
 ];
 
 /**
@@ -58,13 +57,8 @@ export interface Settings {
   localModel?: { model?: string; contextSize?: number; autoStart?: boolean; /** The AIModels folder the person granted (a content:// tree link). */ folder?: string };
   /** Decision Intelligence mode. Older runner settings are ignored. */
   decision?: Partial<import("./decision/manager.ts").DecisionPrefs>;
-  /** Phone model first (local-first.ts): on by default; "calls" also uses it in voice calls. */
   experts?: Partial<import("./intelligence/lifecycle.ts").ExpertPrefs>;
-  localFirst?: { on?: boolean; calls?: boolean };
-  /** Who may think for DanDroid (policy.ts). localOnly: everyday help uses only the phone's own AI. Off by default. */
-  policy?: { localOnly?: boolean };
-  /** The one-tool gateway (gateway.ts): "local" = the phone's AI gets it (default), "all" = every API bot gets only it, "off". */
-  gateway?: "local" | "all" | "off";
+  gateway?: "all" | "off";
   /** One conversation across AIs and bots (shared-context.ts): "acrossBots" off hides other bots' chats. */
   sharedContext?: { acrossBots?: boolean };
   onboardingDone: boolean;
@@ -126,6 +120,7 @@ const settingsFile = collection<Settings>("settings", {
 });
 
 settingsFile.update((s) => {
+  if (s.gateway !== "all") s.gateway = "off";
   s.providerOrder ??= [...DEFAULT_PROVIDER_ORDER];
   s.lastProvider ??= {};
   s.voice ??= { engine: "phone", readReplies: "voice", rate: 1 };
@@ -136,7 +131,7 @@ settingsFile.update((s) => {
 // old API-key entries for Claude/ChatGPT and Gemini are removed, new presets appear.
 settingsFile.update((s) => {
   // Gemini (API key or sign-in) and Claude Code were removed: ChatGPT is the subscription.
-  s.providers = s.providers.filter((p) => !RENAMED[p.id] && p.id !== "gemini");
+  s.providers = s.providers.filter((p) => !RENAMED[p.id] && p.id !== "gemini" && p.id !== "local");
   for (const p of PROVIDER_PRESETS) {
     const have = s.providers.find((x) => x.id === p.id);
     if (!have) s.providers.push(p);
@@ -150,8 +145,9 @@ settingsFile.update((s) => {
   s.providers.sort((a, b) => order(a.id) - order(b.id));
   if (s.defaultProvider && RENAMED[s.defaultProvider]) s.defaultProvider = RENAMED[s.defaultProvider];
   if (s.defaultProvider === "gemini") s.defaultProvider = null;
-  if (s.defaultProvider && !s.providers.find((p) => p.id === s.defaultProvider)) s.defaultProvider = null;
-  s.providerOrder = [...new Set((s.providerOrder ?? []).map((id) => RENAMED[id] ?? id))];
+  // Keep the old default until startup migration moves bots that inherit it.
+  if (s.defaultProvider !== "local" && s.defaultProvider && !s.providers.find((p) => p.id === s.defaultProvider)) s.defaultProvider = null;
+  s.providerOrder = [...new Set((s.providerOrder ?? []).filter(id => id !== "local").map((id) => RENAMED[id] ?? id))];
 });
 
 export const renamedProvider = (id: string | null) => (id && RENAMED[id]) || id;

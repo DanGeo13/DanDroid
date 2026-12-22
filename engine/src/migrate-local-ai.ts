@@ -39,19 +39,20 @@ export async function migrateLocalAi() {
       moved.push(typeof r.title === "string" && r.title ? `routine "${r.title}"` : "an unnamed routine");
     }
   }
-  updateSettings(prefs => {
+  updateSettings(current => {
+    const prefs = current as Omit<typeof current, "gateway"> & { gateway?: string; localFirst?: { on?: boolean; calls?: boolean }; policy?: { localOnly?: boolean } };
     if (prefs.defaultProvider && phone.has(prefs.defaultProvider)) {
       prefs.defaultProvider = "chatgpt";
       moved.push("the default AI");
     }
     if (prefs.localFirst?.on || prefs.localFirst?.calls) {
-      delete prefs.localFirst;
       changes.push("Turned off phone model first");
     }
     if (prefs.policy?.localOnly === true) {
-      prefs.policy.localOnly = false;
       changes.push("Turned off local AI only");
     }
+    delete prefs.localFirst;
+    delete prefs.policy;
     if (prefs.gateway === "local") {
       prefs.gateway = "off";
       changes.push("Turned off the phone AI tool gateway");

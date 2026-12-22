@@ -95,7 +95,7 @@ export function standingGoals(now = Date.now()): StandingGoal[] {
       },
     },
     {
-      id: "local-first",
+      id: "on-device-work",
       title: "Do the work on the phone where it can",
       why: "On-phone work is private, free and works offline. Online AI is for what the phone can't do well.",
       check: () => {

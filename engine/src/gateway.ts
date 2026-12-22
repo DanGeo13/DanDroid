@@ -654,5 +654,4 @@ export async function handle(ctx: GatewayCtx, input: Record<string, any>): Promi
   }
 }
 
-/** How the gateway is used: "local" (phone-model turns get it; the default), "all" (every API bot gets only this tool), "off". */
-export type GatewayMode = "local" | "all" | "off";
+export type GatewayMode = "all" | "off";

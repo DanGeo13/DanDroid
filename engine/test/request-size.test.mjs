@@ -105,7 +105,7 @@ test("end to end: a routine run only sends its allowed tools, and the log has nu
     const chat = await e.until(async () => m.seen.find((b) => /plain chat/.test(JSON.stringify(b.messages))), "chat request");
     assert.ok((chat.tools ?? []).length > 2, "ordinary chats keep the bot's tools");
     const log = await e.until(async () => e.log().includes("routine=rt_") && e.log(), "request log");
-    assert.match(log, /\[request\] bot="[^"]+" provider=local model=fake routine=rt_\w+ outcome=sent estimated_tokens:/);
+    assert.match(log, /\[request\] bot="[^"]+" provider=standin model=fake routine=rt_\w+ outcome=sent estimated_tokens:/);
     assert.ok(!/PRIVATE-PROMPT-WORDS|plain chat/.test(log.split("\n").filter((l) => l.startsWith("[request]")).join("\n")));
   } finally {
     await e.stop();

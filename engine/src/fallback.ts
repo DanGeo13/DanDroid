@@ -6,7 +6,7 @@
 import { sanitiseError } from "./output-cap.ts";
 
 /** The default backup order (the person edits it in Settings → AI → If an AI fails). ChatGPT comes first. */
-export const DEFAULT_PROVIDER_ORDER = ["chatgpt", "openrouter", "groq", "local"];
+export const DEFAULT_PROVIDER_ORDER = ["chatgpt", "openrouter", "groq"];
 
 export interface Candidate {
   id: string;
@@ -113,7 +113,7 @@ export function allFailedMessage(tried: (string | { label: string; error?: strin
   const labels = items.map((t) => t.label);
   const names = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}` : (labels[0] ?? "your AI");
   const why = items.filter((t) => t.error).map((t) => `- ${t.label}: ${whyLine(t.error!)}`);
-  return `I couldn't get a reply. I tried ${names}, and none of them worked.${why.length ? `\n${why.join("\n")}\n` : " "}Open Settings → AI and check that each one is signed in or has a working key and enough credit. To use only the AI on this phone, say "use local models only".`;
+  return `I couldn't get a reply. I tried ${names}, and none of them worked.${why.length ? `\n${why.join("\n")}\n` : " "}Open Settings → AI and check that each one is signed in or has a working key and enough credit.`;
 }
 
 /** One short reason for one AI: our own plain sentences as they are, otherwise the kind of failure. */

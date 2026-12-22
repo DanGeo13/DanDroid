@@ -60,7 +60,7 @@ test("improver: setup, max 5, refusals, approve / not now / dismiss, code hand-o
     // A routine with a problem for Improver to fix.
     routineId = (await e.call("/api/routines", "POST", { botId: maus.id, title: "School site check", prompt: "Check the site.", schedule: { kind: "daily", time: "09:00" } })).data.id;
 
-    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake", approvalMode: "auto" });
+    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "standin", model: "fake", approvalMode: "auto" });
     await e.call(`/api/routines/${routine.id}/run`, "POST", {});
     const run = await e.until(async () => (await e.call(`/api/routines/${routine.id}/runs`)).data.find((x) => ["succeeded", "failed"].includes(x.status)), "night run", 20000);
     assert.equal(run.status, "succeeded", run.error);

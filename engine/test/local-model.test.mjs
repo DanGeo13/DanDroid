@@ -31,7 +31,7 @@ async function fakePhone() {
   return { url: `http://127.0.0.1:${server.address().port}`, st, close: () => server.close() };
 }
 
-test("local model: catalog download, custom Hugging Face link, start makes it the Local provider, stop, delete", { timeout: 60000 }, async () => {
+test("local model: catalog download, custom Hugging Face link, start, stop, delete", { timeout: 60000 }, async () => {
   const ph = await fakePhone();
   const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
   try {
@@ -63,23 +63,12 @@ test("local model: catalog download, custom Hugging Face link, start makes it th
     assert.ok((await e.call("/api/local-model")).data.models.some((m) => m.name === "FromLaptop-Q4_K_M.gguf"));
     await e.call("/api/local-model/delete", "POST", { name: "FromLaptop-Q4_K_M.gguf" });
 
-    // Start → the Local provider points at the phone's model.
     const s = await e.call("/api/local-model/start", "POST", { name: "Qwen3-1.7B-Q8_0.gguf" });
     assert.equal(s.status, 200);
     assert.equal(s.data.model, "Qwen3-1.7B-Q8_0");
-    const local = (await e.call("/api/settings")).data.providers.find((p) => p.id === "local");
-    assert.equal(local.baseUrl, "http://127.0.0.1:8740/v1");
-    assert.equal(local.defaultModel, "Qwen3-1.7B-Q8_0");
-    assert.equal(local.enabled, true);
+    assert.ok(!(await e.call("/api/settings")).data.providers.some(p => p.id === "local"));
     assert.equal((await e.call("/api/local-model")).data.autoStart, true, "comes back after a restart");
 
-    // Another app took 8740, so the phone's runner moved to 8743: the Local provider follows it.
-    ph.st.port = 8743;
-    await e.call("/api/local-model");
-    assert.equal((await e.call("/api/settings")).data.providers.find((p) => p.id === "local").baseUrl, "http://127.0.0.1:8743/v1");
-    ph.st.port = 8740;
-    await e.call("/api/local-model");
-    assert.equal((await e.call("/api/settings")).data.providers.find((p) => p.id === "local").baseUrl, "http://127.0.0.1:8740/v1");
 
     await e.call("/api/local-model/stop", "POST", {});
     assert.equal(ph.st.running, null);
@@ -92,16 +81,13 @@ test("local model: catalog download, custom Hugging Face link, start makes it th
   }
 });
 
-test("local model: any bot can manage it from chat, and a chat on the Local provider goes to the phone's model", { timeout: 60000 }, async () => {
+test("local model: any bot can manage it from chat", { timeout: 60000 }, async () => {
   const ph = await fakePhone();
   ph.st.models.push("Qwen3-1.7B-Q8_0.gguf");
   const queue = [];
   const cloud = await fakeModel((body) => (["tool", "user"].includes(body.messages.at(-1).role) ? queue.shift() ?? { text: "Done." } : { text: "Done." }));
-  // Stands in for llama-server on the phone (OpenAI chat API).
-  const onPhone = await fakeModel(() => ({ text: "Hello from the phone." }));
   const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
   try {
-    // The bots' usual AI is a separate endpoint, so pointing "Local" at the phone doesn't touch it.
     await e.call("/api/settings/providers/cloud", "PUT", { kind: "openai", label: "Cloud", baseUrl: cloud.url, defaultModel: "fake", enabled: true });
     await e.call("/api/settings/general", "PUT", { defaultProvider: "cloud" });
     const st = (await e.call("/api/state")).data;
@@ -111,124 +97,9 @@ test("local model: any bot can manage it from chat, and a chat on the Local prov
     await e.call(`/api/bots/${researcher.id}/messages`, "POST", { text: "run the local model" });
     await e.until(async () => ph.st.running === "Qwen3-1.7B-Q8_0.gguf", "started from chat");
 
-    // Point the Local provider at the stand-in (the real one is 127.0.0.1:8740) and chat with a bot on it.
-    const local = (await e.call("/api/settings")).data.providers.find((p) => p.id === "local");
-    assert.equal(local.defaultModel, "Qwen3-1.7B-Q8_0");
-    await e.call("/api/settings/providers/local", "PUT", { baseUrl: `${onPhone.url}/v1` });
-    await e.call(`/api/bots/${researcher.id}`, "PATCH", { providerId: "local", model: null });
-    await e.call(`/api/bots/${researcher.id}/messages`, "POST", { text: "hi" });
-    await e.until(async () => (await e.call(`/api/bots/${researcher.id}/messages`)).data.some((m) => m.role === "assistant" && /Hello from the phone/.test(m.text)), "answer from the phone model");
-    assert.equal(onPhone.seen.at(-1).model, "Qwen3-1.7B-Q8_0");
   } finally {
     await e.stop();
     cloud.close();
-    onPhone.close();
-    ph.close();
-  }
-});
-
-test("'use local models only' works with no AI reachable: it switches, starts the phone's AI, and later chats start it again", { timeout: 90000 }, async () => {
-  const ph = await fakePhone();
-  ph.st.models.push("Qwen3-1.7B-Q8_0.gguf");
-  ph.st.port = 8752; // the phone's runner answers on a runner port, like the real one (8740–8760)
-  // The phone's model: answers, or (for "add milk") uses the one gateway tool: discover, then execute.
-  // A stand-in weather service (Open-Meteo's place search and forecast), the same numbers every day.
-  const days = Array.from({ length: 10 }, (_, k) => new Date(Date.now() + (k - 1) * 86_400_000).toISOString().slice(0, 10));
-  const wx = http.createServer((req, res) => {
-    res.writeHead(200, { "content-type": "application/json" });
-    if (req.url.startsWith("/v1/search")) return res.end(JSON.stringify({ results: [{ name: "Parramatta", admin1: "New South Wales", country_code: "AU", latitude: -33.81, longitude: 151.0 }] }));
-    const fill = (v) => days.map(() => v);
-    res.end(JSON.stringify({ daily: { time: days, weather_code: fill(61), temperature_2m_max: fill(27.4), temperature_2m_min: fill(17.2), precipitation_probability_max: fill(70), precipitation_sum: fill(4.2), wind_speed_10m_max: fill(22), uv_index_max: fill(9) } }));
-  });
-  await new Promise((r) => wx.listen(0, "127.0.0.1", r));
-  const wxUrl = `http://127.0.0.1:${wx.address().port}`;
-  const onPhone = await fakeModel((body) => {
-    const i = body.messages.findLastIndex((m) => m.role === "user");
-    const last = JSON.stringify(body.messages[i]);
-    // What happened on Dan's phone: a tool name in the action slot, then nothing to say. Now it's guided, the
-    // read-only weather tool runs, and an empty answer gets one plain retry.
-    if (last.includes("Now answer my last message")) return { text: "Tomorrow in Parramatta: showers, 17 to 27°C, 70% chance of rain." };
-    if (last.includes("the weather tomorrow, is it") || body.messages.slice(i).some((m) => m.role === "tool")) {
-      const tools = body.messages.slice(i).filter((m) => m.role === "tool");
-      if (last.includes("the weather tomorrow, is it") && tools.length === 0) return { tool: "dandroid_gateway", args: { action: "routine_run_now", id: "run_e4a9642f6eb9418b" } };
-      if (last.includes("the weather tomorrow, is it") && tools.length === 1) return { tool: "dandroid_gateway", args: { action: "weather_forecast", place: "Parramatta", day: "tomorrow" } };
-      if (last.includes("the weather tomorrow, is it")) return { text: "" };
-    }
-    if (!last.includes("pop milk")) return { text: "Hello from the phone." };
-    const toolsSince = body.messages.slice(i).filter((m) => m.role === "tool").length;
-    if (toolsSince === 0) return { tool: "dandroid_gateway", args: { action: "discover", query: "add a task to my list" } };
-    if (toolsSince === 1) return { tool: "dandroid_gateway", args: { action: "execute", tool: "task_add", args: { title: "Buy milk" } } };
-    return { text: "Added milk to your tasks." };
-  }, { port: 8752 });
-  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x", MAUSDROID_OPEN_METEO: wxUrl, MAUSDROID_OPEN_METEO_GEO: wxUrl } });
-  try {
-    const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
-    const said = async () => (await e.call(`/api/bots/${main.id}/messages`)).data.filter((m) => m.role === "assistant");
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "Use local models only" });
-    const done = await e.until(async () => (await said()).find((m) => /Only the AI on this phone answers now/.test(m.text)), "switched without an AI");
-    assert.match(done.text, /Qwen3-1\.7B-Q8_0/);
-    assert.equal(ph.st.running, "Qwen3-1.7B-Q8_0.gguf", "the phone's AI was started");
-    assert.equal((await e.call("/api/self-settings")).data.find((s) => s.name === "local_only").value, true);
-
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "hi" });
-    await e.until(async () => (await said()).some((m) => /Hello from the phone/.test(m.text)), "answered on the phone");
-    const sent = onPhone.seen.at(-1);
-    assert.deepEqual(sent.tools.map((t) => t.function.name), ["dandroid_gateway"], "exactly one tool: the gateway");
-    assert.ok(JSON.stringify(sent).length / 3 < 4096, "the whole request, tool included, fits the phone model's memory");
-    assert.match(JSON.stringify(sent.messages), /the only AI the person allows/);
-
-    // The phone's AI acts through the gateway: discover, then execute (the real task tool, its normal checks).
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "can you pop milk on my task list for later" });
-    await e.until(async () => (await said()).some((m) => /Added milk/.test(m.text)), "acted through the gateway", 20000);
-    assert.ok((await e.call("/api/todos")).data.canWait.some((t) => t.title === "Buy milk"));
-    const discovered = onPhone.seen.find((b) => b.messages.at(-1).role === "tool");
-    assert.match(JSON.stringify(discovered.messages.at(-1)), /task_add\(title\*/, "discover listed task_add with its required args");
-    for (const b of onPhone.seen.slice(-3)) assert.ok(JSON.stringify(b).length / 3 < 4096, "every round fits");
-
-    // "What is the weather tomorrow": it uses the internet through the gateway, even with a muddled first try.
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "so umm the weather tomorrow, is it going to be nice do you reckon" });
-    await e.until(async () => (await said()).some((m) => /Tomorrow in Parramatta: showers/.test(m.text)), "answered the weather", 20000);
-    const rounds = onPhone.seen.filter((b) => JSON.stringify(b.messages).includes("the weather tomorrow, is it"));
-    const results = rounds.at(-1).messages.filter((m) => m.role === "tool").map((m) => String(m.content));
-    assert.match(results[0], /routine_run_now is a tool, not an action/, "the wrong tool wasn't run, and it was told how to ask");
-    assert.match(results[1], /Tomorrow in Parramatta, New South Wales: showers, 17 to 27°C, 70% chance of rain \(about 4\.2 mm\), wind up to 22 km\/h, UV 9/);
-    assert.ok(!(await said()).some((m) => /<tool_call>|empty answer/.test(m.text)));
-
-    // Asked plainly, the weather needs no AI at all: plain code answers in about a second.
-    const before = onPhone.seen.length;
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "Will it rain in Parramatta on Friday?" });
-    const quick = await e.until(async () => (await said()).find((m) => /^Friday|in Parramatta, New South Wales/.test(m.text) && /\(Forecast by Open-Meteo\.\)$/.test(m.text) && !/^Tomorrow in Parramatta: showers/.test(m.text)), "quick weather", 10000);
-    assert.match(quick.text, /70% chance of rain/);
-    assert.equal(onPhone.seen.length, before, "no AI was asked");
-
-    // The phone stopped the model (memory, restart): the next message starts it again instead of failing.
-    ph.st.running = null;
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "still there?" });
-    await e.until(async () => (await said()).filter((m) => /Hello from the phone/.test(m.text)).length === 2, "started again on demand");
-    assert.equal(ph.st.running, "Qwen3-1.7B-Q8_0.gguf");
-
-    // Back to online AI, also without an AI.
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "use online AI again" });
-    await e.until(async () => (await said()).some((m) => /online AI is allowed again/.test(m.text)), "switched back");
-    assert.equal((await e.call("/api/self-settings")).data.find((s) => s.name === "local_only").value, false);
-  } finally {
-    await e.stop();
-    onPhone.close();
-    ph.close();
-    wx.close();
-  }
-});
-
-test("with no model downloaded, 'local only' says exactly what's missing", { timeout: 60000 }, async () => {
-  const ph = await fakePhone();
-  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
-  try {
-    const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
-    await e.call(`/api/bots/${main.id}/messages`, "POST", { text: "local only" });
-    const m = await e.until(async () => (await e.call(`/api/bots/${main.id}/messages`)).data.find((x) => x.role === "assistant"), "reply");
-    assert.match(m.text, /no AI model is downloaded on this phone yet/);
-  } finally {
-    await e.stop();
     ph.close();
   }
 });

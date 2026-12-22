@@ -258,15 +258,11 @@ test("normal chat runs a local team: planner, builder, inspector and communicato
   assert.ok(events.some((event) => event.type === "expert.activity" && String(event.text).includes("Inspector")));
   assert.ok(events.some((event) => event.type === "expert.activity" && String(event.text).includes("Trying another")));
 
-  // Local AI only: the fallback is the AI on this device (here the loopback "local" provider), never an online one.
-  await e.call("/api/policy", "PUT", { localOnly: true });
-  await send("Plan one more project", /Usual AI reply/);
-  assert.match(await steps(), /So the AI on this device is answering as usual/);
   // One model per turn: when the AI on this device runs on the phone's own model runner, a specialist that was loaded
   // and then failed isn't followed by a second on-phone model in the same turn. Sent again, the AI on this device answers.
   const ownRunner = await fakeModel(() => ({ text: "Runner reply" }), { port: 8754 });
   t.after(() => ownRunner.close());
-  await e.call("/api/settings/providers/local", "PUT", { baseUrl: "http://127.0.0.1:8754/v1" });
+  await e.call("/api/settings/providers/standin", "PUT", { baseUrl: "http://127.0.0.1:8754/v1" });
   const stopped = await send("Plan a last project", /doesn't start a second on-phone AI/);
   assert.equal(stopped.status, "error");
   assert.equal(ownRunner.seen.length, 0, "no second on-phone model in that turn");
@@ -274,8 +270,7 @@ test("normal chat runs a local team: planner, builder, inspector and communicato
   const loadsBefore = launched.length;
   await send("Plan a last project", /no AI model is downloaded on this phone yet/);
   assert.equal(launched.length, loadsBefore, "the retry skipped the specialists");
-  await e.call("/api/settings/providers/local", "PUT", { baseUrl: usual.url });
-  await e.call("/api/policy", "PUT", { localOnly: false });
+  await e.call("/api/settings/providers/standin", "PUT", { baseUrl: usual.url });
 
   // External inference blocked: no fallback to any other AI; the specialist's error is shown.
   await e.call("/api/experts", "PUT", { external: "blocked" });

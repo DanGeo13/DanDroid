@@ -112,11 +112,11 @@ test("smart models: a busy free model hands the request to the paid model once",
     m.close?.();
     fs.rmSync(e.dir, { recursive: true, force: true });
   });
-  await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: m.url, defaultModel: "paid-model", models: ["tiny:free", "paid-model"] });
-  await e.call("/api/settings/general", "PUT", { defaultProvider: "local" });
-  assert.equal((await e.call("/api/models/smart", "PUT", { provider: "local", ladder: { standard: "paid-model", preferFree: true } })).status, 200);
+  await e.call("/api/settings/providers/standin", "PUT", { kind: "openai", enabled: true, baseUrl: m.url, defaultModel: "paid-model", models: ["tiny:free", "paid-model"] });
+  await e.call("/api/settings/general", "PUT", { defaultProvider: "standin" });
+  assert.equal((await e.call("/api/models/smart", "PUT", { provider: "standin", ladder: { standard: "paid-model", preferFree: true } })).status, 200);
   const bot = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
-  await e.call(`/api/bots/${bot.id}`, "PATCH", { providerId: "local", model: "auto" });
+  await e.call(`/api/bots/${bot.id}`, "PATCH", { providerId: "standin", model: "auto" });
   await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "hi" });
   const reply = await e.until(async () => (await e.call(`/api/bots/${bot.id}/messages`)).data.find((x) => x.role === "assistant" && x.status === "done" && x.text), "reply", 15000);
   assert.equal(reply.text, "Answered by the paid model");

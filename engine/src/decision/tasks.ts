@@ -49,10 +49,6 @@ export const TASKS = {
     ["yes", "Yes: new, much larger than usual, odd timing, or looks duplicated."],
     ["no", "No: it matches normal spending."],
   ], "no"),
-  escalate: t("escalate", "Can a small on-phone AI answer this well, or does it need the bigger AI?", [
-    ["phone_model", "The small on-phone AI: short, simple, no live information or tools."],
-    ["own_ai", "The bigger AI: long or complex work, live information, research or tools."],
-  ], "own_ai"),
   priority: t("priority", "How urgent is this task?", [
     ["urgent", "Urgent: needs doing within hours."],
     ["today", "Today."],

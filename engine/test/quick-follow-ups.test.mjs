@@ -1,10 +1,13 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 // Plain code first: everyday requests and their short follow-ups ("Tomorrow?", "And Saturday?") are answered with no AI
-// and no model started; local-only mode never blocks the internet tools; a normal chat turn starts one model at most.
+// and no model started. API bots can fetch pages through the gateway.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { load } from "./_load.mjs";
-import { fakeModel, startEngine } from "./_engine.mjs";
+import { fakeModel, startEngine, useModel } from "./_engine.mjs";
 import { fakeComposio } from "./_composio.mjs";
 
 const q = await load("src/quick-answers.ts");
@@ -144,25 +147,25 @@ test("'what's the weather tomorrow?' then 'Tomorrow?', 'And Saturday?', 'What ab
   }
 });
 
-test("Local AI only never blocks the internet: weather answers, and the phone's AI can fetch a page; one model per chat turn", { timeout: 90000 }, async () => {
+test("quick weather bypasses AI and gateway all lets the bot fetch a page", { timeout: 90000 }, async () => {
   const ph = await fakePhone();
-  ph.st.models.push("Small-Q4_K_M.gguf");
   const wx = await fakeWeather();
   const page = http.createServer((_req, res) => (res.writeHead(200, { "content-type": "text/html" }), res.end("<html><body><p>Opening hours at shop.example: 9 to 5.</p></body></html>")));
   await new Promise((r) => page.listen(0, "127.0.0.1", r));
   const pageUrl = `http://127.0.0.1:${page.address().port}/hours`;
-  // The phone's AI (on a runner port, like the real one): fetches the page through the gateway, then answers.
-  const onPhone = await fakeModel((body) => {
+  const model = await fakeModel((body) => {
     const i = body.messages.findLastIndex((m) => m.role === "user");
     const last = JSON.stringify(body.messages[i]);
     const tools = body.messages.slice(i).filter((m) => m.role === "tool");
     if (!last.includes("opening hours")) return { text: "Hello from the phone." };
     if (!tools.length) return { tool: "dandroid_gateway", args: { action: "execute", tool: "web_fetch", args: { url: pageUrl, render: "never" } } };
     return { text: /9 to 5/.test(JSON.stringify(tools)) ? "It's open 9 to 5." : "I couldn't read the page." };
-  }, { port: 8753 });
-  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x", MAUSDROID_OPEN_METEO: wx.url, MAUSDROID_OPEN_METEO_GEO: wx.url } });
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-"));
+  fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ providers: [], website: {}, tailscale: {}, composio: {}, gateway: "all", timeZone: "Australia/Sydney" }));
+  const e = await startEngine({ dir, env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x", MAUSDROID_OPEN_METEO: wx.url, MAUSDROID_OPEN_METEO_GEO: wx.url } });
   try {
-    // (No stand-in online AI here: one on 127.0.0.1 counts as your own device. Other tests cover the refusal.)
+    await useModel(e, model.url);
     const main = (await e.call("/api/state")).data.bots.find((b) => b.name === "Main");
     await e.call(`/api/bots/${main.id}`, "PATCH", { approvalMode: "auto" });
     const replies = async () => (await e.call(`/api/bots/${main.id}/messages`)).data.filter((m) => m.role === "assistant");
@@ -173,28 +176,21 @@ test("Local AI only never blocks the internet: weather answers, and the phone's 
       assert.match(got.text, match, text);
       return got;
     };
-    // Switched on the way you do it in chat; that starts the phone's AI once. Then the phone stops it (memory).
-    await ask("Use local models only", /Only the AI on this phone answers now/);
-    assert.equal((await e.call("/api/policy")).data.localOnly, true);
-    assert.equal(ph.starts(), 1);
-    ph.st.running = null;
     // Weather (Open-Meteo) and its follow-up: plain code, internet allowed, nothing started.
     await ask("Will it rain in Parramatta on Friday?", /in Parramatta, New South Wales: showers/);
     await ask("And Saturday?", /in Parramatta, New South Wales: showers/);
     assert.ok(wx.hits.some((u) => u.startsWith("/v1/forecast")), "the forecast was fetched from the internet");
-    assert.equal(ph.starts(), 1, "a quick turn never starts a model");
-    assert.equal(onPhone.seen.length, 0, "no AI was asked");
+    assert.equal(ph.starts(), 0, "a quick turn never starts a model");
+    assert.equal(model.seen.length, 0, "no AI was asked");
 
-    // A normal chat turn: the phone's AI is started once (one model), the online AI is never used.
     await ask("hi", /Hello from the phone/);
-    assert.equal(ph.starts(), 2, "exactly one model started for the chat turn");
-    // The phone's AI uses the internet through its one tool, with Local AI only on.
+    assert.deepEqual(model.seen[0].tools.map(t => t.function.name), ["dandroid_gateway"]);
     await ask("what are the opening hours on that page?", /open 9 to 5/);
-    assert.equal(ph.starts(), 2, "the running model is reused, nothing else is started");
+    assert.equal(ph.starts(), 0);
     assert.ok(!ph.st.calls.includes("/local-model/expert/start"), "no specialist model was loaded");
   } finally {
     await e.stop();
-    onPhone.close();
+    model.close();
     page.close();
     wx.close();
     ph.close();

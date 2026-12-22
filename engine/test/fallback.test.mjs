@@ -15,11 +15,11 @@ const oc = await load("src/output-cap.ts");
 const P = (id, o = {}) => ({ id, label: id.toUpperCase(), enabled: true, needsKey: false, ...o });
 
 test("order: the bot's AI, then the saved order, then ChatGPT by default; only ready AIs, nothing switched on", () => {
-  const all = [P("chatgpt"), P("openrouter", { needsKey: true }), P("groq", { needsKey: true }), P("local", { enabled: false }), P("mine")];
+  const all = [P("chatgpt"), P("openrouter", { needsKey: true }), P("groq", { needsKey: true }), P("disabled", { enabled: false }), P("mine")];
   const has = (id) => id === "groq";
   assert.deepEqual(fb.fallbackOrder(all[2], all, undefined, has).map((p) => p.id), ["groq", "chatgpt", "mine"], "no key = skipped, switched-off = skipped");
   assert.deepEqual(fb.fallbackOrder(all[0], all, ["mine", "groq"], has).map((p) => p.id), ["chatgpt", "mine", "groq"], "an AI left out of the saved order is not tried");
-  assert.equal(all.find((p) => p.id === "local").enabled, false, "never turns anything on");
+  assert.equal(all.find((p) => p.id === "disabled").enabled, false, "never turns anything on");
   assert.equal(fb.DEFAULT_PROVIDER_ORDER[0], "chatgpt");
   assert.ok(!fb.DEFAULT_PROVIDER_ORDER.includes("claude"), "Claude Code removed");
 });
@@ -313,5 +313,5 @@ test("when every AI fails, the message says why each one failed and how to use o
   assert.match(msg, /- Claude: ran out of credit/);
   assert.match(msg, /- On this phone: no AI model is downloaded on this phone yet/);
   assert.match(msg, /- Groq: (couldn't be reached|isn't responding)/);
-  assert.match(msg, /say "use local models only"/);
+  assert.doesNotMatch(msg, /say "use local models only"/);
 });

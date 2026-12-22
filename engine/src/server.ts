@@ -367,6 +367,7 @@ route("PUT", "/api/settings/general", (req) => {
   return json(publicSettings());
 });
 route("PUT", "/api/settings/providers/:id", async (req, [id]) => {
+  if (id === "local") throw new HttpError(404, "No such AI provider");
   const b = req.body ?? {};
   if (!provider(id) && b.kind) {
     updateSettings((s) => void s.providers.push({ id, label: b.label ?? id, kind: b.kind, baseUrl: b.baseUrl, defaultModel: b.defaultModel ?? "", models: [], enabled: false, needsKey: Boolean(b.needsKey) }));
@@ -1473,14 +1474,9 @@ route("POST", "/api/decision/test", async (req) => {
   const r = await (await import("./decision/manager.ts")).decide(task, { urgent: req.body?.background !== true, source: "test" });
   return json({ ...r, options: task.options, question: task.question });
 });
-route("GET", "/api/local-first", async () => json((await import("./local-first.ts")).localFirstStatus()));
-route("PUT", "/api/local-first", async (req) => {
-  const b = req.body ?? {};
-  updateSettings((s) => {
-    s.localFirst = { ...(s.localFirst ?? {}), ...(typeof b.on === "boolean" ? { on: b.on } : {}), ...(typeof b.calls === "boolean" ? { calls: b.calls } : {}) };
-  });
-  return json((await import("./local-first.ts")).localFirstStatus());
-});
+const retiredRouting = () => json({ on: false, calls: false, phoneModel: false, today: { onPhone: 0, passedOn: 0 }, recent: [] });
+route("GET", "/api/local-first", retiredRouting);
+route("PUT", "/api/local-first", retiredRouting);
 route("GET", "/api/local-voice", async () => json(await localVoice.status()));
 route("POST", "/api/local-voice/download", async (req) => {
   try {
@@ -1631,17 +1627,8 @@ route("GET", "/api/live-activity/task/:id", async (_req, [id]) => {
   return json(t);
 });
 async function policyStatus() {
-  const { localOnly } = await import("./policy.ts");
-  const { phoneProvider } = await import("./local-first.ts");
-  const { prefs, status } = await import("./intelligence/lifecycle.ts");
   const a = await import("./activity.ts");
-  // Specialists count only once one has passed its test on this phone (they're on by default, but may not exist).
-  const tested = prefs().enabled && !phoneProvider() ? await status().then((st) => st.models.some((m) => m.enabled && m.text), () => false) : false;
-  return { localOnly: localOnly(), localAvailable: Boolean(phoneProvider()) || tested, usage: a.usage(Math.min(60, 7)), labels: a.PROVIDER_LABEL };
+  return { localOnly: false, localAvailable: false, usage: a.usage(Math.min(60, 7)), labels: a.PROVIDER_LABEL };
 }
 route("GET", "/api/policy", async () => json(await policyStatus()));
-route("PUT", "/api/policy", async (req) => {
-  const b = req.body ?? {};
-  if (typeof b.localOnly === "boolean") updateSettings((s) => void (s.policy = { ...(s.policy ?? {}), localOnly: b.localOnly }));
-  return json(await policyStatus());
-});
+route("PUT", "/api/policy", async () => json(await policyStatus()));

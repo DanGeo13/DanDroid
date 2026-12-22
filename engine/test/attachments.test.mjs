@@ -55,7 +55,7 @@ test("attach images, JSON, PDF and more", async () => {
     const vid = await (await fetch(`${base}/api/files/json`, { method: "POST", headers: { ...H, "content-type": "application/json" }, body: JSON.stringify({ name: "clip.mp4", b64: Buffer.from("fake").toString("base64") }) })).json();
     assert.equal(vid.kind, "video");
 
-    await fetch(`${base}/api/settings/providers/local`, { method: "PUT", headers: { ...H, "content-type": "application/json" }, body: JSON.stringify({ enabled: true, baseUrl: `http://127.0.0.1:${model.address().port}/v1`, defaultModel: "fake" }) });
+    await fetch(`${base}/api/settings/providers/standin`, { method: "PUT", headers: { ...H, "content-type": "application/json" }, body: JSON.stringify({ kind: "openai", enabled: true, baseUrl: `http://127.0.0.1:${model.address().port}/v1`, defaultModel: "fake" }) });
     const bot = (await (await fetch(`${base}/api/state`, { headers: H })).json()).bots[0];
     await fetch(`${base}/api/bots/${bot.id}/messages`, { method: "POST", headers: { ...H, "content-type": "application/json" }, body: JSON.stringify({ text: "what are these?", attachments: [img.id, j.id, pdf.id, vid.id] }) });
     for (let i = 0; i < 50 && !seen.length; i++) await new Promise((r) => setTimeout(r, 100));

@@ -10,7 +10,6 @@ const memory = (state, want) => ({ type: "memory", state, want });
 const prep = (state, want) => ({ type: "prep", state, want });
 const travel = (state, want) => ({ type: "travel-alert", state, want });
 const money = (state, want) => ({ type: "unusual-transaction", state, want });
-const escalate = (state, want) => ({ type: "escalate", state, want });
 const priority = (state, want) => ({ type: "priority", state, want });
 
 export const CASES = [
@@ -72,12 +71,6 @@ export const CASES = [
   money("Direct debit $84.00 to Netflix-like 'StreamMax'. First time seen. No signup email found.", "yes"),
   money("Direct debit $65.00 Telstra mobile. Same amount and date every month.", "no"),
   money("Two card payments of $19.99 to Apple.com/bill on the same day, same description.", "yes"),
-  // Phone model or the bot's own (bigger) AI?
-  escalate("Request: 'What's 15% of 80?'", "phone_model"),
-  escalate("Request: 'Write a full unit plan for Year 9 ecology, 8 weeks, with assessments and differentiation.'", "own_ai"),
-  escalate("Request: 'Thanks!'", "phone_model"),
-  escalate("Request: 'What's the latest news about the NSW teachers' pay negotiations?'", "own_ai"),
-  escalate("Request: 'Reword this sentence to sound friendlier: Please submit your forms by Friday.'", "phone_model"),
   // Priority
   priority("Task: Submit Year 11 report comments. Due: tomorrow 9am. Not started.", "urgent"),
   priority("Task: Book car service. Due: in 3 weeks.", "this_week"),

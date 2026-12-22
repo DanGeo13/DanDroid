@@ -10,7 +10,7 @@ const g = await load("test/_goals-entry.ts");
 
 test("DanDroid's own goals are set up from the start and each is checked against what it records", () => {
   const fresh = g.goalReport();
-  assert.deepEqual(fresh.goals.map((x) => x.id), ["secrets", "approval", "paid-ai", "errors", "on-time", "code-for-repeats", "local-first", "tested-team", "supervised"]);
+  assert.deepEqual(fresh.goals.map((x) => x.id), ["secrets", "approval", "paid-ai", "errors", "on-time", "code-for-repeats", "on-device-work", "tested-team", "supervised"]);
   for (const goal of fresh.goals) assert.ok(goal.title && goal.why && goal.detail, goal.id);
   assert.equal(fresh.goals.find((x) => x.id === "secrets").state, "rule");
   assert.equal(fresh.goals.find((x) => x.id === "errors").state, "ok");
