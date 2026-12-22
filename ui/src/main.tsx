@@ -12,6 +12,7 @@ import { useFlag } from "./flags.ts";
 const Automations = lazyScreen(() => import("./automations.tsx").then((m) => m.Automations));
 const Approvals = lazyScreen(() => import("./approvals.tsx").then((m) => m.Approvals));
 const MemoryScreen = lazyScreen(() => import("./memory-screen.tsx").then((m) => m.MemoryScreen));
+const Indexers = lazyScreen(() => import("./indexers.tsx").then((m) => m.Indexers));
 const Usage = lazyScreen(() => import("./usage.tsx").then((m) => m.Usage));
 const Goals = lazyScreen(() => import("./goals.tsx").then((m) => m.Goals));
 const ActivityLog = lazyScreen(() => import("./goals.tsx").then((m) => m.ActivityLog));
@@ -592,6 +593,8 @@ function Home({ poll }: { poll: boolean }) {
           <Journey journeyKey={view.key} onBack={goBack} />
         ) : view.kind === "places" ? (
           <Places onBack={goBack} openWeather={() => setView({ kind: "weather" })} />
+        ) : view.kind === "indexers" ? (
+          <Indexers onBack={goBack} />
         ) : view.kind === "weather" ? (
           <WeatherScreen onBack={goBack} openPlaces={() => setView({ kind: "places" })} />
         ) : view.kind === "arrange" ? (

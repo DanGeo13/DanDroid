@@ -32,6 +32,7 @@ export type Route =
   | { kind: "payday"; expenseId?: string }
   | { kind: "arrange" }
   | { kind: "places" }
+  | { kind: "indexers" }
   | { kind: "weather" }
   | { kind: "journeys" }
   | { kind: "journey"; key: string }
@@ -156,6 +157,7 @@ export const FEATURES: Feature[] = [
 
   // ---- Saved and memory ----
   { id: "memory", name: "Memory", description: "What your bots remember, and how it's used", category: "saved", icon: "memory", route: { kind: "memory" }, owns: ["memory"], parent: "more", keywords: ["memory", "remember", "notes", "facts", "loose ends"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
+  { id: "indexers", name: "Indexers", description: "Torznab feeds and Prowlarr", category: "saved", icon: "globe", route: { kind: "indexers" }, owns: ["indexers"], parent: "more", links: ["indexers:"], keywords: ["indexers", "indexer", "torznab", "prowlarr", "torrent", "trackers", "feeds"], pinnable: true },
   { id: "usage", name: "Usage", description: "AI use and limits", category: "saved", icon: "chart", route: { kind: "usage" }, owns: ["usage"], parent: "more", keywords: ["usage", "tokens", "limits", "cost", "credits"], pinnable: true, visible: (c) => c.flag("ui.nebula") },
 
   // ---- Settings (one entry per settings page) ----
@@ -210,6 +212,7 @@ export function parseLink(link: string): Route | null {
   if (link.startsWith("payday:")) return { kind: "payday", expenseId: arg("payday:") };
   if (link.startsWith("weather:")) return { kind: "weather" };
   if (link.startsWith("places:")) return { kind: "places" };
+  if (link.startsWith("indexers:")) return { kind: "indexers" };
   if (link.startsWith("journey:")) return link.length > 8 ? { kind: "journey", key: link.slice(8) } : { kind: "journeys" };
   if (link.startsWith("resources:")) return { kind: "resources" };
   if (link.startsWith("goals:")) return { kind: "goals" };

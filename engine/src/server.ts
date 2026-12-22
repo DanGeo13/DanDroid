@@ -72,6 +72,9 @@ import * as frolloEmail from "./frollo-email.ts";
 import * as paydayReminders from "./payday-reminders.ts";
 import * as paydayPayments from "./payday-payments.ts";
 import * as places from "./places.ts";
+import * as indexers from "./indexers.ts";
+import * as prowlarr from "./prowlarr.ts";
+import * as prowlarrBuiltin from "./prowlarr-builtin.ts";
 import * as weather from "./weather.ts";
 import * as journeys from "./journeys.ts";
 import * as placeReminders from "./place-reminders.ts";
@@ -668,6 +671,42 @@ route("POST", "/api/replies/:id/send", async (req, [id]) => json(await rd.sendAp
 route("POST", "/api/replies/:id/open", async (_r, [id]) => json({ opened: await rd.openConversation(id) }));
 route("POST", "/api/replies/:id/whatsapp", async (req, [id]) => (await rd.openWhatsApp(id, String(req.body?.text ?? "")), json({ ok: true })));
 route("POST", "/api/replies/:id/copied", async (req, [id]) => (await rd.copied(id, String(req.body?.text ?? "")), json({ ok: true })));
+
+// Indexers (Torznab): your own list, and Prowlarr's indexers. API keys are never sent back.
+const bad = async <T>(fn: () => T | Promise<T>) => {
+  try {
+    return await fn();
+  } catch (e) {
+    throw e instanceof HttpError ? e : new HttpError(400, errorText(e));
+  }
+};
+const num = (s: string) => {
+  const n = Number(s);
+  if (!Number.isInteger(n) || n < 1) throw new HttpError(400, "Bad indexer number.");
+  return n;
+};
+route("GET", "/api/indexers", () => json({ indexers: indexers.listIndexers() }));
+route("POST", "/api/indexers", async (req) => json(await bad(() => indexers.addIndexer({ ...req.body, source: "manual", prowlarrId: undefined })), 201));
+route("PUT", "/api/indexers/:id", async (req, [id]) => json(await bad(() => indexers.updateIndexer(id, req.body ?? {}))));
+route("DELETE", "/api/indexers/:id", async (_r, [id]) => (await bad(() => indexers.removeIndexer(id)), json({ ok: true })));
+route("POST", "/api/indexers/:id/test", async (_r, [id]) => json(await bad(() => indexers.testIndexer(id))));
+route("GET", "/api/prowlarr", () => json({ connection: prowlarr.connection(), builtin: prowlarrBuiltin.builtinStatus() }));
+route("POST", "/api/prowlarr/connect", async (req) => json(await bad(() => prowlarr.connectRemote(req.body?.url, req.body?.apiKey))));
+route("POST", "/api/prowlarr/disconnect", async () => (await prowlarr.disconnect(), json({ ok: true })));
+// Installing and starting take minutes: they carry on in the background and the screen follows "prowlarr.builtin" events.
+route("POST", "/api/prowlarr/builtin/install", async () => (await bad(() => void prowlarrBuiltin.install().catch(() => {})), json(prowlarrBuiltin.builtinStatus())));
+route("POST", "/api/prowlarr/builtin/start", async () => (await bad(() => void prowlarrBuiltin.start().catch(() => {})), json(prowlarrBuiltin.builtinStatus())));
+route("POST", "/api/prowlarr/builtin/stop", async () => json(await prowlarrBuiltin.stop()));
+route("POST", "/api/prowlarr/builtin/uninstall", async () => json(await prowlarrBuiltin.uninstall()));
+route("GET", "/api/prowlarr/indexers", async () => json({ indexers: await bad(() => prowlarr.listProwlarrIndexers()) }));
+route("GET", "/api/prowlarr/catalogue", async (req) => json(await bad(() => prowlarr.catalogue(String(req.query.get("q") ?? "")))));
+route("GET", "/api/prowlarr/catalogue/:def", async (_r, [def]) => json(await bad(() => prowlarr.catalogueEntry(decodeURIComponent(def)))));
+route("POST", "/api/prowlarr/indexers/test-new", async (req) => json(await bad(() => prowlarr.testNew(String(req.body?.definition ?? ""), req.body?.values ?? {}, req.body?.name))));
+route("POST", "/api/prowlarr/indexers", async (req) => json(await bad(() => prowlarr.addProwlarrIndexer(String(req.body?.definition ?? ""), req.body?.values ?? {}, req.body?.name)), 201));
+route("POST", "/api/prowlarr/indexers/:id/test", async (_r, [id]) => json(await bad(() => prowlarr.testProwlarrIndexer(num(id)))));
+route("PUT", "/api/prowlarr/indexers/:id", async (req, [id]) => json(await bad(() => prowlarr.setProwlarrEnabled(num(id), req.body?.enabled === true))));
+route("DELETE", "/api/prowlarr/indexers/:id", async (_r, [id]) => (await bad(() => prowlarr.removeProwlarrIndexer(num(id))), json({ ok: true })));
+route("POST", "/api/prowlarr/indexers/:id/save", async (_r, [id]) => json(await bad(() => prowlarr.saveToMyList(num(id))), 201));
 
 // Resources: links and documents, by keyword; archived ones still searchable.
 // Places and weather (Stage 2). Plans come from the calendar; position is only a one-time check Dan starts.

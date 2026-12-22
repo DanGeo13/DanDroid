@@ -11,6 +11,7 @@ how things work now. Where work stands is in [STATUS.md](STATUS.md).
 - [FROLLO-IMPORT.md](FROLLO-IMPORT.md): Frollo transaction import
 - [GEOFENCE.md](GEOFENCE.md): Place-based (geofence) routines — prepared, not switched on
 - [HOW-TO-RELEASE.md](HOW-TO-RELEASE.md): How to release a DanDroid update
+- [INDEXERS.md](INDEXERS.md): Indexers (Torznab and Prowlarr)
 - [LIVE_ACTIVITY.md](LIVE_ACTIVITY.md): Live activity and who did the work
 - [MAIN-AND-HELPERS.md](MAIN-AND-HELPERS.md): Main, helpers, settings by chat, and "What I did"
 - [RELEASING.md](RELEASING.md): Releasing updates
