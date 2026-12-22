@@ -503,6 +503,15 @@ html, body { overflow: hidden; }
 .job-card h3 { margin: .25rem 0; }
 .job-card p { margin: .25rem 0; font-size: .88rem; }
 .job-meta { font-size: .78rem; color: var(--muted); }
+.ongoing { padding: .8rem 0; border-top: 1px solid var(--line); }
+.ongoing h3 { margin: .35rem 0; overflow-wrap: anywhere; }
+.ongoing p { margin: .35rem 0; overflow-wrap: anywhere; }
+.ongoing progress { width: 100%; height: .6rem; accent-color: var(--accent); }
+.ongoing ul { list-style: none; margin: .4rem 0; padding: 0; }
+.ongoing li { display: flex; gap: .6rem; padding: .2rem 0; overflow-wrap: anywhere; }
+.ongoing li > span { flex: 0 0 1.2rem; text-align: center; }
+.ongoing li.done { color: var(--muted); }
+.ongoing .btn { min-height: 48px; margin-top: .4rem; }
 .job-bar { height: .35rem; border-radius: .2rem; background: var(--panel2); overflow: hidden; position: relative; margin: .4rem 0; }
 .job-bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 35%; background: var(--accent); border-radius: .2rem; animation: job-slide 1.4s ease-in-out infinite; }
 @keyframes job-slide { 0% { left: -35%; } 100% { left: 100%; } }

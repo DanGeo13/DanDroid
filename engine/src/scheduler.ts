@@ -1,7 +1,7 @@
 import { countSaved } from "./usage-ledger.ts";
 import { advance, failStreak, getRoutine, getRun, listRoutines, listRuns, addRun, patchRun, changeScript, markRoutineRan, updateRoutine, type Routine, type Run } from "./routines.ts";
 import { logAction } from "./process-log.ts";
-import { currentRunTags, onTurnEnd, onTurnStart, sendToBot, stopBot } from "./agent.ts";
+import { currentRunTags, onTurnEnd, onTurnStart, sendToBot, stopBot, stopCurrentTurn, stopQueued } from "./agent.ts";
 import { getBot } from "./bots.ts";
 import { notifyUser, onAlert, type Alert } from "./notify.ts";
 import { describeSchedule, inWindow, withTimeZone } from "./schedule.ts";
@@ -230,6 +230,17 @@ function timedOut(runId: string) {
   if (!run || !["queued", "running"].includes(run.status)) return;
   if (currentRunTags(run.botId).includes(runId)) stopBot(run.botId);
   finish(runId, "timed_out", "The run took too long and was stopped.");
+}
+
+/** Stop, tapped by the person: only this run. It isn't retried or reported as a failure; the routine keeps its schedule. */
+export function stopRun(runId: string) {
+  const run = getRun(runId);
+  if (!run) throw new Error("No such run.");
+  if (!["queued", "running"].includes(run.status)) return run;
+  const working = currentRunTags(run.botId).includes(runId);
+  finish(runId, "skipped", "Stopped by you.");
+  if (!stopQueued(run.botId, runId) && working) stopCurrentTurn(run.botId);
+  return getRun(runId)!;
 }
 
 /** Upon Alert routines: run when a matching alert arrives (once per event). */

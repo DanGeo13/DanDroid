@@ -181,11 +181,54 @@ function JobCard({ j, nowMs, focus, openImprove, onDone }: { j: any; nowMs: numb
   );
 }
 
-const TASK_LABEL: Record<string, string> = { queued: "Waiting its turn", running: "Working", done: "Finished", failed: "Couldn't finish", stopped: "Stopped", interrupted: "Interrupted" };
+const TASK_LABEL: Record<string, string> = { done: "Finished", failed: "Couldn't finish", stopped: "Stopped", interrupted: "Interrupted" };
 
-/** The work list: give a bot a task and follow it (engine work-list.ts). Only shown when "Work list" is on. */
+type OngoingJob = {
+  id: string; kind: "job" | "routine"; title: string; bot: string; status: "running" | "queued" | "waiting"; needsYou: boolean;
+  steps: { text: string; done: boolean }[]; now?: string; note?: string; startedAt?: string; nextCheckAt?: string; held?: string; checks: number;
+};
+type Work = { on: boolean; tasks: any[]; ongoing: OngoingJob[] };
+
+/** One thing a bot is doing or will come back to: its steps, how far along, the next check, and Stop. */
+function OngoingRow({ o, nowMs, reload }: { o: OngoingJob; nowMs: number; reload: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const done = o.steps.filter((x) => x.done).length;
+  const stop = async () => {
+    setBusy(true);
+    try {
+      await api(`ongoing/${o.id}/stop`, { method: "POST" });
+      toast("Stopped");
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    }
+    await reload();
+    setBusy(false);
+  };
+  const state = o.needsYou ? "Needs you" : o.status === "running" ? "Working" : o.status === "queued" ? "Waiting its turn" : "Checking later";
+  return (
+    <article class="ongoing">
+      <span class={`pill ${o.needsYou ? "bad" : o.status === "running" ? "warn" : ""}`}>{state}</span>
+      <h3>{o.title}</h3>
+      <p class="help">{o.kind === "routine" ? "Routine" : "Job"} · {o.bot}{o.status === "running" && o.startedAt ? ` · working for ${elapsed(o.startedAt, nowMs)}` : ""}</p>
+      {o.steps.length > 0 && <>
+        <p><b>{`${done} of ${o.steps.length} steps done`}</b></p>
+        <progress max={o.steps.length} value={done} aria-label="Steps done" />
+        <ul>
+          {o.steps.map((x, i) => <li key={i} class={x.done ? "done" : ""}><span role="img" aria-label={x.done ? "Done:" : "To do:"}>{x.done ? "✓" : "○"}</span>{x.text}</li>)}
+        </ul>
+      </>}
+      {o.needsYou ? <p>{o.bot} is waiting for your answer. It's under Needs your OK on For you.</p> : o.now ? <p>Now: {o.now}</p> : null}
+      {o.note && <p>Last update: {o.note}</p>}
+      {o.nextCheckAt && <p><b>Next check:</b> {at(o.nextCheckAt)}</p>}
+      {o.held && <p class="help">{o.held}</p>}
+      <button class="btn secondary" disabled={busy} aria-label={`Stop: ${o.title}`} onClick={stop}>{busy ? "Stopping…" : "Stop"}</button>
+    </article>
+  );
+}
+
+/** What is going on now, then (when "Work list" is on) giving a bot a job, and the jobs that have ended. */
 function WorkList({ nowMs }: { nowMs: number }) {
-  const [w, setW] = useState<any | null>(null);
+  const [w, setW] = useState<Work | null>(null);
   const [bots, setBots] = useState<any[]>([]);
   const [botId, setBotId] = useState("");
   const [request, setRequest] = useState("");
@@ -205,7 +248,8 @@ function WorkList({ nowMs }: { nowMs: number }) {
     const t = setInterval(load, 3000);
     return () => clearInterval(t);
   }, []);
-  if (!w?.on) return null;
+  if (!w) return null;
+  const ended = w.tasks.filter((t) => TASK_LABEL[t.status]);
   const act = async (path: string, ok: string) => {
     try {
       await api(path, { method: "POST" });
@@ -239,10 +283,16 @@ function WorkList({ nowMs }: { nowMs: number }) {
     setBusy(false);
     void load();
   };
-  return (
+  return (<>
     <div class="section">
-      <h2>Ongoing jobs</h2>
-      <p class="help">Give one of your bots a job. It works on it in its own chat, with its usual permissions: anything that sends, pays or deletes still asks you first.</p>
+      <h2>Going on now</h2>
+      {!w.ongoing.length && <p class="help">Nothing is being worked on right now.</p>}
+      {w.ongoing.map((o) => <OngoingRow key={o.id} o={o} nowMs={nowMs} reload={load} />)}
+      {!w.on && <p class="help">To give your bots jobs here, turn on Work list in Settings → AI → Optional features.</p>}
+    </div>
+    {w.on && <div class="section">
+      <h2>Give a bot a job</h2>
+      <p class="help">It works on it in its own chat, with its usual permissions: anything that sends, pays or deletes still asks you first. If it has to wait for something, it can check again by itself.</p>
       <select value={botId} onChange={(e) => setBotId((e.target as HTMLSelectElement).value)}>
         {bots.map((b) => <option value={b.id}>{b.emoji} {b.name}</option>)}
       </select>
@@ -264,26 +314,24 @@ function WorkList({ nowMs }: { nowMs: number }) {
         ) : null}
         {when !== "now" ? <input type="time" aria-label="Time" value={time} onInput={(e) => setTime((e.target as HTMLInputElement).value)} /> : null}
       </div>
-      <button class="btn primary" disabled={busy || !botId || !request.trim() || (when !== "now" && !time)} onClick={assign}>{busy ? "Saving…" : when === "now" ? "Give this task" : "Set it to repeat"}</button>
+      <button class="btn primary" style={{ marginTop: ".7rem" }} disabled={busy || !botId || !request.trim() || (when !== "now" && !time)} onClick={assign}>{busy ? "Saving…" : when === "now" ? "Give this job" : "Set it to repeat"}</button>
       {when !== "now" ? <p class="help">Repeating tasks are routines: each run is listed below with your other routines, keeps the bot's permissions, and can be changed or paused in Automations.</p> : null}
-      {(w.tasks ?? []).map((t: any) => (
+    </div>}
+    {ended.length > 0 && <div class="section">
+      <h2>Earlier jobs</h2>
+      {ended.map((t) => (
         <details class="row-detail" key={t.id}>
           <summary>
-            <span class={`pill ${t.needsYou ? "bad" : t.status === "running" || t.status === "queued" ? "warn" : t.status === "done" ? "ok" : t.status === "failed" ? "bad" : ""}`}>{t.needsYou ? "Needs you" : TASK_LABEL[t.status] ?? t.status}</span>{" "}
+            <span class={`pill ${t.status === "done" ? "ok" : t.status === "failed" ? "bad" : ""}`}>{TASK_LABEL[t.status]}</span>{" "}
             <b>{t.bot}</b>{t.by ? <span class="help"> (from {t.by})</span> : null}: {t.request.length > 80 ? `${t.request.slice(0, 80)}…` : t.request}
           </summary>
-          <p class="job-meta">Given {at(t.createdAt)}{t.startedAt && !t.endedAt ? ` · working for ${elapsed(t.startedAt, nowMs)}` : ""}{t.endedAt ? ` · ended ${at(t.endedAt)}` : ""}</p>
-          {t.needsYou ? <p class="help">{t.bot} is waiting for your answer or approval in Approvals or its chat.</p> : null}
+          <p class="job-meta">Given {at(t.createdAt)}{t.endedAt ? ` · ended ${at(t.endedAt)}` : ""}</p>
           {t.result ? <p style={{ whiteSpace: "pre-wrap" }}>{t.result}</p> : null}
-          {t.status === "queued" || t.status === "running" ? (
-            <button class="btn small secondary" onClick={() => act(`work/${t.id}/stop`, "Stopped")}>Stop this task</button>
-          ) : (
-            <button class="btn small secondary" onClick={() => act(`work/${t.id}/again`, "Given again")}>Run again</button>
-          )}
+          <button class="btn small secondary" onClick={() => act(`work/${t.id}/again`, "Given again")}>Run again</button>
         </details>
       ))}
-    </div>
-  );
+    </div>}
+  </>);
 }
 
 export function Jobs({ onBack, openImprove, focus }: { onBack: () => void; openImprove: (id?: string) => void; focus?: string }) {
@@ -317,6 +365,7 @@ export function Jobs({ onBack, openImprove, focus }: { onBack: () => void; openI
       </div>
       <div class="page">
         <WorkList nowMs={nowMs} />
+        <h2>Records</h2>
         <p class="help">Every cloud build, improvement request, approved change and routine in one place. This list only shows what's recorded; it never approves, installs, retries or starts anything.</p>
         {err ? <p class="job-note">Couldn't reach DanDroid ({err}). Showing the last information it gave{d ? `, checked ${at(d.checkedAt)}` : ""}. Nothing here means a job finished or stopped.</p> : null}
         <div class="inline" style={{ gap: ".4rem", flexWrap: "wrap" }}>

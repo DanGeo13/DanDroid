@@ -54,9 +54,10 @@ function workingItems(now: number): ProgressItem[] {
       .map((p) => ({ title: clip(p.title, 140), detail: p.status === "building" ? "Being built" : "Being put in place" })),
   ];
   const queued = open.filter((t) => t.status === "queued").map((t) => ({ title: clip(t.request, 140), detail: `Waiting to start, with ${t.bot}` }));
+  const later = tasks.filter((t) => t.status === "waiting").map((t) => ({ title: clip(t.request, 140), detail: `${t.bot} will check again`, at: t.nextCheckAt }));
   const done = tasks.filter((t) => t.status === "done" && now - Date.parse(t.endedAt ?? "") < DAY)
     .map((t) => ({ title: clip(t.request, 140), detail: `${t.bot} finished this`, at: t.endedAt }));
-  return [...running, ...queued, ...done];
+  return [...running, ...queued, ...later, ...done];
 }
 
 export function briefProgress(proposedEvents = 0, now = Date.now()): BriefProgress {

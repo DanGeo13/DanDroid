@@ -778,7 +778,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
       text += d;
       st.visible = true;
       emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
-    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { onReuse: () => { reused = true; }, bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { onReuse: () => { reused = true; }, bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId || batch[0]?.source === "job check" ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
     try {
       let trimmed = false;
       for (;;) {

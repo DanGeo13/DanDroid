@@ -32,6 +32,7 @@ import * as routines from "./routines.ts";
 import * as improve from "./improve.ts";
 import * as jobs from "./jobs.ts";
 import * as workList from "./work-list.ts";
+import { ongoing, stopOngoing } from "./ongoing.ts";
 import * as helpers from "./helpers.ts";
 import * as processLog from "./process-log.ts";
 import * as todos from "./todos.ts";
@@ -271,12 +272,7 @@ route("GET", "/api/for-you", () => json({
   }),
   headsUp: section(() => headsUps()),
   briefs: section(() => brief.listBriefings().map(({ id, date }) => ({ id, date }))),
-  work: section(() => [
-    ...workList.listTasks().filter((t) => t.status === "running" || t.status === "queued")
-      .map((t) => ({ id: t.id, title: t.request, status: t.status, canStop: true })),
-    ...routines.listRuns(undefined, 1000).filter((r) => r.status === "running" || r.status === "queued")
-      .map((r) => ({ id: r.id, title: routines.getRoutine(r.routineId)?.title ?? "Routine", status: r.status, canStop: false })),
-  ]),
+  work: section(() => ongoing().map(({ id, title, status, needsYou, nextCheckAt }) => ({ id, title, status, needsYou, nextCheckAt }))),
 }));
 const safeAnswerText = (s: string) => secret(s) ? "[hidden]" : s;
 route("GET", "/api/learned", () => json(learned.list().map(r => {
@@ -1311,13 +1307,14 @@ route("POST", "/api/improve/:id/complete", (req, [id]) => json(badRequest(() => 
 route("POST", "/api/improve/:id/reopen", (req, [id]) => json(badRequest(() => improve.setCompletionByPerson(id, "reopen", String(req.body?.note ?? ""), req.body?.expectStatus))));
 // Jobs: read-only monitoring. The only writes are Jobs' own flags (On hold, Verified); nothing is started, approved or installed.
 // The work list (work-list.ts): give a bot a task, follow it, stop it, run it again.
-route("GET", "/api/work", () => json({ on: workList.workListOn(), tasks: workList.listTasks() }));
+route("GET", "/api/work", () => json({ on: workList.workListOn(), tasks: workList.listTasks(), ongoing: ongoing() }));
 route("POST", "/api/work", (req) =>
   json(badRequest(() => workList.assignTask({ botId: String(req.body?.botId ?? ""), request: String(req.body?.request ?? ""), key: req.body?.key ? String(req.body.key) : undefined }))),
 );
 route("POST", "/api/work/schedule", (req) => json(badRequest(() => workList.scheduleTask(req.body ?? {}))));
 route("POST", "/api/work/:id/stop", (_r, [id]) => json(badRequest(() => workList.stopTask(id))));
 route("POST", "/api/work/:id/again", (_r, [id]) => json(badRequest(() => workList.runAgain(id))));
+route("POST", "/api/ongoing/:id/stop", (_r, [id]) => json(badRequest(() => stopOngoing(id))));
 route("GET", "/api/jobs", () => json(jobs.overview()));
 route("PUT", "/api/jobs/:key/hold", (req, [key]) => json(badRequest(() => jobs.hold(decodeURIComponent(key), String(req.body?.reason ?? "")))));
 route("DELETE", "/api/jobs/:key/hold", (_r, [key]) => json(badRequest(() => jobs.clearHold(decodeURIComponent(key)))));
