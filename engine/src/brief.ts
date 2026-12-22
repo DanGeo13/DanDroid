@@ -4,6 +4,7 @@ import { emit } from "./events.ts";
 import { clip, id as newId, now } from "./util.ts";
 import { currentSchoolWeek, dayStatus, extractThursday, matchStaffUpdate, pickSportSheet, rankStaffUpdates, type DayStatus, type DriveFile, type TermDates } from "./brief-logic.ts";
 import { briefProgress } from "./brief-progress.ts";
+import { weeklyProgress } from "./my-goals.ts";
 import * as calendar from "./calendar.ts";
 import { listAlerts, notifyUser } from "./notify.ts";
 import { itemAttention, listItems, replyCardPreview } from "./reply-desk.ts";
@@ -49,6 +50,8 @@ export interface BriefPrefs {
   holidays: "short" | "skip";
   /** Also show what is waiting on your OK and what DanDroid is working on (off until you turn it on). */
   progress: boolean;
+  /** When the brief shows this week's progress on Dan's goals (only if he has any). */
+  goals: "monday" | "daily" | "off";
   /** Which of these the person has confirmed (the rest are assumptions). */
   confirmed: string[];
 }
@@ -91,6 +94,7 @@ const DEFAULT_PREFS: BriefPrefs = {
   content: "Short: today's schedule, key Staff Update items, my Thursday sport, anything needing action.",
   holidays: "short",
   progress: false,
+  goals: "monday",
   confirmed: [],
 };
 
@@ -108,6 +112,15 @@ export function saveBriefSettings(b: { prefs?: Partial<BriefPrefs>; terms?: Term
 }
 
 export const listBriefings = () => store.get().briefings.slice().reverse().map(({ id, date, createdAt, summary, warnings }) => ({ id, date, createdAt, summary: summary.slice(0, 160), warnings: warnings.length }));
+/** This week's progress on his goals, read live like the lists above. */
+function goalsPart(date: string) {
+  const when = store.get().prefs.goals;
+  const monday = new Date(`${date}T12:00:00Z`).getUTCDay() === 1;
+  if (when !== "daily" && !(when === "monday" && monday)) return {};
+  const goals = weeklyProgress();
+  return goals.length ? { goals } : {};
+}
+
 export function getBriefing(bid: string) {
   const brief = store.get().briefings.find((b) => b.id === bid);
   if (!brief || brief.date !== localDate(new Date())) return brief;
@@ -115,6 +128,7 @@ export function getBriefing(bid: string) {
     ...brief,
     attention: { calendar: [], deadlines: [], ...brief.attention, ...localAttention(new Date()) },
     ...(store.get().prefs.progress ? { progress: briefProgress(brief.proposedEvents.filter((e) => e.status === "proposed").length) } : {}),
+    ...goalsPart(brief.date),
   };
 }
 
@@ -351,7 +365,7 @@ export async function prepareBrief(dateStr?: string) {
   const out = {
     date: day.date,
     day,
-    prefs: { ...prefs, assumed: Object.keys(DEFAULT_PREFS).filter((k) => k !== "confirmed" && k !== "progress" && !prefs.confirmed.includes(k)) },
+    prefs: { ...prefs, assumed: Object.keys(DEFAULT_PREFS).filter((k) => k !== "confirmed" && k !== "progress" && k !== "goals" && !prefs.confirmed.includes(k)) },
     schedule: await markPrep(cal.events),
     upcomingCalendar: cal.upcoming,
     staffUpdate: pick.best ? { name: pick.best.name, link: pick.best.webViewLink, modified: pick.best.modifiedTime, id: pick.best.id, account: pick.best.account } : null,

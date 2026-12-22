@@ -102,6 +102,14 @@ function BriefSettings({ onDone }: { onDone: () => void }) {
           </span>
           <input type="checkbox" checked={p.progress} onChange={(e) => setP({ progress: (e.target as HTMLInputElement).checked })} />
         </label>
+        <label class="field">
+          Show progress on my goals
+          <select value={p.goals} onChange={(e) => setP({ goals: (e.target as HTMLSelectElement).value })}>
+            <option value="monday">On Mondays</option>
+            <option value="daily">Every day</option>
+            <option value="off">Never</option>
+          </select>
+        </label>
         <p class="help">Calendar destination: Settings → Connected apps → Calendars.</p>
       </Section>
       <Section title="School terms (CMW)">
@@ -534,7 +542,7 @@ function BriefProgress({ progress: p, openForYou, openJobs, openImprovements }: 
   </>;
 }
 
-export function Briefing({ initialId, audioId, onBack, openReply, openRoutines, openForYou, openJobs, openImprovements }: {
+export function Briefing({ initialId, audioId, onBack, openReply, openRoutines, openForYou, openJobs, openImprovements, openGoals }: {
   initialId?: string;
   audioId?: string;
   onBack: () => void;
@@ -543,6 +551,7 @@ export function Briefing({ initialId, audioId, onBack, openReply, openRoutines, 
   openForYou: () => void;
   openJobs: () => void;
   openImprovements: () => void;
+  openGoals: () => void;
 }) {
   const [list, setList] = useState<any[] | null>(null);
   const [b, setB] = useState<any | null>(null);
@@ -601,6 +610,10 @@ export function Briefing({ initialId, audioId, onBack, openReply, openRoutines, 
       <div class="page">
         {mode === "view" && audioId ? <AudioCard focusId={audioId} /> : null}
         {mode === "view" && b?.progress ? <BriefProgress progress={b.progress} openForYou={openForYou} openJobs={openJobs} openImprovements={openImprovements} /> : null}
+        {mode === "view" && b?.goals ? <Section title="Your goals this week">
+          {b.goals.map((g: ProgressItem) => <div class="toggle" key={g.title}><div style={{ minWidth: 0, overflowWrap: "anywhere" }}><strong>{g.title}</strong><div class="help">{g.detail}</div></div></div>)}
+          <div class="brief-go"><button class="btn secondary" onClick={openGoals}>See your goals</button></div>
+        </Section> : null}
         {mode === "view" && b?.attention ? <BriefAttention attention={b.attention} openReply={openReply} openRoutines={openRoutines} /> : null}
         {mode === "view" && !audioId ? <AudioCard /> : null}
         {mode === "settings" ? (
