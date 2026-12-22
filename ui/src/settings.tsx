@@ -2547,6 +2547,7 @@ export function BotEditor({ bot, onClose }: { bot: Bot | null; onClose: (deleted
               <option value="ask-all">Ask before every action</option>
               <option value="auto">Never ask (not recommended)</option>
             </select>
+            <small>Never, even with your OK: moving money, trading, buying, or using your Facebook, Messenger, WhatsApp or Instagram account.</small>
           </div>
         </div>
         <BotTools b={b} set={set} />

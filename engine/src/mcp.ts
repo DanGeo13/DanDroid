@@ -1,3 +1,4 @@
+import { enforce } from "./never.ts";
 import type { ToolSpec } from "./types.ts";
 import { readSSE } from "./sse.ts";
 
@@ -63,6 +64,7 @@ export class McpClient {
   }
 
   async callTool(name: string, args: unknown): Promise<{ text: string; isError: boolean; images: { mediaType: string; data: string }[] }> {
+    enforce(`composio__${name}`, args);
     await this.init();
     const r = await this.rpc("tools/call", { name, arguments: args ?? {} });
     const parts: string[] = [];

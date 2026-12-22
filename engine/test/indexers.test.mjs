@@ -11,7 +11,8 @@ import { fakeProwlarr } from "./fixtures/fake-prowlarr.mjs";
 
 const KEY = "0123456789abcdef0123456789abcdef";
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-prowlarr.mjs", import.meta.url));
-const allFiles = (dir) => fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]);
+// The engine is still saving: a temporary file can be renamed between listing and reading, so only a vanished file is skipped.
+const allFiles = (dir) => fs.readdirSync(dir, { recursive: true }).flatMap((f) => { try { return [[f, fs.readFileSync(path.join(dir, f), "utf8")]]; } catch (e) { if (e.code === "ENOENT" || e.code === "EISDIR") return []; throw e; } });
 
 test("your own Torznab list: add, test, switch off, change key and remove; the API key is never shown or saved in plain text", { timeout: 60000 }, async () => {
   const pr = await fakeProwlarr({ key: KEY });

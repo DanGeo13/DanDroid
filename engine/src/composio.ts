@@ -1,3 +1,4 @@
+import { enforce } from "./never.ts";
 import { randomUUID } from "node:crypto";
 import { McpClient } from "./mcp.ts";
 import { getSecret, setSecret } from "./secrets.ts";
@@ -104,6 +105,7 @@ export async function composioTools(cachedOnly = false): Promise<ToolSpec[]> {
 }
 
 export async function callComposio(name: string, args: unknown) {
+  enforce(name.startsWith("composio__") ? name : `composio__${name}`, args);
   const c = mcp();
   if (!c) throw new Error("Composio is not connected. Add your project key in Settings → Connected apps.");
   const r = await c.callTool(name.replace(/^composio__/, ""), args);
@@ -282,6 +284,7 @@ export async function argsFor(slug: string, wanted: Record<string, { names: stri
 
 /** Runs one Composio tool as one specific connected account. Returns its data or throws its error. */
 export async function executeTool(slug: string, args: Record<string, unknown>, connectedAccountId: string): Promise<any> {
+  enforce(`composio__${slug}`, args);
   const key = getSecret("composio");
   const userId = settings().composio.userId;
   if (!key || !userId) throw new Error("Composio is not connected.");

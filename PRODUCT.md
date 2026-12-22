@@ -30,12 +30,16 @@ A private assistant that runs on Dan's own phone, made of a small team of bots t
 
 ## Capabilities and Constraints
 
-- Every significant external action goes through an approval: sending email, payments, posting, deleting. Messaging apps get drafts and handoffs, never automatic sending. Meta accounts are draft-only.
+- Every significant external action goes through an approval: sending email, posting, deleting. Messaging apps get drafts and handoffs, never automatic sending. Meta accounts are draft-only.
 - Messaging apps are read through their notifications only, so those show previews.
 - Updates arrive over the air; a new Android app is installed only when Dan says "Release".
 - The source repository is public: no secrets, personal data or private details in the code, docs or design files.
 - Text size is user-adjustable (all sizing scales with it); light and dark themes follow the phone's setting.
 - Terminology in use: Reply Desk, Needs you / Updates / Background, Resources, Morning Brief, audio overview, routines, approvals ("needs your OK").
+
+### Never, even with approval
+
+Bots cannot move money, trade, buy things or operate Facebook, Messenger, WhatsApp, Instagram, Threads or Marketplace accounts. They can read public pages and prepare drafts for you. These limits also apply to routines, workflows and connected apps. Code scanning is best effort.
 
 ## Brand Commitments
 

@@ -1,3 +1,4 @@
+import { enforce } from "./never.ts";
 import * as learned from "./recipes/store.ts";
 import { secret } from "./recipes/learn.ts";
 import { proposeSlots } from "./routing/fill.ts";
@@ -1503,7 +1504,10 @@ route("POST", "/api/update/apply", async () => {
 });
 route("GET", "/api/system", async () => json({ ...(bridgeAvailable() ? await bridge("/device/info").catch(() => ({})) : {}), engine: config.version }));
 route("POST", "/api/system/:action", async (req, [action]) => json(await bridge(`/device/${action}`, req.body ?? {})));
-route("POST", "/api/browser/login", async (req) => json(await bridge("/login/show", { url: req.body?.url })));
+route("POST", "/api/browser/login", async (req) => {
+  enforce("browser_ask_login", req.body);
+  return json(await bridge("/login/show", { url: req.body?.url }));
+});
 
 export async function handle(req: Req): Promise<Res> {
   try {

@@ -1,3 +1,4 @@
+import { enforce } from "../never.ts";
 import { collection } from "../store.ts";
 import { notifyUser as sendAlert } from "../notify.ts";
 import { clip, id, now } from "../util.ts";
@@ -239,6 +240,7 @@ export const TOOLS: Record<string, ToolDef> = {
     inputs: { url: str("The site's sign-in page (https)"), purpose: str("Why, in a few words") },
     output: { site: "", loginSucceeded: "true/false" },
     run: async (i) => {
+      enforce("openLoggedInSite", i);
       const start = checkLoginUrl(String(i.url));
       await showSignIn(start, String(i.purpose ?? ""));
       return {
@@ -250,6 +252,7 @@ export const TOOLS: Record<string, ToolDef> = {
       } satisfies Pause;
     },
     afterConfirm: async (i, answer) => {
+      enforce("openLoggedInSite", i);
       const start = checkLoginUrl(String(i.url));
       if (answer !== "Signed in") return { site: start.site, loginSucceeded: false, summary: `Sign-in to ${start.site} cancelled` };
       const ok = await checkSignedIn(start);
@@ -271,11 +274,11 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   purchase: {
     name: "purchase",
-    description: "Buying things. Blocked: the purchase limit is $0.",
+    description: "Buying things is always blocked.",
     inputs: { item: str("What"), amount: { type: "number", required: true, description: "Dollars" } },
     output: {},
     run: async () => {
-      throw new Error("Purchases are blocked (limit $0).");
+      enforce("purchase", {});
     },
   },
 };
