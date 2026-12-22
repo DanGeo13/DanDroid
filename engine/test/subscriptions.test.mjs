@@ -21,7 +21,7 @@ test("ChatGPT: sign in by login, then chat in ChatGPT mode; Claude Code is gone"
   // Stand-in Codex: `login` prints the OpenAI sign-in link and saves auth; `exec` answers (and notes its arguments).
   const argLog = path.join(dir, "codex-args.txt");
   fs.writeFileSync(path.join(bin, "codex"), `#!/bin/sh
-[ "$1" = "exec" ] && "${process.execPath}" "${recorder}" "${dir}/program.json"
+[ "$1" = "exec" ] && LD_LIBRARY_PATH= "${process.execPath}" "${recorder}" "${dir}/program.json"
 [ "$1" = "login" ] || printf '%s\\n' "$*" >> "${argLog}"
 if [ "$1" = "login" ]; then echo "Starting local login server on http://localhost:1455."; echo "If your browser did not open, navigate to this URL to authenticate:"; echo "https://auth.openai.com/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A1455"; sleep 1; mkdir -p "$HOME/.codex"; echo '{}' > "$HOME/.codex/auth.json"; echo "Successfully logged in"; exit 0; fi
 for a in "$@"; do [ "$a" = "stale-thread" ] && { echo "Error: thread/resume: thread/resume failed: no rollout found for thread id stale-thread (code -32600)" >&2; exit 1; }; done
