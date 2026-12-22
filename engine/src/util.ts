@@ -96,3 +96,10 @@ export function docxText(buf: Buffer): string {
   }
   return out.join("\n");
 }
+
+/** Array.findLastIndex, which the TypeScript target here doesn't know. */
+export function lastIndex<T>(list: T[], ok: (x: T) => unknown): number {
+  for (let i = list.length - 1; i >= 0; i--) if (ok(list[i])) return i;
+  return -1;
+}
+export const lastOf = <T>(list: T[], ok: (x: T) => unknown): T | undefined => list[lastIndex(list, ok)];

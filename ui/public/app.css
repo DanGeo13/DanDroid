@@ -117,6 +117,8 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .noted { font-size: .78rem; margin: .3rem .5rem 0; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; justify-content: flex-end; }
 .source { font-size: .72rem; opacity: .8; margin-bottom: .15rem; }
 .note { align-self: center; color: var(--muted); font-size: .78rem; }
+.note.remembered { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: center; max-width: 86%; font-size: .9rem; overflow-wrap: anywhere; }
+.note.remembered button { min-height: 48px; }
 .tool { align-self: flex-start; font-size: .8rem; color: var(--muted); background: var(--panel2); border: 0; border-radius: var(--radius); padding: .3rem .75rem; max-width: 86%; text-align: left; display: inline-flex; gap: .35rem; align-items: center; }
 .tool.open { border-radius: var(--radius); flex-direction: column; align-items: flex-start; }
 .tool pre { white-space: pre-wrap; max-height: 15rem; overflow: auto; font-size: .75rem; margin: .3rem 0 0; }
@@ -497,6 +499,10 @@ html, body { overflow: hidden; }
 .payday-page .plan-links { margin-bottom: .8rem; }
 .kv > span { flex: none; }
 .kv > strong { text-align: right; }
+/* A sentence with a button: the words wrap, the button keeps its size. */
+.kv.saved-detail { align-items: center; flex-wrap: wrap; }
+.kv.saved-detail > span { flex: 1 1 11rem; min-width: 0; color: inherit; overflow-wrap: anywhere; }
+.kv.saved-detail > button { flex: none; min-height: 48px; }
 
 /* Jobs view */
 .job-card { padding: .7rem .8rem; }

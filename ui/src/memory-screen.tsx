@@ -11,6 +11,7 @@ import { LayeredMemory } from "./memory-layers.tsx";
  * sources MEMORY.md is made from — the "about me" notes, each bot's notes and remembered facts — which you edit here.
  * MEMORY.md itself is generated from these, so editing the notes IS editing MEMORY.md.
  */
+type Kept = { id: string; text: string; from: string };
 type Fact = { id: string; category: string; text: string };
 
 export function MemoryScreen({ onBack }: { onBack: () => void }) {
@@ -20,8 +21,10 @@ export function MemoryScreen({ onBack }: { onBack: () => void }) {
   const [text, setText] = useState<string | null>(null);
   const [saved, setSaved] = useState("");
   const [facts, setFacts] = useState<Fact[]>([]);
+  const [kept, setKept] = useState<Kept[]>([]);
   const [md, setMd] = useState<string | null>(null);
   const [n, setN] = useState(0);
+  const unsaved = text !== null && text !== saved;
   const loadNotes = (s = scope) =>
     void api<{ text: string }>(`memory/${s}`)
       .then((x) => (setText(x.text), setSaved(x.text)))
@@ -29,7 +32,8 @@ export function MemoryScreen({ onBack }: { onBack: () => void }) {
   const load = async () => {
     void api<{ bots: { id: string; name: string }[] }>("state").then((x) => setBots(x.bots)).catch(() => {});
     void api<{ facts: Fact[] }>("activity").then((x) => setFacts(x.facts)).catch(() => {});
-    loadNotes();
+    void api<Kept[]>("remembered").then(setKept).catch(() => {});
+    if (!unsaved) loadNotes();
     setN((x) => x + 1);
   };
   useEffect(() => void load(), []);
@@ -43,11 +47,22 @@ export function MemoryScreen({ onBack }: { onBack: () => void }) {
       <div class="topbar">
         <button class="icon-btn" onClick={onBack} aria-label="Back"><IconBack /></button>
         <h1><span>Memory<span class="sub">What your bots remember</span></span></h1>
-        <button class="btn secondary small" onClick={() => void load()}>Refresh</button>
       </div>
       <div class="page plan-page">
         <PullToRefresh enabled={gestures} onRefresh={load}>
+          <button class="btn secondary small" style={{ minHeight: 48 }} onClick={() => void load()}>Refresh</button>
           <LayeredMemory key={n} />
+
+          <section class="section">
+            <h2>Remembered lately</h2>
+            <p class="help">Details your bots saved, and where each came from. You can also say "forget that Kim is vegetarian" to any bot.</p>
+            {kept.length ? kept.map((k) => (
+              <div class="kv saved-detail" key={k.id}>
+                <span>{k.text}<br /><small class="muted">{k.from}</small></span>
+                <button class="btn secondary small" disabled={unsaved} aria-label={`Undo: ${k.text}`} onClick={() => void api(`remembered/${k.id}/undo`, { method: "POST" }).then(() => (toast("Undone"), load())).catch((e) => toast(`⚠️ ${(e as Error).message}`))}>Undo</button>
+              </div>
+            )) : <p class="muted">Nothing yet. When you mention a detail, your bot saves it and it shows here.</p>}
+          </section>
 
           <section class="section">
             <h2>Notes</h2>
@@ -70,7 +85,7 @@ export function MemoryScreen({ onBack }: { onBack: () => void }) {
           <section class="section">
             <h2>Remembered facts ({facts.length})</h2>
             {facts.length ? facts.map((f) => (
-              <div class="kv" key={f.id}>
+              <div class="kv saved-detail" key={f.id}>
                 <span><small class="muted">{f.category}</small> {f.text}</span>
                 <button class="btn secondary small" onClick={() => confirm(`Forget “${f.text}”?`) && void api(`memory/${f.id}`, { method: "DELETE" }).then(() => (setFacts((l) => l.filter((x) => x.id !== f.id)), toast("Forgotten")))}>Forget</button>
               </div>

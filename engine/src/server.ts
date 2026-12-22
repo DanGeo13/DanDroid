@@ -108,6 +108,7 @@ import { ledgerSummary, voiceSummary } from "./usage-ledger.ts";
 import * as proactive from "./proactive/automations.ts";
 import { savePolicy } from "./proactive/policy.ts";
 import { heartbeat } from "./proactive/heartbeat.ts";
+import { listRemembered, undoRemembered } from "./remembered.ts";
 import { answerNote, NoteError } from "./conversation-notes.ts";
 import * as localVoice from "./local-voice.ts";
 
@@ -831,6 +832,9 @@ route("PUT", "/api/goals/:id", (req, [id]) => goalErr(() => json(wfRegistry.setE
 route("DELETE", "/api/goals/:id", (_r, [id]) => json({ ok: wfRegistry.removeWorkflow(id) }));
 route("GET", "/api/activity", () => json({ audit: listAudit(200), runs: wfRunner.listRuns(50), facts: wfFacts.listFacts(), summaries: wfFacts.listSummaries() }));
 route("POST", "/api/memory/facts", (req) => goalErr(() => json(wfFacts.addFact(String(req.body?.category ?? ""), String(req.body?.text ?? "")), 201)));
+// What was remembered lately, where it came from, and Undo.
+route("GET", "/api/remembered", () => json(listRemembered()));
+route("POST", "/api/remembered/:id/undo", (_r, [id]) => goalErr(() => json(undoRemembered(id))));
 // Must come before /api/memory/:id (that one forgets a fact by id).
 route("DELETE", "/api/memory/links", (req) => json({ ok: memLayers.removeLink(String(req.body?.from ?? ""), String(req.body?.rel ?? ""), String(req.body?.to ?? "")) }));
 route("DELETE", "/api/memory/:id", (_r, [id]) => json({ ok: wfFacts.forget(id) }));

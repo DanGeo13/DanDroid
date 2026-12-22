@@ -9,7 +9,8 @@
 import { getBot, patchMessage, messages, type ChatMessage } from "./bots.ts";
 import { emit } from "./events.ts";
 import { feature } from "./features.ts";
-import { appendMemory, readMemory } from "./memory.ts";
+import { readMemory } from "./memory.ts";
+import { dropLine, keyOf, remember, savedFrom, undoRemembered } from "./remembered.ts";
 import { setKind, itemId } from "./memory-layers/layers.ts";
 import { TASKS } from "./decision/tasks.ts";
 import type { Result } from "./decision/decide.ts";
@@ -91,12 +92,21 @@ export async function checkMessage(botId: string, m: ChatMessage): Promise<NoteK
   return kind;
 }
 
-/** Your answer to a suggestion: Save puts the message in your shared memory ("about me"); Not now hides it. */
+/** Your answer to a suggestion: Undo takes a saved one out again; Save puts the message in your shared memory ("about me"); Not now hides it. */
 export function answerNote(botId: string, msgId: string, action: unknown): Noted {
-  if (action !== "save" && action !== "dismiss") throw new NoteError("Choose save or dismiss.");
+  if (action !== "save" && action !== "dismiss" && action !== "undo") throw new NoteError("Choose save or dismiss.");
   if (!getBot(botId)) throw new NoteError("No such bot.");
   const m = messages(botId, undefined, 100_000).find((x) => x.id === msgId) as (ChatMessage & { noted?: Noted }) | undefined;
   if (!m?.noted) throw new NoteError("There's no suggestion on this message.");
+  if (action === "undo") {
+    if (m.noted.status !== "saved") return m.noted;
+    const rec = savedFrom(msgId);
+    if (rec) undoRemembered(rec.id);
+    else dropLine("about-me", keyOf(m.text)); // saved before Undo existed
+    const noted: Noted = { ...m.noted, status: "dismissed" };
+    setNoted(botId, msgId, noted);
+    return noted;
+  }
   if (m.noted.status !== "suggested") return m.noted;
   if (action === "dismiss") {
     const noted: Noted = { ...m.noted, status: "dismissed" };
@@ -104,7 +114,7 @@ export function answerNote(botId: string, msgId: string, action: unknown): Noted
     return noted;
   }
   const text = tidy(m.text);
-  if (!alreadySaved(text)) appendMemory("about-me", text);
+  remember({ text, where: "me", botId, messageId: msgId });
   setKind("me", text, m.noted.kind === "loose-end" ? "open-loop" : "note");
   const noted: Noted = { ...m.noted, status: "saved" };
   setNoted(botId, msgId, noted);

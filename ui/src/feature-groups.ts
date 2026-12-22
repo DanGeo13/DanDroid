@@ -16,7 +16,7 @@ export interface FeatureGroup {
 }
 
 export const FEATURE_GROUPS: FeatureGroup[] = [
-  { id: "screens", title: "Extra screens", about: "Approvals, Memory and Usage screens, with swipe gestures.", names: ["ui.nebula", "ui.pant"] },
+  { id: "screens", title: "Extra screens", about: "Approvals and Usage screens, with swipe gestures.", names: ["ui.nebula", "ui.pant"] },
   { id: "automations", title: "Automations and check-ins", about: "What DanDroid may do by itself, and jobs you give your bots.", names: ["proactive.codo", "proactive.heartbeats", "agent.workList"] },
   {
     id: "decisions",
