@@ -899,6 +899,16 @@ html, body { overflow: hidden; }
 .head-card small { color: var(--muted); font-size: .86rem; }
 .head-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
 .head-actions .btn { min-height: max(48px, 3rem); }
+.offer-card { overflow-wrap: anywhere; }
+.offer-card ul { margin: .1rem 0 .3rem; padding-left: 1.2rem; }
+.offer-card ol { list-style: none; margin: .5rem 0 0; padding: 0; }
+.offer-step { padding: .7rem 0; border-top: 1px solid var(--line); }
+.offer-step > strong, .offer-step > small { display: block; }
+.offer-step .offer-does { white-space: pre-line; }
+.offer-step textarea { margin-top: .4rem; }
+.offer-step .offer-failed { color: var(--danger); }
+.offer-card .offer-dismiss { min-height: max(48px, 3rem); margin-top: .3rem; }
+.chat-offer .head-card { padding: 0; border: 0; }
 .feed-links { flex-wrap: wrap; gap: 0; padding-block: .5rem; }
 .feed-links button { color: var(--muted); font-size: .87rem; }
 .for-you > section > button:not(.feed-item,.sign-row), .feed-links button, .feed-line button { text-decoration: underline; text-underline-offset: .18em; }

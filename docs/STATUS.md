@@ -95,7 +95,7 @@ it describes.
     become read-only routines with Undo, anything that would act becomes a card, and each names who it was learned
     from. Improver looks once at each assistant's notifications for wording, timing and tact. Each can be switched off
     by asking or in Settings → Phone. The app names are from public reporting, not checked on his phone.
-  - **"I'll remember: …" with Undo** (branch `ill-remember`, engine 0.18.5): whenever a bot saves a detail (a note or a
+  - **"I'll remember: …" with Undo** (merged as #159, engine 0.18.5): whenever a bot saves a detail (a note or a
     fact) its chat shows the line with an Undo (`engine/src/remembered.ts`). Memory has "Remembered lately", saying when,
     by which bot and after what he said. "Forget that…" works by asking, in his own chats only; if several match, the
     bot asks which. An undone detail isn't saved back until he says it again. Notes and facts that look like passwords,
@@ -103,7 +103,14 @@ it describes.
     uses it, facts now reach their instructions (at most 1,500 characters), and a Heads-up card naming someone shows
     what was remembered about them. The Memory screen is now always listed under Yours (it was behind `ui.nebula`).
     Playbook rules and the optional pinned memory have no Undo line yet.
-  - Next: step-by-step offers and one Connected apps list.
+  - **Step-by-step offers** (branch `step-offers`, engine 0.18.6): one card with what was found, what was already checked,
+    and up to 5 steps, in For you and in the chat (`engine/src/offers.ts`). Each step waits for its own tap and says
+    exactly what it will do. The only kinds are: reply to a Reply Desk message (always to its sender), add a calendar
+    event, add a to-do, and give the bot a job. Replies can be edited on the card. A step runs once; a changed step, a newer
+    message or a restart needs a fresh look. Bots use `step_offer` to make, change, skip or dismiss, never to approve.
+    New switch `offers.email` ("Step-by-step offers from email", off): new mail that asks something gets a card, at
+    most 5 a day; the AI that prepares it has no tools and DanDroid checks the calendar itself.
+  - Next: one Connected apps list, then the Stage 6 wrap-up.
 
 ## Merged since 7 Dec 2026
 

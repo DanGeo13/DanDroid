@@ -430,6 +430,11 @@ export async function searchEmail(query: string, max = 10, strict = false): Prom
   return { messages: out.slice(0, n), problems };
 }
 
+/** Told about each new email that isn't from a mailing list, then once when the check is over (offers.ts). */
+let newEmail: ((it: ReplyItem) => void) | undefined;
+let emailChecked: (() => void) | undefined;
+export const onNewEmail = (each: (it: ReplyItem) => void, after: () => void) => void ((newEmail = each), (emailChecked = after));
+
 /** Unread personal email (Gmail through connected apps), newest first. */
 export async function refreshEmail(): Promise<{ added: number; problems: string[] }> {
   const problems: string[] = [];
@@ -459,13 +464,15 @@ export async function refreshEmail(): Promise<{ added: number; problems: string[
         const headerNames = Array.isArray(headers) ? headers.map((h) => h?.name) : Object.keys(headers ?? {});
         const mailingList = headerNames.some((header) => /^(?:list-id|list-unsubscribe)$/i.test(String(header)));
         const judge = needsReply({ text, sender: from, subject, email: true, mailingList }, name);
-        upsert(convKey, () => ({ convKey, service: "gmail", sender: displayName(from), preview: false, at, text, subject, context: [], source: { kind: "email", accountId: a.id, threadId, messageId, from: emailAddr(from) } }), judge);
+        const item = upsert(convKey, () => ({ convKey, service: "gmail", sender: displayName(from), preview: false, at, text, subject, context: [], source: { kind: "email", accountId: a.id, threadId, messageId, from: emailAddr(from) } }), judge);
+        if (!mailingList) newEmail?.(item);
         added++;
       }
     } catch (e) {
       problems.push(`${a.alias ?? "Gmail"}: ${errorText(e)}`);
     }
   }
+  emailChecked?.();
   return { added, problems };
 }
 

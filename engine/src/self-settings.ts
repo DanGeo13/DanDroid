@@ -215,6 +215,7 @@ const FEATURE_CONCERN: Partial<Record<FeatureName, { on?: string; off?: string }
   "proactive.codo": { off: "Turn off the guard rails: automatic actions no longer follow the daily limit, budget and consent settings" },
   "memory.mcpService": { on: "Let AI apps on your paired devices search and add to shared memory" },
   "decisions.paydayBudget": { on: "Share four Payday totals with the AI when it compares options within what you can afford" },
+  "offers.email": { on: "Send up to 5 emails a day, with your event titles and times for four weeks, to your main bot's AI to prepare steps for you" },
   "prowlarr.builtin": { on: "Allow installing Prowlarr, which downloads other programs when you tap Install" },
 };
 for (const name of Object.keys(FEATURES) as FeatureName[]) {

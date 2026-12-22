@@ -201,6 +201,7 @@ export function parseLink(link: string): Route | null {
   if (link.startsWith("audio:")) return { kind: "briefing", audioId: arg("audio:") };
   if (link.startsWith("call:")) return { kind: "call", callId: arg("call:") };
   if (link.startsWith("improve:")) return { kind: "improve" };
+  if (link.startsWith("offers:")) return { kind: "foryou" };
   if (link.startsWith("jobs:")) return { kind: "jobs" };
   if (link.startsWith("replydesk:")) return { kind: "replydesk", id: arg("replydesk:") };
   if (link.startsWith("payday:")) return { kind: "payday", expenseId: arg("payday:") };

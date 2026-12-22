@@ -1,3 +1,4 @@
+import { ChatOffer } from "./offers.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { aboutBot } from "./bot-about.ts";
@@ -375,6 +376,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
           // Tool work inside a request with live activity is shown there (with its source), not twice.
           if (m.role === "tool") return covered(m.at) ? sep : [sep, <ToolLine m={m} key={m.id} />];
           if (m.role === "note" && m.card?.kind === "reply") return [sep, <ReplyCard id={m.card.id} key={m.id} openBot={openBot} />];
+          if (m.role === "note" && m.offer) return [sep, <ChatOffer id={m.offer.id} key={m.id} />];
           if (m.role === "note" && m.remembered) return [sep, <RememberedRow m={m} key={m.id} />];
           if (m.role === "note")
             return [
