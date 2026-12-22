@@ -170,7 +170,7 @@ test("quick weather bypasses AI and gateway all lets the bot fetch a page", { ti
     const ask = async (text, match) => {
       const n = (await replies()).length;
       await e.call(`/api/bots/${main.id}/messages`, "POST", { text });
-      const got = await e.until(async () => { const r = await replies(); return r.length > n && ["done", "error"].includes(r.at(-1).status) && r.at(-1); }, `reply to ${text}`, 20000);
+      const got = await e.until(async () => { const r = await replies(); return r.length > n && ["done", "error"].includes(r.at(-1).status) && r.at(-1).text?.trim() && r.at(-1); }, `reply to ${text}`, 20000);
       assert.match(got.text, match, text);
       return got;
     };

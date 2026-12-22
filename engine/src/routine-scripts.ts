@@ -1,4 +1,8 @@
+import { JUDGEMENT } from "./task-code/judgement.ts";
+import { scriptState } from "./task-code/state.ts";
 import vm from "node:vm";
+import { SECRET_LIKE, scriptProblem } from "./task-code/safety.ts";
+export { scriptProblem };
 import { writeDraft } from "./agent.ts";
 import { getRoutine, changeScript, listRoutines, listRuns, type Routine, type Run } from "./routines.ts";
 import { logAction } from "./process-log.ts";
@@ -12,7 +16,7 @@ import { collection } from "./store.ts";
 import { pickExamples, exampleSource } from "./task-code/examples.ts";
 import { listItems, searchEmail } from "./reply-desk.ts";
 import { recent as recentNotifications } from "./phone-notifications.ts";
-import { suggestTodo } from "./todos.ts";
+import { prepareSuggestion, suggestTodo } from "./todos.ts";
 import { looksLikeCode, looksSecret } from "./audit.ts";
 import { toJavaScript } from "./task-code/typescript.ts";
 
@@ -29,7 +33,6 @@ import { toJavaScript } from "./task-code/typescript.ts";
  */
 export const SCRIPT_TIME_LIMIT_MS = 20_000;
 export const SCRIPT_RESULT_MAX = 2000;
-const MAX_SCRIPT_CHARS = 6000;
 const MAX_FETCHES = 10;
 const MAX_FETCH_CHARS = 200_000;
 const MAX_NOTIFIES = 3;
@@ -43,40 +46,13 @@ const shown = (t: unknown, max: number) => {
   const s = clip(String(t ?? ""), max);
   return looksSecret(s) || looksLikeCode(s) ? HIDDEN : s;
 };
-/** Each routine's small saved state between script runs (loadState / saveState). */
-const scriptState = collection<Record<string, unknown>>("routine-script-state", {});
-
-// ---------------- Safety checks ----------------
-
-const SECRET_LIKE: RegExp[] = [
-  /\bsk-[A-Za-z0-9_-]{16,}/,
-  /\bAKIA[0-9A-Z]{12,}/,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
-  /\bAIza[0-9A-Za-z_-]{20,}/,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
-  /\b(passw(or)?d|passcode|one[- ]?time code|otp|api[_-]?key|secret)\b["']?\s*[:=]\s*["']?[^\s"',}]{4,}/i,
-  /-----BEGIN [A-Z ]*PRIVATE KEY/,
-  /(api[_-]?key|secret|passw(or)?d|passwd|token|auth)["']?\s*[:=]\s*["'`][^"'`\s]{6,}["'`]/i,
-  /[?&](api[_-]?key|key|token|access_token|password|secret|auth)=[A-Za-z0-9._~%-]{8,}/i,
-  /:\/\/[^/\s:@]+:[^/\s@]+@/,
-  /["'`][A-Za-z0-9+/_=-]{32,}["'`]/,
-];
-
-/** A short reason if the script shouldn't be saved, otherwise null. */
-export function scriptProblem(code: string): string | null {
-  if (!code.trim()) return "The script is empty.";
-  if (code.length > MAX_SCRIPT_CHARS) return "The script is too long.";
-  if (SECRET_LIKE.some((re) => re.test(code))) return "The script contains something that looks like a key or password.";
-  return null;
-}
 
 // ---------------- The sandbox ----------------
 
 type Helper = (...args: any[]) => unknown;
 
 /** Runs `code` (the body of an async function) with only `helpers`. Resolves to its result text; throws a short, plain reason. */
-export async function runSandboxed(code: string, helpers: Record<string, Helper>, limitMs = SCRIPT_TIME_LIMIT_MS): Promise<string> {
+export async function runSandboxed(code: string, helpers: Record<string, Helper>, limitMs = SCRIPT_TIME_LIMIT_MS, signal?: AbortSignal): Promise<string> {
   const deadline = Date.now() + limitMs;
   const timeoutMsg = `ran longer than ${Math.round(limitMs / 1000)} seconds`;
   let pending = 0;
@@ -156,6 +132,7 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
     const main = new vm.Script(`(async () => {\n${code}\n})()`, { filename: "routine-script.js" }).runInContext(ctx, { timeout: Math.max(1, deadline - Date.now()) });
     api.watch(main);
     for (;;) {
+      signal?.throwIfAborted();
       pump();
       const st = JSON.parse(api.state()) as { done: boolean; ok?: boolean; text?: string };
       if (st.done) {
@@ -170,7 +147,9 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
       await new Promise<void>((resolve) => {
         const t = setTimeout(resolve, left);
         wake = () => (clearTimeout(t), resolve());
+        signal?.addEventListener("abort", ping, { once: true });
       });
+      signal?.removeEventListener("abort", ping);
     }
   } catch (e: any) {
     if (e?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || /timed out/i.test(String(e?.message))) throw new Error(timeoutMsg);
@@ -181,7 +160,9 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
 }
 
 /** The helpers a routine script gets. Read-only, plus telling the person. */
-export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertText?: string): Record<string, Helper> {
+export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertText?: string, hosts?: readonly string[], pending?: Array<() => unknown>): Record<string, Helper> {
+  let heldState: unknown;
+  const heldTitles = new Set<string>();
   let fetches = 0;
   let notifies = 0;
   let searches = 0;
@@ -189,7 +170,21 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
   const get = async (url: unknown) => {
     if (typeof url !== "string" || !/^https?:\/\//i.test(url)) throw new Error("fetch needs an http(s) address");
     if (++fetches > MAX_FETCHES) throw new Error(`a script may fetch at most ${MAX_FETCHES} pages`);
-    const res = await nodeFetch(url, { method: "GET", signal: AbortSignal.timeout(15_000) });
+    const signal = AbortSignal.timeout(15_000);
+    const request = (address: string) => {
+      if (hosts) {
+        const u = new URL(address);
+        if (u.protocol !== "https:" || u.username || u.password || !hosts.includes(u.host)) throw new Error("Host not allowed");
+      }
+      return nodeFetch(address, { method: "GET", signal, redirect: hosts ? "manual" : "follow" });
+    };
+    let res = await request(url);
+    for (let i = 0; hosts && i < 9 && [301, 302, 303, 307, 308].includes(res.status); i++) {
+      const location = res.headers.get("location");
+      if (!location) break;
+      await res.body?.cancel();
+      res = await request(new URL(location, res.url).href);
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
     return clip(await res.text(), MAX_FETCH_CHARS);
   };
@@ -218,17 +213,23 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
     now: () => now(),
     localParts: (iso) => localParts(iso ? new Date(String(iso)) : new Date()),
     fmtLong: (iso) => fmtLong(iso ? new Date(String(iso)) : new Date()),
-    loadState: async () => scriptState.get()[r.id] ?? null,
+    loadState: async () => heldState !== undefined ? heldState : scriptState.get()[r.id] ?? null,
     saveState: async (value) => {
       const json = JSON.stringify(value ?? null);
       if (json.length > MAX_STATE_CHARS) throw new Error(`saved state must be under ${MAX_STATE_CHARS} characters`);
       if (SECRET_LIKE.some((re) => re.test(json))) throw new Error("saved state can't hold anything that looks like a key or password");
-      scriptState.update((all) => void (all[r.id] = JSON.parse(json)));
+      const save = () => scriptState.update((all) => void (all[r.id] = JSON.parse(json)));
+      if (pending) {
+        heldState = JSON.parse(json);
+        pending.push(save);
+      } else save();
       return true;
     },
     notify: async (title, body) => {
       if (++notifies > MAX_NOTIFIES) throw new Error(`a script may send at most ${MAX_NOTIFIES} notifications`);
-      await notifyUser({ title: clip(String(title ?? r.title), 120), body: clip(String(body ?? ""), 400), botId: r.botId, priority: "normal", type: "routine-result", source: r.title, routineId: r.id });
+      const send = () => notifyUser({ title: clip(String(title ?? r.title), 120), body: clip(String(body ?? ""), 400), botId: r.botId, priority: "normal", type: "routine-result", source: r.title, routineId: r.id });
+      if (pending) pending.push(send);
+      else await send();
       return true;
     },
     // ---- Read-only views of what DanDroid already holds (from the process-log jobs: watches and follow-ups) ----
@@ -277,8 +278,13 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
     },
     suggestTask: async (title, why) => {
       if (++suggestions > MAX_SUGGESTIONS) throw new Error(`a script may suggest at most ${MAX_SUGGESTIONS} tasks a run`);
-      const t = suggestTodo({ title: shown(title, 120), why: shown(why, 200), by: clip(r.title, 40) });
-      return t ? "suggested" : "already on the list";
+      const input = { title: shown(title, 120), why: shown(why, 200), by: clip(r.title, 40) };
+      if (!pending) return suggestTodo(input) ? "suggested" : "already on the list";
+      const task = prepareSuggestion(input);
+      if (!task || heldTitles.has(task.title.toLowerCase())) return "already on the list";
+      heldTitles.add(task.title.toLowerCase());
+      pending.push(() => suggestTodo(task));
+      return "suggested";
     },
     // The alert that started this run (alert routines), as text; codes and keys hidden. null for scheduled runs.
     alert: async () => (alertText?.trim() ? shown(alertText.trim(), 2000) : null),
@@ -289,9 +295,6 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
 export const runScript = async (r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS, alertText?: string) => runSandboxed(asBody(toJavaScript(r.script ?? "")), makeHelpers(r, alertText), limitMs);
 
 // ---------------- Choosing and learning ----------------
-
-/** Jobs about new text: summarising, drafting, deciding replies. These always stay on AI. */
-const JUDGEMENT = /\b(summari[sz]e|summary|summaries|draft|compose|write|rewrite|reply|replies|respond|decide|review|analy[sz]e|suggest|recommend|translate|explain|brainstorm|prioriti[sz]e|triage|proofread)\b/i;
 
 /** "Watch for a reply", "hasn't replied", "no response yet": checking whether one arrived is plain code, not judgement. */
 const withoutWatchPhrases = (text: string) =>

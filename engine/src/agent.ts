@@ -23,7 +23,10 @@ import { outputCap, sanitiseError, ShownError, taskKind, type TaskKind } from ".
 import { config } from "./config.ts";
 import { fmtLong, localParts } from "./time.ts";
 import { calendarDays, quickFollowUp, quickRequest, routineRequest, type Quick } from "./quick-answers.ts";
-import { looksLikeCode, looksSecret } from "./audit.ts";
+import { safe } from "./quick/safe.ts";
+import { list as listRecipes } from "./recipes/store.ts";
+import { findRecipe } from "./recipes/match.ts";
+import { runRecipe } from "./recipes/run.ts";
 import { mcpTokenFor } from "./mcp-server.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import type { Block, ModelTurn, Msg } from "./types.ts";
@@ -372,11 +375,37 @@ async function drain(botId: string) {
         // follow-ups to the last one ("Tomorrow?", "And Saturday?"): plain code answers in about a second, no AI, and
         // before any model is chosen or started.
         const prevQuick = takeLastQuick(botId, batch[0]?.msgId);
-        const quick = said && !batch[0].attachments?.length ? plainCodeRequest(bot, said, prevQuick) : null;
+        const recent = said ? messages(botId, undefined, 3) : [];
+        const [question, answer, current] = recent;
+        const repeat = current?.id === batch[0]?.msgId && answer?.recipe && Date.now() - Date.parse(answer.at) < 120_000
+          && question.role === "user" && question.text.trim().toLowerCase() === said.toLowerCase();
+        const eligible = said && !repeat && !batch[0].attachments?.length;
+        const quick = eligible ? plainCodeRequest(bot, said, prevQuick) : null;
         if (quick) {
           try {
             await runQuick(bot, quick, said, ctl.signal);
             usual = false;
+          } catch (e) {
+            if (ctl.signal.aborted) throw e;
+          }
+        }
+        if (eligible && !quick) {
+          try {
+            const hit = findRecipe(said, listRecipes(botId));
+            if (hit) {
+              const started = Date.now();
+              const tools = await toolsFor(bot, true);
+              const text = await runRecipe(hit.recipe, hit.slots, {
+                signal: ctl.signal,
+                canUse: name => bot.approvalMode !== "ask-all" && !mayAct(tools, name),
+              });
+              ctl.signal.throwIfAborted();
+              if (text) {
+                const { id, title } = hit.recipe;
+                finishPlain(bot, beginChatTurn(botId), said, text, started, { id, title });
+                usual = false;
+              }
+            }
           } catch (e) {
             if (ctl.signal.aborted) throw e;
           }
@@ -513,13 +542,17 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   };
   const text = await runIntent(q, { use, signal, safe, calendarText, runScriptedRoutine });
   signal.throwIfAborted();
-  const m = chat.add(bot.id, { role: "assistant", text, status: "done" });
-  emit("message", { botId: bot.id, message: m });
-  activityStep(bot.id, { stage: "respond", capability: "rules", status: "completed", summary: `Answered by plain code in ${((Date.now() - started) / 1000).toFixed(1)} s (no AI)` });
   if (q.kind === "weather" || q.kind === "calendar") {
     const { guess, ...kept } = q as Extract<Quick, { kind: "weather" }>;
     lastQuick.set(bot.id, { q: kept as Quick, at: Date.now() });
   }
+  finishPlain(bot, chat, said, text, started);
+}
+
+function finishPlain(bot: Bot, chat: ReturnType<typeof beginChatTurn>, said: string, text: string, started: number, recipe?: { id: string; title: string }) {
+  const m = chat.add(bot.id, { role: "assistant", text, recipe, status: "done" });
+  emit("message", { botId: bot.id, message: m });
+  activityStep(bot.id, { stage: "respond", capability: "rules", status: "completed", summary: `Answered by plain code in ${((Date.now() - started) / 1000).toFixed(1)} s (no AI)` });
   const h = history(bot.id);
   h.push({ role: "user", content: [{ type: "text", text: said }] }, { role: "assistant", content: [{ type: "text", text }] });
   setHistory(bot.id, h);
@@ -528,12 +561,6 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   const cur = getBot(bot.id);
   if (cur) updateBot(bot.id, { unread: cur.unread + 1, lastMessageAt: new Date().toISOString() });
 }
-
-/** Text shown in a quick answer (and kept in the chat history the AI reads later): codes and keys are never included. */
-const safe = (t: string, max: number) => {
-  const c = clip(t.replace(/\s+/g, " ").trim(), max);
-  return looksSecret(c) || looksLikeCode(c) ? "[hidden: looks like a code, key or password]" : c;
-};
 
 /** One day's or a few days' calendar, in plain code (calendar_day for each date, at most 7). */
 async function calendarText(phrase: string, use: (name: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>) {

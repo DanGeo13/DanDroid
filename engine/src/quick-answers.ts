@@ -10,8 +10,8 @@ import { CAL_DAY, DAY, MONTH, MONTHS, NOT_QUICK, WEEKDAYS, quickRequest, tidy, t
 export { quickRequest, routineRequest, type Quick } from "./quick/registry.ts";
 
 /** Words that follow "what about…" in normal chat and are never a place. */
-const NOT_A_PLACE = /^(?:you|me|us|him|her|them|it|that|this|those|these|now|then|there|later|dinner|lunch|breakfast|tea|work|school|the kids|kids|everyone|both|mine|yours|yes|no|ok|okay|sure|thanks|thank you|again|instead|next|before|after|why|how|what|who|when|where|so|too|also|well|right)$/;
-const PLACE = "[a-z][a-z'-]*(?: [a-z][a-z'-]*){0,2}";
+export const NOT_A_PLACE = /^(?:you|me|us|him|her|them|it|that|this|those|these|now|then|there|later|dinner|lunch|breakfast|tea|work|school|the kids|kids|everyone|both|mine|yours|yes|no|ok|okay|sure|thanks|thank you|again|instead|next|before|after|why|how|what|who|when|where|so|too|also|well|right)$/;
+export const PLACE = "[a-z][a-z'-]*(?: [a-z][a-z'-]*){0,2}";
 
 /**
  * A short follow-up to the last quick answer that changes only the day or the place: "Tomorrow?", "And Saturday?",
