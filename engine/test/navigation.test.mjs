@@ -239,7 +239,7 @@ test("For you keeps urgency order, existing actions, live updates and a single a
     assert.ok(feed.indexOf(title) > last, title);
     last = feed.indexOf(title);
   }
-  for (const part of ["<CardView", "parseLink(h.action.link)", "alerts/read", "todos/${t.id}", "work/${w.id}/stop", "useDay()", "Try again", "dandroid-feed"]) assert.ok(feed.includes(part), part);
+  for (const part of ["<CardView", "parseLink(h.action.link)", "alerts/read", "todos/${t.id}", "ongoing/${w.id}/stop", "useDay()", "Try again", "dandroid-feed"]) assert.ok(feed.includes(part), part);
   assert.match(main, /view.kind !== "foryou" && <ApprovalTray/);
   // The heads-up list leaves approvals out itself (tested in heads-up.test.mjs).
   assert.ok(read("engine/src/heads-up.ts").includes("|| a.cardId ||"));

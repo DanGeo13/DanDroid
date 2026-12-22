@@ -65,6 +65,7 @@ const RULES: Record<string, Rule> = {
     },
     same: (a) => a.routineId ?? a.title,
   },
+  "job-result": { rank: 50, hours: 48, source: "Ongoing jobs", label: "See the job", link: "jobs:", why: () => "You gave your bot this job.", same: (a) => a.id },
   improvement: { rank: 35, hours: 72, source: "Improver", label: "See the question", link: "improve:", why: (a) => (a.priority === "high" ? "Improver needs an answer before it can go on." : null) },
 };
 /** Anything else marked as needing him, including types added later. */

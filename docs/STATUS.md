@@ -68,12 +68,18 @@ it describes.
     button and Dismiss. Plain code picks and orders them (`engine/src/heads-up.ts`), including "Leave by" and weather alerts,
     which didn't show there before. They clear when it's too late, the bill is paid or the routine works again. Read-only, on
     for everyone, and what buzzes the phone hasn't changed. Desktop tests: 683 run, 680 pass, 3 skipped. Not tested on the phone.
-  - **Morning Brief sections** (branch `brief-sections`, engine 0.18.1): "Waiting on your OK" and "Things I'm working on for
+  - **Morning Brief sections** (merged as #155, engine 0.18.1): "Waiting on your OK" and "Things I'm working on for
     you" at the top of today's brief (`engine/src/brief-progress.ts`). Off until Dan ticks it in Morning Brief → Settings.
     Read from the records each time the brief is opened, plain code, no AI. The "Morning Brief ready" notification also
     says how many are waiting. Not read aloud: the brief has no read-aloud of its own. Desktop tests: 685 run, 682 pass, 3 skipped.
     Not tested on the phone. The same PR fixes repeating tasks: a too-slow website could be blamed on the saved code.
-  - Next: Ongoing jobs, then Goals, "I'll remember", step-by-step offers and one Connected apps list.
+  - **Ongoing jobs** (branch `ongoing-jobs`, engine 0.18.2): the top of the Ongoing jobs screen lists every job and routine
+    run going on now, each with its steps, progress, next check time and Stop (`engine/src/ongoing.ts`). New: a bot can say a
+    job has to wait and check again later (tool `job_progress`, `engine/src/work-list.ts`). Waiting jobs survive a restart.
+    Part of the existing Work list switch, which starts off. Limits: 15 minutes to 14 days between checks, 60 checks a job,
+    10 jobs waiting. With "Automation guard rails" on, checks follow the same consent, daily limit, AI budget and quiet hours as routines.
+    Desktop tests: 687 run, 684 pass, 3 skipped. Not tested on the phone.
+  - Next: Goals, "I'll remember", step-by-step offers and one Connected apps list.
 
 ## Merged since 7 Dec 2026
 

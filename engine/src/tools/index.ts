@@ -258,6 +258,26 @@ const builtins: Tool[] = [
   {
     group: "core",
     spec: {
+      name: "job_progress",
+      description: "Only while doing a job from the work list: keep its list of steps up to date on the Ongoing jobs screen, and ask to be started again later when the job has to wait for something (a reply, a delivery, a price). Without check_again_in_minutes the job ends when you finish this turn.",
+      inputSchema: obj({
+        steps: { type: "array", description: "The whole list each time (max 12), in order", items: obj({ text: str("One step, in plain words"), done: { type: "boolean" } }, ["text", "done"]) },
+        note: str("One or two sentences: what you found or did, and what you're waiting for"),
+        check_again_in_minutes: { type: "integer", description: "15 to 20160 (14 days); choose the longest wait that is still useful. 0 = no more checks" },
+      }),
+    },
+    run: async (c, i) => {
+      try {
+        const t = workList.updateJob(c.bot.id, { steps: i.steps, note: i.note, checkAgainInMinutes: i.check_again_in_minutes });
+        return t.nextCheckAt ? `Saved. You'll be started again at ${new Date(t.nextCheckAt).toLocaleString()}. Finish this turn now with a short update.` : "Saved.";
+      } catch (e) {
+        return { text: (e as Error).message, isError: true };
+      }
+    },
+  },
+  {
+    group: "core",
+    spec: {
       name: "compare_options",
       description: "Compare 2–10 options the person is choosing between (a product, plan, provider, trip) against their budget and what matters to them, with the working shown. Plain arithmetic, not your judgement: give real numbers only (ask or look up any you don't have; never guess). Money in whole cents. Show the person the result and working in plain words. This never buys, books or pays; any purchase still needs their approval.",
       inputSchema: obj(
@@ -532,7 +552,7 @@ export async function toolsFor(bot: Bot, builtinsOnly = false, cachedOnly = fals
   const list = allBuiltins().concat(builtinsOnly ? quickReadTools() : []).filter((t) => t.group === "core" || bot.tools[t.group as keyof Bot["tools"]]);
   // Only the call bot (Maus) can phone the person.
   const off = new Set(bot.disabledTools ?? []);
-  const allowed = list.filter((t) => mayHave(bot, t.spec.name) && !off.has(t.spec.name) && (t.spec.name !== "compare_options" || feature("decisions.compare")) && ((t.spec.name !== "work_assign" && t.spec.name !== "work_status") || feature("agent.workList")));
+  const allowed = list.filter((t) => mayHave(bot, t.spec.name) && !off.has(t.spec.name) && (t.spec.name !== "compare_options" || feature("decisions.compare")) && (!["work_assign", "work_status", "job_progress"].includes(t.spec.name) || feature("agent.workList")));
   list.length = 0;
   list.push(...allowed);
   if (bot.tools.apps && !builtinsOnly) {

@@ -13,7 +13,7 @@ type Feed = {
   replies: Preview<{ id: string; sender: string; app: string; text: string }> | null;
   tasks: Preview<{ id: string; title: string }> | null;
   headsUp: Head[] | null;
-  work: { id: string; title: string; status: string; canStop: boolean }[] | null;
+  work: { id: string; title: string; status: string; needsYou: boolean; nextCheckAt?: string }[] | null;
   briefs: { id: string; date: string }[] | null;
 };
 type Go = (v: Route) => void;
@@ -155,8 +155,8 @@ export function ForYou({ ctx, cards, bots, open, go, refresh, onCounts }: {
       {!!work?.length && <section>
         <h2>Working on it</h2>
         {work.map((w) => <div class="feed-line" key={w.id}>
-          <span>{w.title}<small>{w.status === "queued" ? "Waiting to start" : "Running"}</small></span>
-          {w.canStop && <Action path={`work/${w.id}/stop`} done={retry} />}
+          <span>{w.title}<small>{w.needsYou ? "Needs your OK" : w.status === "queued" ? "Waiting to start" : w.nextCheckAt ? `Next check ${new Date(w.nextCheckAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "Running"}</small></span>
+          <Action path={`ongoing/${w.id}/stop`} done={retry} />
         </div>)}
         <button onClick={() => go({ kind: "jobs" })}>See all</button>
       </section>}
