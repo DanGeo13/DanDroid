@@ -1,4 +1,4 @@
-// Decision Stage D (first hook): check-ins ask the Decision model whether each new email should interrupt now, wait,
+// Decision Stage D (first hook): check-ins ask ChatGPT whether each new email should interrupt now, wait,
 // or be kept quietly. Off by default; Advisory only labels; Assisted/Proactive reorder and leave quiet ones out;
 // no answer, unsure or slow = exactly as before.
 import { test } from "node:test";
@@ -82,11 +82,11 @@ test("only quiet mail: no summary at all", { timeout: 20000 }, async () => {
   assert.equal(m.listAlerts().filter((a) => a.type === "heartbeat").length, before);
 });
 
-test("no answer, unsure, errors: shown as before", { timeout: 20000 }, async () => {
+test("no answer, invalid answers, errors: shown as before", { timeout: 20000 }, async () => {
   m.setMailSorterForTests(async (f) => {
-    if (/Pick-up/.test(f.line)) return { key: "later", fallback: "no-model" };
+    if (/Pick-up/.test(f.line)) return { key: "later", fallback: "no-ai" };
     if (/ShopCo/.test(f.line)) throw new Error("runner crashed");
-    return { key: "log_only", fallback: "unsure" };
+    return { key: "log_only", fallback: "invalid-output" };
   });
   newMail();
   const r = await m.heartbeat();

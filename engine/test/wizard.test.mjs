@@ -15,7 +15,7 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
   const calls = [];
   let resident = null;
   let mainModel = "ready"; // the ordinary on-phone AI is running when the wizard starts
-  let decision = "ready";
+  let decision = "off";
   let wrongAnswer = new Set(); // models that give the wrong answer to the text check
   let stuck = new Set(); // models that never finish loading
   let overlapping = false;
@@ -100,8 +100,7 @@ test("the setup wizard pauses the other on-phone AIs, tests each model in turn, 
   const started = await e.call("/api/experts/wizard/start", "POST", {});
   assert.equal(started.status, 200, JSON.stringify(started.data));
   assert.deepEqual(started.data.models.map((m) => m.file), ["qwen.gguf", "granite.gguf", "phi.gguf"], "smallest first");
-  assert.ok(started.data.paused.includes("On-phone AI") && started.data.paused.includes("Decision model"));
-  assert.ok(calls.some((c) => c.url === "/local-model/stop" && c.body.slot === "decision"), "the Decision model was unloaded");
+  assert.ok(started.data.paused.includes("On-phone AI") && !started.data.paused.includes("Decision model"));
   assert.ok(calls.some((c) => c.url === "/local-model/stop" && !c.body.slot), "the everyday on-phone AI was stopped");
   assert.equal(started.data.models[0].phases.length, 3);
 

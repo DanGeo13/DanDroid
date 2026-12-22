@@ -143,7 +143,8 @@ test("policy: online AI is refused for everyday work only, and own devices count
 test("policy enforcement: every online-AI call in the engine passes the Local AI only check first", () => {
   // Only these files may talk to an AI program or API directly. models.ts is the Settings connection check
   // (setup); intelligence/lifecycle.ts talks only to the phone's own model runner; agent.ts holds the guarded paths.
-  const allowed = new Set(["agent.ts", "models.ts", "intelligence/lifecycle.ts"]);
+  // decision/decide.ts runs the same check before its read-only, one-letter call with no tools.
+  const allowed = new Set(["agent.ts", "models.ts", "intelligence/lifecycle.ts", "decision/decide.ts"]);
   const src = path.join(root, "engine/src");
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? walk(path.join(d, x.name)) : x.name.endsWith(".ts") ? [path.join(d, x.name)] : []));
   for (const f of walk(src)) {

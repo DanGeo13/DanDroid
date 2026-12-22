@@ -119,10 +119,6 @@ async function pauseOthers() {
   stopTest();
   await unload().catch(() => {});
   const st = await phone();
-  if (st.decision?.state === "ready" || st.decision?.state === "loading") {
-    await (await import("../decision/manager.ts")).unload("asked");
-    paused.push("Decision model");
-  }
   if (st.state === "ready" || st.state === "loading") {
     const pref = settings().localModel;
     await bridge("/local-model/stop", {}).catch(() => {});

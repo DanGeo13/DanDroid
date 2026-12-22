@@ -1,12 +1,15 @@
 /**
  * The decision questions DanDroid asks, each with a fixed list of options written here in code. Callers pass only
  * the facts (`state`); they can't add options, so a model answer can only ever be one of these safe choices.
- * Each has a `fallback`: the choice used when the model can't answer (DanDroid's behaviour before Decision-4B).
+ * Each has a `fallback`: the choice used when the model can't answer (DanDroid's behaviour without a decision).
  */
 import type { Task } from "./decide.ts";
 
 type Builder = (state: Task["state"]) => Task;
-const t = (kind: string, question: string, options: [string, string][], fallback: string): Builder => (state) => ({ kind, state, question, options: options.map(([key, description]) => ({ key, description })), fallback });
+const t = (kind: string, question: string, options: [string, string][], fallback: string, rule?: Task["rule"]): Builder => (state) => ({ kind, state, rule, question, options: options.map(([key, description]) => ({ key, description })), fallback });
+
+const thanks = (state: Task["state"]) => typeof state === "object" && typeof state.message === "string"
+  && /^(thank you very much|thanks so much|thank you so much)[.!]*$/i.test(state.message.trim());
 
 export const TASKS = {
   notification: t("notification", "Should this notification interrupt the person now?", [
@@ -29,11 +32,11 @@ export const TASKS = {
     ["yes", "Yes, a clear promise or plan to do something."],
     ["no", "No commitment."],
     ["unsure", "A maybe or vague idea, not a firm commitment."],
-  ], "no"),
+  ], "no", (state) => thanks(state) ? "no" : undefined),
   memory: t("memory", "Is this worth remembering about the person for later conversations?", [
     ["keep", "Keep: a lasting fact, preference, or important detail."],
     ["skip", "Skip: small talk or something only true right now."],
-  ], "skip"),
+  ], "skip", (state) => thanks(state) ? "skip" : undefined),
   prep: t("prep", "Does this calendar event need preparation beforehand?", [
     ["yes", "Yes, it needs materials, notes, planning or something done first."],
     ["no", "No preparation needed."],

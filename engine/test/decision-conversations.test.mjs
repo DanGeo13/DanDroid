@@ -1,4 +1,4 @@
-// Decision Stage D: after you type a chat message, the on-phone Decision model can suggest saving it as a loose end
+// Decision Stage D: after you type a chat message, ChatGPT can suggest saving it as a loose end
 // or to memory. Plain code first (own messages, sensible length, nothing private, not already saved); nothing is saved
 // unless you tap Save.
 import { test } from "node:test";
@@ -70,8 +70,8 @@ test("on: something lasting becomes a remember suggestion; Not now hides it; sma
   assert.throws(() => m.answerNote(bot.id, chat.id, "save"), /no suggestion/);
 });
 
-test("unsure, errors, slow or Disabled: no suggestion (as before)", { timeout: 20000 }, async () => {
-  m.setConversationDeciderForTests(async () => ({ key: "yes", fallback: "unsure" }), 500);
+test("invalid answers, errors, slow or Disabled: no suggestion (as before)", { timeout: 20000 }, async () => {
+  m.setConversationDeciderForTests(async () => ({ key: "yes", fallback: "invalid-output" }), 500);
   assert.equal(await m.checkMessage(bot.id, say("I'll book the car service next week")), null);
   m.setConversationDeciderForTests(async () => { throw new Error("crash"); }, 500);
   assert.equal(await m.checkMessage(bot.id, say("I'll book the dentist next week")), null);
