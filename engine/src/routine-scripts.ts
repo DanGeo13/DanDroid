@@ -58,7 +58,7 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
   const deadline = Date.now() + limitMs;
   const timeoutMsg = `ran longer than ${Math.round(limitMs / 1000)} seconds`;
   let pending = 0;
-  let outage = false, broken = false;
+  let outage = false, broken = false, late = false;
   let wake: (() => void) | null = null;
   const ping = () => {
     const w = wake;
@@ -156,11 +156,15 @@ export async function runSandboxed(code: string, helpers: Record<string, Helper>
       if (left <= 0) throw pending && !broken ? new TemporaryFailure() : new Error(timeoutMsg);
       if (!pending) throw new Error("it never finished");
       await new Promise<void>((resolve) => {
-        const t = setTimeout(() => { if (pending && !broken) outage = true; resolve(); }, left);
+        const t = setTimeout(() => { late = true; resolve(); }, left);
         wake = () => (clearTimeout(t), resolve());
         signal?.addEventListener("abort", ping, { once: true });
       });
       signal?.removeEventListener("abort", ping);
+      signal?.throwIfAborted();
+      // Out of time while a service was still answering: an outage. Decided here, because one more look inside the
+      // sandbox would get about 1 ms, and missing that on a busy phone would blame the saved code.
+      if (late && pending && !broken) throw new TemporaryFailure();
     }
   } catch (e: any) {
     if (e?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") throw new Error(timeoutMsg);
