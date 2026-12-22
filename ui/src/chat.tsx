@@ -22,7 +22,7 @@ export function Avatar({ bot, size = 3, live = false }: { bot: Pick<Bot, "name">
   );
 }
 
-/** The Decision model's suggestion under your own message: save it as a loose end or to memory, or hide it. */
+/** A suggestion under your own message: save it as a loose end or to memory, or hide it. */
 function NotedRow({ botId, m }: { botId: string; m: Msg }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
