@@ -108,7 +108,7 @@ export async function noteUsage(p: ProviderConfig, r: UsageReport, nowMs = Date.
   const pct = r.used !== undefined ? `about ${Math.round(r.used * 100)}% of its ${windowName(r.window)}usage limit` : `close to its ${windowName(r.window)}usage limit`;
   const parts = [`${p.label} has used ${pct}.`, `${whenText(r.resetsAt, nowMs)}.`];
   parts.push(due.length ? `Routines due before then: ${listText(due)}. They may fail if the limit runs out.` : "No scheduled routines are due before then.");
-  await notifyUser({ title: `${p.label} is nearly out of usage`, body: parts.join(" "), type: "usage-limit", source: p.label, priority: "normal" });
+  await notifyUser({ title: `${p.label} is nearly out of usage`, body: parts.join(" "), type: "usage-limit", source: p.label, priority: "normal", until: new Date(until).toISOString() });
 }
 
 /** An AI refused because the limit is used up: one alert with the reset time and what to do next. */
@@ -118,7 +118,7 @@ export async function noteLimitHit(p: ProviderConfig, r: { resetsAt?: number; wi
   if (!claim(`${p.id}|hit|${r.window ?? ""}`, until, nowMs)) return;
   const next = nextOption(p);
   const nextText = next ? `Next option: switch to ${next.label} in Settings → AI.` : "Next option: wait for the reset, or add another AI in Settings → AI.";
-  await notifyUser({ title: `${p.label} has hit its usage limit`, body: `${whenText(r.resetsAt, nowMs)}. ${nextText}`, type: "usage-limit", source: p.label, priority: "normal" });
+  await notifyUser({ title: `${p.label} has hit its usage limit`, body: `${whenText(r.resetsAt, nowMs)}. ${nextText}`, type: "usage-limit", source: p.label, priority: "normal", until: new Date(until).toISOString() });
 }
 
 /** Looks at a failed request and, if it was a usage limit, sends the alert. */

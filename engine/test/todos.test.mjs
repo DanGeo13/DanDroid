@@ -73,7 +73,7 @@ test("Start hands the task to Main as the person's message; bots add and suggest
     assert.deepEqual(feed.tasks.items[0], { id: added.id, title: added.title });
     assert.ok(feed.tasks.items.length <= 3 && feed.replies.items.length <= 3);
     assert.equal(feed.replies.count, (await e.call("/api/state")).data.pendingReplies);
-    assert.ok(Array.isArray(feed.alerts) && Array.isArray(feed.work) && Array.isArray(feed.briefs));
+    assert.ok(Array.isArray(feed.headsUp) && Array.isArray(feed.work) && Array.isArray(feed.briefs));
     assert.equal(g.important[0].id, added.id);
     assert.equal((await e.call("/api/state")).data.tasksNeedYou, 1);
 
