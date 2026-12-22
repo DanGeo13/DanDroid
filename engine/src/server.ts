@@ -1,4 +1,5 @@
 import { reviewPrefs, saveReviewPrefs } from "./workflow/review-prefs.ts";
+import { modelList, modelListStatus } from "./routing/model-list.ts";
 import * as smartModels from "./model-router.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -392,6 +393,10 @@ route("POST", "/api/settings/providers/:id/models", async (_r, [id]) => {
   return json({ models });
 });
 // Models per AI (for choosing a model per bot), checks, and your own endpoints
+route("GET", "/api/ai-brain/models", async (req) => {
+  await modelList(req.query.get("refresh") === "1");
+  return json(modelListStatus());
+});
 route("GET", "/api/models/:provider", (_r, [pid]) => {
   const p = provider(pid);
   if (!p) throw new HttpError(404, "No such AI");
