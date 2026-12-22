@@ -2,6 +2,7 @@
 // falls back to AI when the script breaks, and can never do more than the helpers allow.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -254,6 +255,21 @@ test("an infinite loop is stopped by the time limit (before and after waiting on
   assert.ok(r.slowHelper.ms < 3000, "a slow helper is cut off");
   assert.match(r.neverSettles.error, /never finished/);
   assert.equal(r.fine.ok, "ok");
+});
+
+test("a slow service is never blamed on the saved code, however busy the phone is", async () => {
+  // A busy phone: any check given only a moment at the end runs out of time.
+  const real = vm.Script.prototype.runInContext;
+  vm.Script.prototype.runInContext = function (ctx, options) {
+    if (options?.timeout <= 1) throw Object.assign(new Error("Script execution timed out after 1ms"), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+    return real.call(this, ctx, options);
+  };
+  try {
+    const slow = () => new Promise((r) => setTimeout(r, 1000));
+    await assert.rejects(m.runSandboxed("await slow(); return 'late';", { slow }, 200), /temporarily unavailable/);
+  } finally {
+    vm.Script.prototype.runInContext = real;
+  }
 });
 
 test("the helpers only read, notify and suggest tasks: no sending, and only GET fetches", async () => {

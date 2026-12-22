@@ -95,6 +95,13 @@ function BriefSettings({ onDone }: { onDone: () => void }) {
           </select>
           <Conf k="holidays" />
         </div>
+        <label class="toggle">
+          <span>
+            Show what's waiting on my OK and what DanDroid is working on
+            <span class="help" style={{ display: "block" }}>Adds two lists to the top of today's brief.</span>
+          </span>
+          <input type="checkbox" checked={p.progress} onChange={(e) => setP({ progress: (e.target as HTMLInputElement).checked })} />
+        </label>
         <p class="help">Calendar destination: Settings → Connected apps → Calendars.</p>
       </Section>
       <Section title="School terms (CMW)">
@@ -493,12 +500,49 @@ function BriefAttention({ attention, openReply, openRoutines }: {
   );
 }
 
-export function Briefing({ initialId, audioId, onBack, openReply, openRoutines }: {
+type ProgressItem = { title: string; detail: string; at?: string };
+
+/** What is waiting on your OK and what DanDroid is working on (Morning Brief settings; today's brief only). */
+function BriefProgress({ progress: p, openForYou, openJobs, openImprovements }: {
+  progress: { waiting: ProgressItem[]; working: ProgressItem[]; waitingCount: number; workingCount: number; cards: boolean; improvements: boolean };
+  openForYou: () => void;
+  openJobs: () => void;
+  openImprovements: () => void;
+}) {
+  const rows = (items: ProgressItem[], count: number) => <>
+    {items.map((item, i) => <div class="toggle" key={i}>
+      <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+        <strong>{item.title}</strong>
+        <div class="help">{item.detail}{item.at ? ` · ${new Date(item.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : ""}</div>
+      </div>
+    </div>)}
+    {count > items.length && <p class="help">{`And ${count - items.length} more.`}</p>}
+  </>;
+  if (!p.waitingCount && !p.workingCount) return <Section title="Your OK and my jobs"><p class="help">Nothing is waiting on your OK, and no jobs are running.</p></Section>;
+  return <>
+    {p.waitingCount > 0 && <Section title="Waiting on your OK">
+      {rows(p.waiting, p.waitingCount)}
+      <div class="brief-go">
+        {p.cards && <button class="btn secondary" onClick={openForYou}>Answer in For you</button>}
+        {p.improvements && <button class="btn secondary" onClick={openImprovements}>Review improvements</button>}
+      </div>
+    </Section>}
+    {p.workingCount > 0 && <Section title="Things I'm working on for you">
+      {rows(p.working, p.workingCount)}
+      <div class="brief-go"><button class="btn secondary" onClick={openJobs}>See ongoing jobs</button></div>
+    </Section>}
+  </>;
+}
+
+export function Briefing({ initialId, audioId, onBack, openReply, openRoutines, openForYou, openJobs, openImprovements }: {
   initialId?: string;
   audioId?: string;
   onBack: () => void;
   openReply: (id: string) => void;
   openRoutines: () => void;
+  openForYou: () => void;
+  openJobs: () => void;
+  openImprovements: () => void;
 }) {
   const [list, setList] = useState<any[] | null>(null);
   const [b, setB] = useState<any | null>(null);
@@ -538,7 +582,7 @@ export function Briefing({ initialId, audioId, onBack, openReply, openRoutines }
   };
   return (
     <>
-      <div class="topbar">
+      <div class="topbar wraps">
         <button class="icon-btn" onClick={mode === "settings" ? () => setMode("view") : onBack} aria-label="Back">
           <IconBack />
         </button>
@@ -556,6 +600,7 @@ export function Briefing({ initialId, audioId, onBack, openReply, openRoutines }
       </div>
       <div class="page">
         {mode === "view" && audioId ? <AudioCard focusId={audioId} /> : null}
+        {mode === "view" && b?.progress ? <BriefProgress progress={b.progress} openForYou={openForYou} openJobs={openJobs} openImprovements={openImprovements} /> : null}
         {mode === "view" && b?.attention ? <BriefAttention attention={b.attention} openReply={openReply} openRoutines={openRoutines} /> : null}
         {mode === "view" && !audioId ? <AudioCard /> : null}
         {mode === "settings" ? (

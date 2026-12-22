@@ -64,11 +64,16 @@ it describes.
   - **Password and secret check** (merged as #153, engine 0.17.99): one plain-code check at every way out to an AI hides
     passwords, one-time codes, PINs, cookies and sign-in keys, and a test fails if any get through. On for everyone, no
     switch, because it enforces a house rule. It can't read pictures or PDFs ([AI-PROVIDERS.md](AI-PROVIDERS.md)). Desktop tests: 675 run, 672 pass, 3 skipped. Not tested on the phone.
-  - **Heads-up cards** (branch `heads-up`, engine 0.18.0): on For you, each card says what, why and where from, with one
+  - **Heads-up cards** (merged as #154, engine 0.18.0): on For you, each card says what, why and where from, with one
     button and Dismiss. Plain code picks and orders them (`engine/src/heads-up.ts`), including "Leave by" and weather alerts,
     which didn't show there before. They clear when it's too late, the bill is paid or the routine works again. Read-only, on
     for everyone, and what buzzes the phone hasn't changed. Desktop tests: 683 run, 680 pass, 3 skipped. Not tested on the phone.
-  - Next: Morning Brief sections, then the other parts.
+  - **Morning Brief sections** (branch `brief-sections`, engine 0.18.1): "Waiting on your OK" and "Things I'm working on for
+    you" at the top of today's brief (`engine/src/brief-progress.ts`). Off until Dan ticks it in Morning Brief → Settings.
+    Read from the records each time the brief is opened, plain code, no AI. The "Morning Brief ready" notification also
+    says how many are waiting. Not read aloud: the brief has no read-aloud of its own. Desktop tests: 685 run, 682 pass, 3 skipped.
+    Not tested on the phone. The same PR fixes repeating tasks: a too-slow website could be blamed on the saved code.
+  - Next: Ongoing jobs, then Goals, "I'll remember", step-by-step offers and one Connected apps list.
 
 ## Merged since 7 Dec 2026
 
