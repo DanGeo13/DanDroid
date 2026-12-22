@@ -22,7 +22,7 @@ export function Avatar({ bot, size = 3, live = false }: { bot: Pick<Bot, "name">
   );
 }
 
-/** The Decision model's suggestion under your own message: save it as a loose end or to memory, or hide it. */
+/** A suggestion under your own message: save it as a loose end or to memory, or hide it. */
 function NotedRow({ botId, m }: { botId: string; m: Msg }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -343,6 +343,11 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
                 ) : null}
               </div>
               {m.role === "user" && m.noted && m.noted.status !== "dismissed" ? <NotedRow botId={bot.id} m={m} /> : null}
+              {m.role === "assistant" && m.route && m.status !== "streaming" && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
+                <summary>Why this model?</summary>
+                {m.route.tier[0].toUpperCase() + m.route.tier.slice(1)} · {m.route.effort || "automatic"} effort · {m.route.reason}
+                {m.route.escalatedFrom && <div>Checked again with a stronger model{m.route.why && ": " + m.route.why}</div>}
+              </details>}
               {m.role === "assistant" && m.status !== "streaming" && m.status !== "error" ? <ResponseActions id={m.id} text={m.text} title={bot.name} openBot={openBot} /> : null}
               {m.role === "assistant" && m.status !== "streaming" && doneTasks.get(m.id) ? <TaskDetails task={doneTasks.get(m.id)!} /> : null}
               <div class="stamp">{time(m.at)}</div>

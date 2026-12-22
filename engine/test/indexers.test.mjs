@@ -142,7 +142,9 @@ test("a Prowlarr on another device: connect, browse the catalogue, add, test, sw
 });
 
 test("Prowlarr inside DanDroid: off by default; when on, DanDroid starts it (phone-only, own key) and manages it", { timeout: 60000 }, async () => {
-  const e = await startEngine();
+  const e = await startEngine({
+    env: { MAUSDROID_BRIDGE_TOKEN: "test", MausDroid_Test: "test", NODE_OPTIONS: "--no-warnings" },
+  });
   try {
     const st = (await e.call("/api/prowlarr")).data.builtin;
     assert.equal(st.enabled, false);
@@ -154,7 +156,11 @@ test("Prowlarr inside DanDroid: off by default; when on, DanDroid starts it (pho
     // A stand-in for the downloaded program (the real download is Prowlarr's ARM64 Linux build).
     const prog = path.join(e.dir, "prowlarr", "app", "Prowlarr", "Prowlarr");
     fs.mkdirSync(path.dirname(prog), { recursive: true });
-    fs.writeFileSync(prog, `#!/usr/bin/env node\nimport(${JSON.stringify(FIXTURE)});\n`, { mode: 0o755 });
+    const namesFile = path.join(e.dir, "env-names.json");
+    fs.writeFileSync(prog, `#!/usr/bin/env node
+require("node:fs").writeFileSync(${JSON.stringify(namesFile)}, JSON.stringify(Object.keys(process.env)));
+import(${JSON.stringify(FIXTURE)});
+`, { mode: 0o755 });
     assert.equal((await e.call("/api/prowlarr")).data.builtin.stage, "installed");
 
     await e.call("/api/prowlarr/builtin/start", "POST");
@@ -171,6 +177,11 @@ test("Prowlarr inside DanDroid: off by default; when on, DanDroid starts it (pho
     assert.match(xml, /<BindAddress>127\.0\.0\.1<\/BindAddress>/);
     assert.match(xml, /<ApiKey>[0-9a-f]{32}<\/ApiKey>/);
     assert.match(xml, /<UpdateMechanism>External<\/UpdateMechanism>/);
+    const names = JSON.parse(fs.readFileSync(namesFile, "utf8"));
+    assert.deepEqual(names.filter(name => /^MAUSDROID_/i.test(name)), []);
+    assert.ok(!names.includes("NODE_OPTIONS"));
+    assert.ok(names.includes("HTTPS_PROXY"));
+    assert.ok(names.includes("HOME"));
     const how = JSON.parse(fs.readFileSync(path.join(data, "started-with.json"), "utf8"));
     assert.deepEqual(how.args, ["-nobrowser", `-data=${data}`]);
     assert.equal(how.invariant, "1");

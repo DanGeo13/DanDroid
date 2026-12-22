@@ -3,7 +3,7 @@ import path from "node:path";
 import { collection, dataPath } from "./store.ts";
 import { emit } from "./events.ts";
 import { clip, docxText, id as newId, now } from "./util.ts";
-import { getBot, listBots, mainBot as findMain, type Bot } from "./bots.ts";
+import { listBots, mainBot as findMain, type Bot } from "./bots.ts";
 
 /**
  * Your playbook: how your assistant should work with you (e.g. documents
@@ -166,4 +166,3 @@ export const REVIEW_PROMPT = `Review the person's playbook (in your instructions
 Reply with a short summary. Never copy private details (account numbers, family details) into suggestion titles.`;
 
 export const getMainBotId = () => mainBot()?.id;
-export const botById = getBot;

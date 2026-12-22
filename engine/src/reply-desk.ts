@@ -743,7 +743,6 @@ export async function setReading(serviceId: string, on: boolean) {
   return sources();
 }
 
-export const replyDeskEnabled = () => store.get().enabled;
 export function setEnabled(on: boolean) {
   store.update((s) => void (s.enabled = on));
   changed();

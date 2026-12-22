@@ -13,7 +13,7 @@
  *  - every bot also sees a short view of the person's recent chats with the other bots, and can search or read any
  *    chat in full (chat_search / chat_read).
  */
-import { archivedChats, getBot, listBots, messages as chatMessages, type Bot, type ChatMessage } from "./bots.ts";
+import { addMessage, archivedChats, getBot, listBots, messages as chatMessages, type Bot, type ChatMessage } from "./bots.ts";
 import { collection } from "./store.ts";
 import { settings } from "./settings.ts";
 import { clip } from "./util.ts";
@@ -114,6 +114,22 @@ export function catchUp(botId: string, consumer: Consumer, o: { fresh: boolean; 
   return o.fresh
     ? `[The conversation so far in this chat with ${name}. Earlier replies may have come from a different AI (the phone's model, Claude, ChatGPT or another): they are all you, ${name}. Continue it as one conversation:\n${text}\n]`
     : `[Since you last replied in this chat, these happened (answered by another AI as ${name}, or added by DanDroid). Treat them as part of the conversation:\n${text}\n]`;
+}
+
+/** Keep one snapshot across all saves of a turn. Only its own output joins the messages it started with. */
+export function beginChatTurn(botId: string) {
+  const seen = new Set(allMessages(botId).map(m => m.id));
+  const add: typeof addMessage = (id, message) => {
+    const saved = addMessage(id, message);
+    seen.add(saved.id);
+    return saved;
+  };
+  const pending = (queued: string[]) => {
+    const waiting = new Set(queued);
+    for (const m of allMessages(botId)) if (!seen.has(m.id)) waiting.add(m.id);
+    return [...waiting];
+  };
+  return { add, pending, mark: (consumer: Consumer, queued: string[]) => markSeen(botId, consumer, pending(queued)) };
 }
 
 /** This AI family has now seen everything in the chat, except `waiting` (still queued, answered in a later turn). */

@@ -1,5 +1,5 @@
 import { pickModel } from "./model-router.ts";
-import { provider, settings, updateSettings, type ProviderConfig } from "./settings.ts";
+import { provider, updateSettings, type ProviderConfig } from "./settings.ts";
 import { getSecret } from "./secrets.ts";
 import { anthropicTurn } from "./providers/anthropic.ts";
 import { openaiTurn } from "./providers/openai.ts";
@@ -92,5 +92,3 @@ export function removeEndpoint(id: string) {
     if (s.defaultProvider === id) s.defaultProvider = null;
   });
 }
-
-export const usedBy = (providerId: string) => settings().providers.find((p) => p.id === providerId);

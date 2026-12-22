@@ -122,33 +122,3 @@ export async function extractTarGz(file: string, pick: (name: string) => string 
   }
   return files;
 }
-
-/** Extracts chosen entries from a .zip file (stored or deflated). */
-export function extractZip(file: string, pick: (name: string) => string | null): string[] {
-  const zip = fs.readFileSync(file);
-  let eocd = zip.length - 22;
-  while (eocd >= 0 && zip.readUInt32LE(eocd) !== 0x06054b50) eocd--;
-  if (eocd < 0) throw new Error("Not a zip file");
-  const count = zip.readUInt16LE(eocd + 10);
-  let p = zip.readUInt32LE(eocd + 16);
-  const out: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const method = zip.readUInt16LE(p + 10);
-    const csize = zip.readUInt32LE(p + 20);
-    const nlen = zip.readUInt16LE(p + 28);
-    const elen = zip.readUInt16LE(p + 30);
-    const clen = zip.readUInt16LE(p + 32);
-    const local = zip.readUInt32LE(p + 42);
-    const name = zip.subarray(p + 46, p + 46 + nlen).toString("utf8");
-    p += 46 + nlen + elen + clen;
-    const dest = name.endsWith("/") ? null : pick(name);
-    if (!dest) continue;
-    const lnlen = zip.readUInt16LE(local + 26);
-    const lelen = zip.readUInt16LE(local + 28);
-    const data = zip.subarray(local + 30 + lnlen + lelen, local + 30 + lnlen + lelen + csize);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, method === 8 ? zlib.inflateRawSync(data) : data, { mode: 0o755 });
-    out.push(dest);
-  }
-  return out;
-}

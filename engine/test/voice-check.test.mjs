@@ -96,7 +96,7 @@ test("self-check, audition, Improver suggests a voice fix that applies only when
     assert.ok(summary.summary.checks >= 4);
     // Improver's night: sees voiceQuality, auditions, suggests a voice fix.
     const imp = (await e.call("/api/state")).data.bots.find((b) => b.name === "Improver");
-    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake", approvalMode: "auto" });
+    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "standin", model: "fake", approvalMode: "auto" });
     const routine = (await e.call("/api/routines")).data.find((r) => r.system === "self-improve");
     await e.call(`/api/routines/${routine.id}/run`, "POST", {});
     await e.until(async () => (await e.call(`/api/routines/${routine.id}/runs`)).data.find((x) => ["succeeded", "failed"].includes(x.status)), "night run", 30000);

@@ -1,5 +1,5 @@
-// Decision Stage D: the Morning Brief marks today's events the Decision model thinks need preparation.
-// Off by default; a label only; no answer, unsure, errors or slow = no label.
+// Decision Stage D: the Morning Brief marks today's events ChatGPT thinks need preparation.
+// Off by default; a label only; no answer, invalid answers, errors or slow = no label.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -41,9 +41,9 @@ test("Disabled mode: unchanged", { timeout: 20000 }, async () => {
   m.saveDecisionPrefs({ mode: "advisory" });
 });
 
-test("no answer, unsure, errors or too slow: no label", { timeout: 20000 }, async () => {
+test("no answer, invalid answers, errors or too slow: no label", { timeout: 20000 }, async () => {
   m.setPrepDeciderForTests(async (e) => {
-    if (/Present/.test(e.title)) return { key: "yes", fallback: "unsure" };
+    if (/Present/.test(e.title)) return { key: "yes", fallback: "invalid-output" };
     if (/Lunch/.test(e.title)) throw new Error("crash");
     return new Promise((r) => setTimeout(() => r({ key: "yes" }), 2000));
   }, 300);

@@ -32,7 +32,7 @@ test("phase 4 routes: schedule view and ledger breakdowns", { timeout: 60000 }, 
     await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "hello" });
     await e.until(async () => (await e.call("/api/usage-ledger")).data.calls >= 1, "ledger row");
     const led = (await e.call("/api/usage-ledger?days=7")).data;
-    assert.deepEqual(led.byProvider.map((g) => g.name), ["local"]);
+    assert.deepEqual(led.byProvider.map((g) => g.name), ["standin"]);
     assert.equal(led.byModel.length, 1);
     assert.deepEqual(led.bySource.map((g) => [g.name, g.calls]), [["you", 1]]);
     assert.equal(led.byProvider[0].calls, 1);

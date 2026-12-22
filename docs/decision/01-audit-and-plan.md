@@ -1,5 +1,7 @@
 # Decision Intelligence: Stage A audit and plan
 
+> Since engine 0.17.90 Decision Intelligence no longer uses an on-phone model: plain rules decide first, then ChatGPT (quick). This file is kept as history.
+
 Status: **Stage A (audit and plan) only. No code has changed.** Written 4 Dec 2026.
 
 Nothing here has been run on the phone or on a desktop yet. Every number below comes from the model's published card unless it says "measured".

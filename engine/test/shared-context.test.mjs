@@ -1,5 +1,5 @@
 // One conversation whoever answers: a chat moves between the ChatGPT subscription, an AI with a key,
-// back to ChatGPT and the phone's model, and every one of them sees what the others said. Another bot
+// back to ChatGPT, and every one of them sees what the others said. Another bot
 // sees the chat too (recent chats in its instructions, chat_search for more), unless that's switched off.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { fakeModel, startEngine } from "./_engine.mjs";
+import { build } from "esbuild";
 
 async function fakePhone() {
   const server = http.createServer((req, res) => {
@@ -18,8 +19,6 @@ async function fakePhone() {
       const send = (o) => (res.writeHead(200, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
       if (req.url === "/secret/encrypt") return send({ cipher: Buffer.from(body.plain).toString("base64") });
       if (req.url === "/secret/decrypt") return send({ plain: Buffer.from(body.cipher, "base64").toString() });
-      if (req.url === "/local-model/status") return send({ available: true, state: "ready", model: "Phone-Q4.gguf", models: [{ name: "Phone-Q4.gguf", size: 1 }], contextSize: 8192, download: null, downloadError: null });
-      if (req.url === "/local-model/start") return send({ ok: true });
       return send({});
     });
   });
@@ -56,23 +55,18 @@ const until = async (f, what, ms = 20000) => {
   }
 };
 
-test("one conversation across ChatGPT, a key AI, the phone model and other bots", { timeout: 180000 }, async () => {
+test("one conversation across ChatGPT, a key AI and other bots", { timeout: 180000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "md-shared-"));
   const progs = fakePrograms(dir);
-  let phoneReply = { chunks: ["ESCAL", "ATE"] };
-  const phone = await fakeModel(() => phoneReply);
   let ownReply = () => ({ text: "Key AI reply here" });
   const own = await fakeModel((body, n) => ownReply(body, n));
   const ph = await fakePhone();
-  const e = await startEngine({ dir, env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x", MAUSDROID_PHONE_MODEL_URL: phone.url.replace(/^http:\/\//, "").replace(/\/v1$/, "") } });
+  const e = await startEngine({ dir, env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
   try {
     const id = (await e.call("/api/endpoints", "POST", { label: "Own", baseUrl: own.url.replace(/\/v1$/, ""), needsKey: false })).data.id;
     await e.call(`/api/settings/providers/${id}`, "PUT", { enabled: true, defaultModel: "fake" });
     await e.call("/api/settings/providers/chatgpt", "PUT", { enabled: true });
     await e.call("/api/settings/general", "PUT", { providerOrder: [id] });
-    await e.call("/api/local-model/start", "POST", { name: "Phone-Q4.gguf" });
-    await e.call("/api/settings/providers/local", "PUT", { enabled: true, baseUrl: phone.url, defaultModel: "Phone-Q4" });
-    await e.call("/api/local-first", "PUT", { on: true }); // off by default since engine 0.17.86
     const [maus, researcher] = (await e.call("/api/state")).data.bots;
     const chat = async (b) => (await e.call(`/api/bots/${b.id}/messages`)).data;
     // A tool-only step can finish with an empty message before the bot replies.
@@ -111,18 +105,18 @@ test("one conversation across ChatGPT, a key AI, the phone model and other bots"
     const state = (await e.call("/api/state")).data.bots.find((b) => b.id === maus.id);
     assert.equal(state.cliSession, "t1");
 
-    // 5. The phone's model answers: it sees the chat, whoever answered.
-    phoneReply = { text: "Biscuit, of course." };
+    await use(maus, id, "fake");
+    ownReply = () => ({ text: "Biscuit, of course." });
     r = await ask(maus, "quick one: dog's name again?");
     assert.equal(r.text, "Biscuit, of course.");
-    sent = JSON.stringify(phone.seen.at(-1).messages);
-    assert.ok(sent.includes("My dog's name is Biscuit.") && sent.includes("Key AI reply here"), "the phone model sees the whole recent chat");
+    sent = JSON.stringify(own.seen.at(-1).messages);
+    assert.ok(sent.includes("My dog's name is Biscuit.") && sent.includes("Key AI reply here"), "the key AI sees the whole recent chat");
 
-    // 6. ChatGPT again: it hears about the phone model's turn.
-    phoneReply = { chunks: ["ESCAL", "ATE"] };
+    // 6. ChatGPT again: it hears about the key AI's turn.
+    await use(maus, "chatgpt");
     r = await ask(maus, "thanks, write me a long poem about it");
     call = progs.calls("codex").at(-1);
-    assert.ok(call.includes("quick one: dog's name again?") && call.includes("Biscuit, of course."), "the phone model's turn reaches ChatGPT");
+    assert.ok(call.includes("quick one: dog's name again?") && call.includes("Biscuit, of course."), "the key AI's turn reaches ChatGPT");
 
     // 7. Another bot knows about this chat, and can search it.
     await use(researcher, id, "fake");
@@ -164,7 +158,6 @@ test("one conversation across ChatGPT, a key AI, the phone model and other bots"
     throw err;
   } finally {
     await e.stop();
-    phone.close();
     own.close();
     ph.close();
   }
@@ -222,4 +215,76 @@ test("saved chats survive a restart and search respects cross-bot privacy", { ti
     await e.stop();
     model.close();
   }
+});
+
+test("deleting a bot clears only its chat-sync marks", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-sync-"));
+  try {
+    // Bundle the route and mark helpers together so they share one in-memory store.
+    const outfile = path.join(dir, "delete.cjs");
+    await build({
+      platform: "node", target: "node18", bundle: true, outfile,
+      define: {
+        "process.env.MAUSDROID_DATA_DIR": JSON.stringify(dir),
+        "process.env.MAUSDROID_TOKEN": JSON.stringify("t"),
+      },
+      stdin: { resolveDir: process.cwd(), contents: `
+        export { handle } from "./src/server.ts";
+        export { createBot, addMessage } from "./src/bots.ts";
+        export { markSeen, hasMark } from "./src/shared-context.ts";
+        export { flushAll } from "./src/store.ts";
+      ` },
+    });
+    const { default: engine } = await import(outfile);
+    try {
+      const keep = engine.createBot({ name: "Keep" });
+      const remove = engine.createBot({ name: "Remove" });
+      for (const bot of [keep, remove]) {
+        engine.addMessage(bot.id, { role: "user", text: "Hello", status: "done" });
+        engine.markSeen(bot.id, "api");
+        assert.equal(engine.hasMark(bot.id, "api"), true);
+      }
+      const response = await engine.handle({
+        method: "DELETE", path: "/api/bots/" + remove.id, via: "local",
+        headers: { authorization: "Bearer t" }, query: new URLSearchParams(), prefix: "",
+      });
+      assert.equal(response.status, 200);
+      assert.equal(engine.hasMark(remove.id, "api"), false);
+      assert.equal(engine.hasMark(keep.id, "api"), true);
+    } finally {
+      engine.flushAll();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a note arriving during a turn reaches the next catch-up exactly once", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-note-"));
+  const outfile = path.join(dir, "turn.cjs");
+  await build({
+    platform: "node", target: "node18", bundle: true, outfile,
+    define: { "process.env.MAUSDROID_DATA_DIR": JSON.stringify(dir) },
+    stdin: { resolveDir: process.cwd(), contents: `
+      export { createBot, addMessage } from "./src/bots.ts";
+      export { beginChatTurn, catchUp } from "./src/shared-context.ts";
+      export { flushAll } from "./src/store.ts";
+    ` },
+  });
+  const { default: engine } = await import(outfile);
+  t.after(() => { engine.flushAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const { id } = engine.createBot({ name: "Main" });
+  engine.addMessage(id, { role: "user", text: "Ask Helper", status: "done" });
+  const turn = engine.beginChatTurn(id);
+  turn.add(id, { role: "assistant", text: "Okay.", status: "done" });
+  engine.addMessage(id, { role: "note", text: "Helper finished", status: "done" });
+  turn.mark("api", []);
+  turn.mark("api", []); // A tool step and the final save share the same snapshot.
+  const next = engine.beginChatTurn(id);
+  const catchUp = () => engine.catchUp(id, "api", { fresh: false });
+  const text = catchUp();
+  assert.equal(text.match(/Helper finished/g)?.length, 1);
+  assert.doesNotMatch(text, /Ask Helper|Okay\./);
+  next.mark("api", []);
+  assert.equal(catchUp(), "");
 });

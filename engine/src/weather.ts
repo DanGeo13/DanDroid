@@ -69,7 +69,6 @@ export function parseFeed(xml: string, districts: string[]): Warning[] {
   return out;
 }
 
-export const weatherEnabled = () => store.get().enabled;
 export function setWeatherEnabled(on: boolean) {
   store.update((s) => void (s.enabled = on));
   emit("weather", {});

@@ -118,7 +118,6 @@ export function saveAudioSettings(patch: Partial<AudioSettings>) {
 }
 export const listOverviews = () => store.get().overviews.slice().reverse();
 export const getOverview = (oid: string) => store.get().overviews.find((o) => o.id === oid);
-export const latestOverview = () => listOverviews().find((o) => o.status === "ready") ?? null;
 
 function patch(oid: string, p: Partial<AudioOverview>) {
   store.update((s) => Object.assign(s.overviews.find((o) => o.id === oid) ?? {}, p));

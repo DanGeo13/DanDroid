@@ -80,7 +80,7 @@ DanDroid's own bots don't need this endpoint: they reach the same memory through
 
 ## Not built
 
-- **Cognee** (`memory.cognee` stays unavailable): a Python service that needs an AI to build its graph. The graph layer and `memory_deep` cover relational questions on the phone.
+- DanDroid does not use **Cognee**. It is a Python service that needs an AI to build its graph. The graph layer and `memory_deep` cover relational questions on the phone.
 - **SQLite / Postgres / pgvector / embeddings:** not available on the phone runtime. Search is local BM25, with no paid embeddings.
 
 ## Code

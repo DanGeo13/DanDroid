@@ -23,7 +23,7 @@ test("tools, Maus editing bots without blocking + undo, Improver admin acting im
     const maus = st.bots.find((b) => b.name === "Main");
     const researcher = st.bots.find((b) => b.name === "Researcher");
     const imp = st.bots.find((b) => b.name === "Improver");
-    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake" });
+    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "standin", model: "fake" });
 
     // The tool list: everything, with who can have the special ones.
     const cat = (await e.call("/api/tools")).data;

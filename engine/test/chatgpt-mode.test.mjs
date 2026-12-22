@@ -9,7 +9,6 @@ import { fakeModel, startEngine } from "./_engine.mjs";
 
 const ts = await load("src/task-code/typescript.ts");
 const rs = await load("src/routine-scripts.ts");
-const router = await load("src/intelligence/router.ts");
 
 const helpers = () => ({ now: async () => "2026-12-14T09:00:00.000Z", notify: async () => true, loadState: async () => null, saveState: async () => true });
 
@@ -37,11 +36,6 @@ test("TypeScript task code: the types are removed and it runs in the same sandbo
   await assert.rejects(rs.runSandboxed(rs.asBody(ts.toJavaScript("async (): Promise<string> => (require as any)('fs')")), helpers()), /require/);
   // DanDroid asks for TypeScript.
   assert.match(rs.TASK_CODE_RULES[0], /TypeScript/);
-});
-
-test("'ask ChatGPT' goes to ChatGPT; 'ask Claude' is no longer a request for an outside AI", () => {
-  for (const t of ["Ask ChatGPT what a good Term 1 timetable looks like", "please use chatgpt to rewrite this", "ask codex to explain this"]) assert.ok(router.EXTERNAL_REQUEST.test(t), t);
-  for (const t of ["ask claude to check this", "use Claude Code to fix it", "switch to claude"]) assert.ok(!router.EXTERNAL_REQUEST.test(t), t);
 });
 
 test("a routine's saved code is learned as TypeScript, kept as written, and runs with no AI", { timeout: 60000 }, async () => {

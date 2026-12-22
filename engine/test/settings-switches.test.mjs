@@ -27,7 +27,7 @@ test("a new, ungrouped switch still shows (under Other), never hidden", () => {
   assert.deepEqual(groups.find((g) => g.id === "other").items.map((f) => f.name), ["x.new"]);
 });
 
-test("the on-phone decisions group links to Decision Intelligence, which exists on the AI page", () => {
+test("the decisions group links to Decision Intelligence, which exists on the AI page", () => {
   const g = m.FEATURE_GROUPS.find((x) => x.id === "decisions");
   assert.ok(g.names.every((n) => n.startsWith("decisions.")));
   assert.match(settings, new RegExp(`id="${g.needs.target}"`));
@@ -48,4 +48,16 @@ test("plain words: no plan names or developer terms in what people read", () => 
     assert.doesNotMatch(f.note, jargon, f.name);
   }
   for (const g of m.FEATURE_GROUPS) assert.ok(g.title.length <= 28 && g.about.length <= 110, g.id);
+});
+
+test("Turn all off refreshes shared flags after disabling features", () => {
+  const button = settings.slice(settings.indexOf('await api("features/disable-all"'), settings.indexOf(">Turn all off"));
+  assert.match(button, /features\/disable-all[\s\S]*refreshFlags\(\)/);
+});
+
+test("AI settings offer workflow review after decisions and use the review preferences route", () => {
+  assert.match(settings, /<DecisionIntelligence \/>\s*<WorkflowReview \/>/);
+  assert.match(settings, /useLoad<ReviewPrefs>\("review-prefs"\)/);
+  assert.match(settings, /api\("review-prefs", \{ method: "PUT", body \}\)/);
+  assert.doesNotMatch(settings, /local-model|api\("experts|decision\/unload/);
 });

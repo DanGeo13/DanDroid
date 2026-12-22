@@ -256,7 +256,7 @@ let nextDecisionRoutine = 0;
 export async function checkDecisionRoutines() {
   const clock = Date.now();
   const prefs = decisionPrefs();
-  if (checkingDecisions || !feature("proactive.heartbeats") || prefs.mode === "disabled" || !prefs.model || clock - lastDecisionCheck < 15 * 60_000) return;
+  if (checkingDecisions || !feature("proactive.heartbeats") || prefs.mode === "disabled" || clock - lastDecisionCheck < 15 * 60_000) return;
   lastDecisionCheck = clock;
   checkingDecisions = true;
   try {
@@ -299,7 +299,7 @@ export async function checkDecisionRoutines() {
       const latest = current();
       if (!latest || mode !== prefs.mode || answer.fallback) continue;
       const decision = { routineId: r.id, eventKey: key, expiresAt: context.expiresAt, eventExpiresAt: fact.at + CONTEXT_MAX_AGE, allowed: trigger.allowed === true, advisory: mode === "advisory" };
-      if (answer.key !== "start" || answer.lowMargin) {
+      if (answer.key !== "start") {
         rememberDecisionEvent(decision, at.getTime(), false);
         continue;
       }

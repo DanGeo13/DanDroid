@@ -1,7 +1,8 @@
+import { AiBrain } from "./ai-brain.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { groupFeatures, shown } from "./feature-groups.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
-import qrcode from "qrcode-generator";
+import { fileSize } from "./files.ts";
 import { api } from "./api.ts";
 import type { Bot, Provider } from "./types.ts";
 import { IconBack, IconRing, IconSpark } from "./icons.tsx";
@@ -41,63 +42,7 @@ function useLoad<T>(path: string, deps: unknown[] = []): [T | null, () => void, 
   return [data, load, err];
 }
 
-const ExpertSettings = lazyScreen(() => import("./expert-settings.tsx").then((m) => m.ExpertSettings));
-
 // ---------------- AI ----------------
-/** Phone model first (off by default): the on-phone model answers first; the bot's own AI takes over when needed. */
-function PhoneFirst() {
-  const [st, reload] = useLoad<any>("local-first");
-  if (!st) return null;
-  const save = (body: object) => run(async () => (await api("local-first", { method: "PUT", body }), reload()))();
-  return (
-    <>
-      <label class="toggle" style={{ alignItems: "flex-start" }}>
-        <span>
-          Phone model first
-          <br />
-          <span class="help">While the on-phone model is running it answers first. Your bot's usual AI takes over for big jobs (coding, research, long writing), attachments, automations, anything that needs your apps or the web, when the phone model isn't sure, or when you say "that's wrong" or "ask ChatGPT".</span>
-        </span>
-        <input type="checkbox" checked={st.on} onChange={() => save({ on: !st.on })} />
-      </label>
-      <label class="toggle" style={{ alignItems: "flex-start" }}>
-        <span>
-          Also in voice calls
-          <br />
-          <span class="help">The phone model can take a while to start talking. Off: calls use your bot's usual AI.</span>
-        </span>
-        <input type="checkbox" checked={st.calls} disabled={!st.on} onChange={() => save({ calls: !st.calls })} />
-      </label>
-      {st.on && st.phoneModel ? <div class="ov-list"><span>Today</span><strong>{st.today.onPhone} on the phone · {st.today.passedOn} passed on</strong></div> : null}
-      {st.on && st.recent?.[0] ? <p class="help">Last: {st.recent[0].local && !st.recent[0].escalated ? "answered on the phone" : `passed on — ${st.recent[0].escalated ?? st.recent[0].reason}`}.</p> : null}
-    </>
-  );
-}
-
-/** Local AI only (engine policy.ts): everyday help never goes to an online AI. Coding work on DanDroid still can. */
-function LocalOnly() {
-  const [st, reload] = useLoad<any>("policy");
-  if (!st) return null;
-  const save = (localOnly: boolean) => run(async () => (await api("policy", { method: "PUT", body: { localOnly } }), reload()))();
-  const u = st.usage ?? {};
-  const online = (u["remote-ai"] ?? 0) as number;
-  const local = ((u["local-model"] ?? 0) + (u.typescript ?? 0) + (u.native ?? 0)) as number;
-  const coding = ((u["codex-dev"] ?? 0) + (u["claude-dev"] ?? 0) + (u["codex-review"] ?? 0) + (u["claude-review"] ?? 0)) as number;
-  return (
-    <>
-      <label class="toggle" style={{ alignItems: "flex-start" }}>
-        <span>
-          Local AI only
-          <br />
-          <span class="help">Everyday help (chats, automations, drafts) uses only the on-phone AI and DanDroid's own code. Nothing goes to ChatGPT or another online AI, and nothing quietly falls back to one. Internet lookups (weather, web, your calendar) still work. Building and checking DanDroid's own code can still use ChatGPT.</span>
-        </span>
-        <input type="checkbox" checked={st.localOnly} onChange={() => save(!st.localOnly)} />
-      </label>
-      {st.localOnly && !st.localAvailable ? <p class="help warn-text">The on-phone AI isn't set up, so bots can't answer yet. Set it up under On-phone AI below, or switch this off.</p> : null}
-      <div class="ov-list"><span>Last 7 days</span><strong>{local} on the phone · {online} online AI · {coding} coding{u.blocked ? ` · ${u.blocked} stopped` : ""}</strong></div>
-    </>
-  );
-}
-
 /** One conversation across AIs and bots (engine shared-context.ts). */
 function SharedContext() {
   const [st, reload] = useLoad<any>("shared-context");
@@ -107,104 +52,13 @@ function SharedContext() {
       <span>
         Bots know your other chats
         <br />
-        <span class="help">Each bot sees your recent chats with your other bots and can look up older ones, so you never have to repeat yourself. Within one chat, every AI (the phone model, ChatGPT or any other) always gets the whole conversation, whichever one answered before.</span>
+        <span class="help">Each bot sees your recent chats with your other bots and can look up older ones, so you never have to repeat yourself. Within one chat, every AI always gets the whole conversation, whichever one answered before.</span>
       </span>
       <input type="checkbox" checked={st.acrossBots} onChange={() => run(async () => (await api("shared-context", { method: "PUT", body: { acrossBots: !st.acrossBots } }), reload()))()} />
     </label>
   );
 }
 
-/** The on-phone AI model: pick, download (Wi-Fi), start / stop. When running it's the "On this phone" provider. */
-function OnPhoneModel({ reloadSettings }: { reloadSettings: () => void }) {
-  const [st, reload] = useLoad<any>("local-model");
-  const [link, setLink] = useState("");
-  useEffect(() => {
-    const t = setInterval(reload, 2000);
-    // The phone's file picker answers here with the chosen file (a content:// link).
-    (window as any).mausdroidModelPicked = (uri: string | null, error: string | null) => {
-      if (error) return alert(error);
-      if (uri) run(async () => (await api("local-model/import", { method: "POST", body: { uri } }), reload()), "Copying the model into DanDroid")();
-    };
-    return () => {
-      clearInterval(t);
-      delete (window as any).mausdroidModelPicked;
-    };
-  }, []);
-  if (!st) return null;
-  const gb = (b?: number) => (b ? `${(b / 1e9).toFixed(1)} GB` : "?");
-  const ramGb = st.ramTotal ? st.ramTotal / 1e9 : 0;
-  const have = new Set((st.models ?? []).map((m: any) => m.name));
-  const post = (path: string, body: object = {}, ok?: string) => run(async () => (await api(`local-model/${path}`, { method: "POST", body }), reload(), reloadSettings()), ok)();
-  const label = { off: "Off", loading: "Loading the model…", ready: "Running", stopped: "Stopped", unavailable: "Not available" }[st.state as string] ?? st.state;
-  return (
-    <div class="section">
-      <h2>On-phone AI model</h2>
-      <p class="help">A free, private model that runs on this phone, even offline. Nothing you ask leaves the phone. It's slower and less clever than ChatGPT, and uses a few GB of memory while it runs. Download on Wi-Fi.</p>
-      <PhoneFirst />
-      <LocalOnly />
-      {!st.available ? (
-        <p class="muted">{st.error ?? "Update the DanDroid app to get the on-phone model."}</p>
-      ) : (
-        <>
-          <div class="ov-list"><span>Status</span><strong>{label}{st.model ? ` · ${st.model.replace(/\.gguf$/, "")}` : ""}</strong></div>
-          <div class="ov-list"><span>Phone memory / free storage</span><strong>{gb(st.ramTotal)} / {gb(st.storageFree)}</strong></div>
-          {st.error ? <p class="help" style={{ color: "var(--danger, #c33)" }}>{st.error}</p> : null}
-          {st.download ? (
-            <div class="ov-list">
-              <span>Getting {st.download.name}</span>
-              <strong>{st.download.total > 0 ? `${Math.floor((100 * st.download.done) / st.download.total)}%` : gb(st.download.done)} <button class="btn" onClick={() => post("cancel")}>Cancel</button></strong>
-            </div>
-          ) : st.downloadError ? <p class="help">Last download failed: {st.downloadError}</p> : null}
-          {st.state === "ready" || st.state === "loading" ? <button class="btn" onClick={() => post("stop", {}, "Stopped")}>Stop the model</button> : null}
-          {(st.catalog ?? []).map((c: any) => {
-            const downloaded = have.has(c.file);
-            const running = st.model === c.file && st.state !== "off";
-            return (
-              <div class="row-detail" style={{ padding: ".4rem 0", borderTop: "1px solid var(--line, #8883)" }}>
-                <div><b>{c.label}</b> <span class="muted">~{(c.sizeMb / 1000).toFixed(1)} GB{ramGb && ramGb < c.minRamGb ? ` · needs ${c.minRamGb} GB memory` : ""}</span></div>
-                <div class="help">{c.note}</div>
-                {running ? <span class="muted">In use</span> : downloaded ? (
-                  <>
-                    <button class="btn primary" onClick={() => post("start", { name: c.file }, "Starting — about a minute")}>Use this model</button>{" "}
-                    <button class="btn" onClick={() => confirm(`Delete ${c.file}?`) && post("delete", { name: c.file })}>Delete</button>
-                  </>
-                ) : (
-                  <button class="btn" disabled={Boolean(st.download)} onClick={() => post("download", { id: c.id }, "Downloading on the phone")}>Download</button>
-                )}
-              </div>
-            );
-          })}
-          {(st.models ?? []).filter((m: any) => !(st.catalog ?? []).some((c: any) => c.file === m.name)).map((m: any) => (
-            <div class="ov-list">
-              <span>{m.name} ({gb(m.size)})</span>
-              <strong>
-                {st.model === m.name && st.state !== "off" ? "In use" : /^decision-/i.test(m.name) ? <span class="muted">For Decision Intelligence</span> : <button class="btn" onClick={() => post("start", { name: m.name }, "Starting")}>Use</button>}{" "}
-                <button class="btn" onClick={() => confirm(`Delete ${m.name}?`) && post("delete", { name: m.name })}>Delete</button>
-              </strong>
-            </div>
-          ))}
-          <div class="row-detail" style={{ padding: ".4rem 0", borderTop: "1px solid var(--line, #8883)" }}>
-            <div><b>A model file already on this phone</b></div>
-            <div class="help">Downloaded it on a computer? Copy the .gguf file to the phone (e.g. into Downloads by USB), then pick it here. DanDroid copies it into its own storage, so it needs that much free space; you can delete the original afterwards. A file with the same name as one above shows up as that model.</div>
-            {(window as any).MausDroidShell?.pickModelFile ? (
-              <button class="btn" disabled={Boolean(st.download)} onClick={() => (window as any).MausDroidShell.pickModelFile()}>Load a model file from this phone</button>
-            ) : (
-              <span class="muted">Update the DanDroid app to load files from the phone.</span>
-            )}
-          </div>
-          <details class="row-detail">
-            <summary>Another model (Hugging Face or GitHub link)</summary>
-            <p class="help">Paste a link to a .gguf file, e.g. https://huggingface.co/owner/name/blob/main/model-Q4_K_M.gguf. Q4 files of 4B parameters or less suit most phones.</p>
-            <input value={link} onInput={(e) => setLink((e.target as HTMLInputElement).value)} placeholder="https://huggingface.co/…/model.gguf" style={{ width: "100%" }} />
-            <button class="btn" disabled={!link.trim() || Boolean(st.download)} onClick={() => (post("download", { url: link.trim() }, "Downloading on the phone"), setLink(""))}>Download</button>
-          </details>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Decision Intelligence: Decision-4B, a small on-phone model that only chooses between fixed options (Stage B: model, status, test). */
 const DECISION_TYPES: [string, string, string][] = [
   ["notification", "Interrupt or not?", "App: Messages. From: Mum. Text: Call me when you can, it's about Dad's appointment tomorrow."],
   ["email-kind", "What kind of email?", "From: Origin Energy. Subject: Your electricity bill is ready. Amount due $284.60 by 18 December."],
@@ -214,19 +68,14 @@ const DECISION_TYPES: [string, string, string][] = [
   ["prep", "Needs preparation?", "Calendar: Year 11 Chemistry practical (titration) tomorrow 9:00, Lab 3."],
   ["travel-alert", "Travel alert?", "Trip: Home to school, leave by 7:40. TomTom now: +25 min delay on M4 (crash)."],
   ["unusual-transaction", "Unusual payment?", "Card payment $1,249.00 at JB Hi-Fi online, 2:14am. Usual spend there: none."],
-  ["escalate", "Phone model or bigger AI?", "Request: Write a full unit plan for Year 9 ecology, 8 weeks, with assessments."],
   ["priority", "How urgent?", "Task: Submit Year 11 report comments. Due: tomorrow 9am. Not started."],
 ];
 const WHY: Record<string, string> = {
   disabled: "Decision Intelligence is off",
-  "no-model": "no Decision model ready",
-  "voice-busy": "waited for a call",
-  testing: "waited for the model tests",
-  "not-enough-memory": "not enough free memory",
-  "too-hot": "the phone was hot",
-  "low-battery": "battery low",
-  timeout: "took too long",
-  error: "the model runner had a problem",
+  "no-ai": "ChatGPT is unavailable",
+  "voice-busy": "a call was in progress",
+  timeout: "the answer took too long",
+  error: "the decision could not be checked",
   "invalid-output": "the answer wasn't one of the options",
   unsure: "readings disagreed",
   "stale-context": "the facts were too old",
@@ -234,50 +83,26 @@ const WHY: Record<string, string> = {
 
 function DecisionIntelligence() {
   const [st, reload] = useLoad<any>("decision");
-  const [folder, reloadFolder] = useLoad<any>("local-model/folder");
-  const [lm, reloadLm] = useLoad<any>("local-model");
   const [type, setType] = useState(DECISION_TYPES[0][0]);
   const [text, setText] = useState(DECISION_TYPES[0][2]);
-  const [bg, setBg] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    const t = setInterval(() => (reload(), reloadLm()), 3000);
-    // Android's folder picker answers here with the chosen folder (a content:// tree link).
-    (window as any).mausdroidFolderPicked = (uri: string | null, error: string | null) => {
-      if (error) return alert(error);
-      if (uri) run(async () => (await api("local-model/folder", { method: "PUT", body: { tree: uri } }), reloadFolder(), window.dispatchEvent(new Event("dandroid-model-folder"))), "Folder chosen")();
-    };
-    return () => {
-      clearInterval(t);
-      delete (window as any).mausdroidFolderPicked;
-    };
+    const timer = setInterval(reload, 3000);
+    return () => clearInterval(timer);
   }, []);
   if (!st) return null;
   const p = st.prefs;
-  const gb = (b?: number | null) => (b ? `${(b / 1e9).toFixed(1)} GB` : "?");
-  const save = (body: object, ok?: string) => run(async () => (await api("decision", { method: "PUT", body }), reload()), ok)();
-  const have = new Set((st.models ?? []).map((m: any) => m.name));
-  const runner = st.runner?.state ?? "off";
-  const runnerLabel = { off: "Not loaded (loads when needed)", loading: "Loading…", ready: "Loaded", stopped: "Stopped" }[runner as string] ?? runner;
-  const seg = (key: string, options: [unknown, string][]) => (
-    <div class="seg">
-      {options.map(([v, label]) => (
-        <button class={p[key] === v ? "on" : ""} onClick={() => save({ [key]: v })}>{label}</button>
-      ))}
-    </div>
-  );
-  const toggle = (key: string, label: string, help: string) => (
-    <label class="toggle" style={{ alignItems: "flex-start" }}>
-      <span>{label}<br /><span class="help">{help}</span></span>
-      <input type="checkbox" checked={Boolean(p[key])} onChange={() => save({ [key]: !p[key] })} />
-    </label>
-  );
+  const save = (mode: string) => run(async () => {
+    await api("decision", { method: "PUT", body: { mode } });
+    reload();
+  })();
+  const modes = [["disabled", "Disabled"], ["advisory", "Advisory"], ["assisted", "Assisted"], ["proactive", "Proactive"]];
   const test = async () => {
     setBusy(true);
     setResult(null);
     try {
-      setResult(await api("decision/test", { method: "POST", body: { type, state: text, background: bg } }));
+      setResult(await api("decision/test", { method: "POST", body: { type, state: text } }));
     } catch (e) {
       toast(`⚠️ ${(e as Error).message}`);
     }
@@ -287,10 +112,15 @@ function DecisionIntelligence() {
   return (
     <div class="section" id="decision-intelligence">
       <h2>Decision Intelligence</h2>
-      <p class="help">A small on-phone model (Decision-4B) that only chooses between options DanDroid gives it: interrupt you or not, what kind of email this is, is this worth remembering. It never writes replies or does anything by itself. Free and offline. Money, dates and permissions are always worked out by plain code, not by the model.</p>
+      <p class="help">Plain rules decide first. Only when they can’t, ChatGPT (quick) picks one answer from a short list DanDroid gives it. For example, should you be interrupted? What kind of email is this? Is it worth remembering? It never writes replies or acts by itself. This uses your ChatGPT subscription.</p>
+      {!st.available ? <p class="muted">Sign in to ChatGPT above to use this.</p> : null}
       <div class="field">
         <label>Mode</label>
-        {seg("mode", [["disabled", "Disabled"], ["advisory", "Advisory"], ["assisted", "Assisted"], ["proactive", "Proactive"]])}
+        <div class="seg" style={{ flexWrap: "wrap" }}>
+          {modes.map(([mode, label]) => (
+            <button class={p.mode === mode ? "on" : ""} onClick={() => save(mode)}>{label}</button>
+          ))}
+        </div>
         <p class="help">{({
           disabled: "DanDroid skips Decision Intelligence at check-ins.",
           advisory: "Check-ins can suggest routines.",
@@ -298,98 +128,71 @@ function DecisionIntelligence() {
           proactive: "Check-ins can also start allowed Context routines when their minimum age is met.",
         } as Record<string, string>)[p.mode]}{" "}Set up triggers in Routines and turn on Check-ins in Automations.</p>
       </div>
-      {st.needsAppUpdate ? <p class="muted">Update the DanDroid app to run a Decision model.</p> : null}
-      {!st.available && !st.needsAppUpdate ? <p class="muted">Needs the DanDroid app on the phone.</p> : null}
-      {st.available ? (
-        <>
-          <div class="field">
-            <label>Decision model</label>
-            {(st.models ?? []).length ? (
-              <select value={p.model ?? ""} onChange={(e) => save({ model: val(e) }, "Saved")}>
-                <option value="">Choose…</option>
-                {st.models.map((m: any) => <option value={m.name}>{m.name} ({gb(m.size)})</option>)}
-              </select>
-            ) : <p class="help">No model files in DanDroid yet.</p>}
-            <p class="help">Use decision-4b-Q4_K_M.gguf (2.7 GB). It needs to be copied into DanDroid once: from your AIModels folder below, or with "Load a model file from this phone" above.</p>
-          </div>
-          <div class="row-detail" style={{ padding: ".4rem 0", borderTop: "1px solid var(--line, #8883)" }}>
-            <div><b>AIModels folder</b></div>
-            {folder?.needsAppUpdate ? <span class="muted">Update the DanDroid app to read the folder.</span> : folder?.granted ? (
-              <>
-                <div class="help">{folder.folder ? `Reading ${folder.folder}` : "Folder chosen"}. Read only: DanDroid can't change or delete anything there.</div>
-                {folder.error ? <p class="help">{folder.error}</p> : null}
-                {(folder.files ?? []).length === 0 ? <p class="help">No .gguf files in that folder.</p> : null}
-                {(folder.files ?? []).map((f: any) => (
-                  <div class="ov-list">
-                    <span>{f.name} ({gb(f.size)})</span>
-                    <strong>
-                      {have.has(f.name) ? <span class="muted">In DanDroid</span> : (
-                        <button class="btn" disabled={Boolean(lm?.download)} onClick={() => run(async () => (await api("local-model/import", { method: "POST", body: { uri: f.uri } }), reloadLm()), "Copying into DanDroid")()}>Copy into DanDroid</button>
-                      )}
-                    </strong>
-                  </div>
-                ))}
-              </>
-            ) : <div class="help">Let DanDroid see the model files in /storage/emulated/0/AIModels (that folder only).</div>}
-            {(window as any).MausDroidShell?.pickModelFolder ? (
-              <button class="btn" onClick={() => (window as any).MausDroidShell.pickModelFolder()}>{folder?.granted ? "Choose another folder" : "Choose the AIModels folder"}</button>
-            ) : null}
-            {lm?.download ? <div class="ov-list"><span>Copying {lm.download.name}</span><strong>{lm.download.total > 0 ? `${Math.floor((100 * lm.download.done) / lm.download.total)}%` : gb(lm.download.done)}</strong></div> : null}
-          </div>
-          <div class="ov-list"><span>Status</span><strong>{runnerLabel}</strong></div>
-          {st.runner?.error ? <p class="help" style={{ color: "var(--danger, #c33)" }}>{st.runner.error}</p> : null}
-          <div class="ov-list"><span>Model file</span><strong>{st.model ? `${st.model.name} · ${gb(st.model.size)}` : p.model ? "Not in DanDroid yet" : "None chosen"}</strong></div>
-          <div class="ov-list"><span>Free memory</span><strong>{gb(st.ram?.free)} of {gb(st.ram?.total)}</strong></div>
-          {st.device ? <div class="ov-list"><span>Battery / temperature</span><strong>{st.device.batteryPct ?? "?"}%{st.device.charging ? " charging" : ""} · {["normal", "light", "moderate", "hot", "very hot", "critical", "shutting down"][st.device.thermalStatus ?? 0] ?? "?"}</strong></div> : null}
-          <div class="ov-list"><span>Decisions</span><strong>{st.stats.decisions} ({st.stats.fallbacks} used plain code){st.stats.medianMs ? ` · typical ${(st.stats.medianMs / 1000).toFixed(1)} s` : ""}</strong></div>
-          {runner === "ready" || runner === "loading" ? <button class="btn" onClick={() => run(async () => (await api("decision/unload", { method: "POST" }), reload()), "Unloaded")()}>Unload now</button> : null}
-
-          <details class="row-detail">
-            <summary>Test a decision</summary>
-            <p class="help">Try it on any situation. It only shows the answer; nothing is done with it. The first one loads the model (up to a minute).</p>
-            <select value={type} onChange={(e) => { const t = DECISION_TYPES.find((x) => x[0] === val(e))!; setType(t[0]); setText(t[2]); setResult(null); }}>
-              {DECISION_TYPES.map(([k, label]) => <option value={k}>{label}</option>)}
-            </select>
-            <textarea value={text} onInput={(e) => setText(val(e))} rows={3} style={{ width: "100%" }} />
-            <label class="toggle"><span>As a background decision (battery, heat and call rules apply)</span><input type="checkbox" checked={bg} onChange={() => setBg(!bg)} /></label>
-            <button class="btn primary" disabled={busy || !text.trim()} onClick={test}>{busy ? "Deciding…" : "Decide"}</button>
-            {result ? (
-              <div style={{ marginTop: ".5rem" }}>
-                <div class="ov-list"><span>{result.question}</span><strong>{result.options.find((o: any) => o.key === result.key)?.description ?? result.key}</strong></div>
-                {result.fallback ? <p class="help">Plain-code answer: {WHY[result.fallback] ?? result.fallback}{result.detail ? ` (${result.detail})` : ""}.</p> : (
-                  <>
-                    {result.options.map((o: any) => (
-                      <div class="ov-list"><span>{o.key.replace(/_/g, " ")}</span><strong>{Math.round((result.scores[o.key] ?? 0) * 100)}</strong></div>
-                    ))}
-                    <p class="help">Model scores out of 100: how strongly it preferred each option. They aren't a measured chance of being right.{result.lowMargin ? " Close call: treat it as a weak preference." : ""} {(result.ms / 1000).toFixed(1)} s.</p>
-                  </>
-                )}
-              </div>
-            ) : null}
-          </details>
-
-          <details class="row-detail">
-            <summary>Performance and battery</summary>
-            {toggle("lowMemory", "Low-memory mode", "Reads the model straight from its file: about 0.2 GB of working memory instead of about 3 GB (desktop test), slightly slower. Recommended with a chat model on the phone too.")}
-            <div class="field"><label>CPU threads</label>{seg("threads", [[0, "Auto"], [2, "2"], [4, "4"], [6, "6"]])}</div>
-            <div class="field"><label>Unload after idle</label>{seg("idleMinutes", [[5, "5 min"], [10, "10 min"], [30, "30 min"]])}</div>
-            <div class="field"><label>Background decisions wait below</label>{seg("minBatteryPct", [[0, "Never"], [20, "20%"], [40, "40%"]])}<p class="help">Unless charging. Decisions you ask for yourself always run.</p></div>
-            {toggle("skipWhenHot", "Wait while the phone is hot", "Background decisions wait until it cools down.")}
-            {toggle("doubleCheck", "Double-check close calls", "Re-reads close calls with the options in other orders and uses plain code if they disagree. Slower; in testing it didn't improve accuracy.")}
-            <p class="help">Calls always come first: background decisions wait while a call is on, and the model never loads during one.</p>
-          </details>
-
-          {st.recent?.length ? (
-            <details class="row-detail">
-              <summary>Recent decisions</summary>
-              {st.recent.map((r: any) => (
-                <div class="ov-list"><span>{new Date(r.at).toLocaleString()} · {r.kind}</span><strong>{r.key.replace(/_/g, " ")}{r.fallback ? ` (plain code: ${WHY[r.fallback] ?? r.fallback})` : r.lowMargin ? " (close call)" : ""}</strong></div>
-              ))}
-              <p class="help">Only the kind of decision and its answer are kept, never the text it was given.</p>
-            </details>
+      <div class="ov-list"><span>Decisions</span><strong>{st.stats.decisions} ({st.stats.fallbacks} used plain rules){st.stats.medianMs ? ` · typical ${(st.stats.medianMs / 1000).toFixed(1)} s` : ""}</strong></div>
+      {st.available && p.mode !== "disabled" ? (
+        <details class="row-detail">
+          <summary>Test a decision</summary>
+          <p class="help">Try a situation. DanDroid shows the answer without acting on it.</p>
+          <select value={type} onChange={(e) => { const t = DECISION_TYPES.find((x) => x[0] === val(e))!; setType(t[0]); setText(t[2]); setResult(null); }}>
+            {DECISION_TYPES.map(([k, label]) => <option value={k}>{label}</option>)}
+          </select>
+          <textarea value={text} onInput={(e) => setText(val(e))} rows={3} style={{ width: "100%" }} />
+          <button class="btn primary" disabled={busy || !text.trim()} onClick={test}>{busy ? "Deciding…" : "Decide"}</button>
+          {result ? (
+            <div style={{ marginTop: ".5rem" }}>
+              <div class="ov-list"><span>{result.question}</span><strong>{result.options.find((o: any) => o.key === result.key)?.description ?? result.key}</strong></div>
+              {result.fallback ? <p class="help">DanDroid used plain rules because {WHY[result.fallback] ?? "ChatGPT couldn’t decide"}.</p> : null}
+            </div>
           ) : null}
-        </>
+        </details>
       ) : null}
+      {st.recent?.length ? (
+        <details class="row-detail">
+          <summary>Recent decisions</summary>
+          {st.recent.map((r: any) => (
+            <div class="ov-list"><span>{new Date(r.at).toLocaleString()} · {r.kind}</span><strong>{r.key.replace(/_/g, " ")}{r.fallback ? ` (plain rules: ${WHY[r.fallback] ?? "ChatGPT couldn’t decide"})` : r.lowMargin ? " (close call)" : ""}</strong></div>
+          ))}
+          <p class="help">Only the kind of decision and its answer are kept, never the text it was given.</p>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+type ReviewPrefs = { external: "explicit" | "blocked"; workflowReviewer?: "chatgpt" | null };
+
+function WorkflowReview() {
+  const [prefs, reload, error] = useLoad<ReviewPrefs>("review-prefs");
+  const [saving, setSaving] = useState(false);
+  const choice = prefs?.external === "blocked" ? "blocked" : prefs?.workflowReviewer ?? "ask";
+  const save = async (value: string) => {
+    setSaving(true);
+    try {
+      const body: ReviewPrefs = {
+        external: value === "blocked" ? "blocked" : "explicit",
+        workflowReviewer: value === "chatgpt" ? "chatgpt" : null,
+      };
+      await api("review-prefs", { method: "PUT", body });
+    } catch {
+      toast("Couldn’t save workflow review settings.");
+    } finally {
+      await reload();
+      setSaving(false);
+    }
+  };
+  return (
+    <div class="section">
+      <h2>Workflow review</h2>
+      {error ? <button class="btn" onClick={reload}>Try loading review settings again</button> : prefs ? (
+        <div class="field">
+          <select aria-label="Workflow review" value={choice} disabled={saving} onChange={(e) => save(val(e))}>
+            <option value="ask">Ask me before each review</option>
+            <option value="chatgpt">Review automatically with ChatGPT</option>
+            <option value="blocked">Never send reviews to ChatGPT</option>
+          </select>
+          <p class="help">Selecting a reviewer allows DanDroid to send redacted step outcomes to your subscription after supervised runs or a failure report.</p>
+        </div>
+      ) : <p class="muted">Loading review settings…</p>}
     </div>
   );
 }
@@ -426,9 +229,9 @@ function ProviderRow({ p, isDefault, reload }: { p: Provider; isDefault: boolean
       {open ? (
         <div style={{ marginTop: 10 }}>
           {p.note ? <p class="help">{p.note}</p> : null}
-          {p.needsKey || p.id === "local" ? (
+          {p.needsKey ? (
             <div class="field">
-              <label>API key {p.hasKey ? "(saved — type to replace)" : p.needsKey ? "" : "(optional)"}</label>
+              <label>API key {p.hasKey ? "(saved — type to replace)" : ""}</label>
               <input type="password" value={key} onInput={(e) => setKey(val(e))} placeholder={p.hasKey ? "••••••••" : "Paste key"} autocomplete="off" />
             </div>
           ) : null}
@@ -672,7 +475,44 @@ function SubscriptionCard({ sub, p, isDefault, reload }: { sub: any; p: Provider
   );
 }
 
-function AiTab({ bots }: { bots: Bot[] }) {
+function OldModelFiles() {
+  const [bytes, setBytes] = useState(0);
+  const [busy, setBusy] = useState(false);
+  async function refresh() {
+    try {
+      setBytes((await api<{ bytes: number }>("old-models")).bytes);
+    } catch {
+      setBytes(0);
+      toast("Couldn’t check the old AI model files. Reopen Settings to try again.");
+    }
+  }
+  useEffect(() => { void refresh(); }, []);
+  if (bytes <= 0) return null;
+  const size = fileSize(bytes);
+  async function remove() {
+    if (!confirm(`Delete the old AI model files (${size})? This can't be undone.`)) return;
+    setBusy(true);
+    try {
+      const { freedBytes } = await api<{ freedBytes: number }>("old-models/delete", { method: "POST" });
+      setBytes(0);
+      toast(`Deleted. Freed ${freedBytes ? fileSize(freedBytes) : "0 KB"}.`);
+    } catch {
+      toast("Couldn’t finish deleting the old AI model files. Please try again.");
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div class="section">
+      <h2>Old AI model files</h2>
+      <p class="help">The on-phone AI was removed. Its files still use {size} on this phone.</p>
+      <button class="btn danger" disabled={busy} onClick={remove}>{busy ? "Deleting…" : "Delete them"}</button>
+    </div>
+  );
+}
+
+function AiTab({ bots, openBrain }: { openBrain: () => void;  bots: Bot[] }) {
   const [s, reload] = useLoad<any>("settings");
   const [subs, reloadSubs] = useLoad<any[]>("subs");
   useEffect(() => {
@@ -699,18 +539,18 @@ function AiTab({ bots }: { bots: Bot[] }) {
         <h2>One conversation</h2>
         <SharedContext />
       </div>
-      <ExpertSettings />
-      <OnPhoneModel reloadSettings={reload} />
       <DecisionIntelligence />
+      <WorkflowReview />
       <h2 style={{ fontSize: "1rem", margin: "1.2rem 0 .3rem" }}>Other models</h2>
-      <p class="help">Optional extras with an API key, free services, or local models on your phone, PC or another device. Add as many endpoints as you like; each bot can use a different one.</p>
+      <p class="help">Optional extras with an API key, free services, or models on your PC or another device. Add as many endpoints as you like; each bot can use a different one.</p>
       {others.map((p: Provider) => (
         <ProviderRow p={p} key={p.id} isDefault={s.defaultProvider === p.id} reload={reload} />
       ))}
       <AddEndpoint onAdded={reload} />
       <FallbackOrder s={s} bots={bots} reload={reload} />
-      <SmartModels providers={s.providers} />
+      <SmartModels openBrain={openBrain} providers={s.providers} />
       <TokenSavings />
+      <OldModelFiles />
     </>
   );
 }
@@ -797,21 +637,15 @@ function FallbackOrder({ s, bots, reload }: { s: any; bots: Bot[]; reload: () =>
 }
 
 /** Smart model choice: ChatGPT thinks more or less by the request; every AI can use Dan's models (free ones optional). */
-function SmartModels({ providers }: { providers: Provider[] }) {
+function SmartModels({ providers, openBrain }: { openBrain: () => void;  providers: Provider[] }) {
   const [d, reload] = useLoad<any>("models/smart");
-  const others = providers.filter((p: any) => p.enabled || p.subId === "chatgpt");
+  const others = providers.filter((p: any) => p.enabled && p.id !== "chatgpt" && p.subId !== "chatgpt");
   if (!d) return null;
   return (
     <div class="section">
       <h2>Smart model choice</h2>
       <p class="help">Choose <b>Smart</b> as a bot's model and it picks a model for each request: quick requests and routines that have worked before use the cheapest; coding, research and long reports use the best. No extra AI call is made to decide.</p>
-      {d.chatgptEffort ? (
-        <>
-          <div class="ov-list"><span>ChatGPT: quick</span><strong>{d.chatgptEffort.light.label}</strong></div>
-          <div class="ov-list"><span>ChatGPT: everyday</span><strong>{d.chatgptEffort.standard.label}</strong></div>
-          <div class="ov-list"><span>ChatGPT: hardest</span><strong>{d.chatgptEffort.heavy.label}</strong></div>
-        </>
-      ) : null}
+      <button class="btn" onClick={openBrain}>ChatGPT's models: Settings → AI brain</button>
       {others.map((p: any) => (
         <LadderForm key={p.id} p={p} ladder={d.ladders?.[p.id] ?? {}} free={d.free?.[p.id] ?? []} onSaved={reload} />
       ))}
@@ -885,13 +719,15 @@ function TokenSavings() {
           </details>
         );
       })}
-      <details class="row-detail">
-        <summary>Planned, not available yet ({planned.length})</summary>
-        {planned.map((x: any) => (
-          <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
-        ))}
-      </details>
-      {f.features.some((x: any) => x.on) ? <button class="btn" onClick={run(async () => (await api("features/disable-all", { method: "POST" }), reloadF()))}>Turn all off</button> : null}
+      {planned.length > 0 ? (
+        <details class="row-detail">
+          <summary>Planned, not available yet ({planned.length})</summary>
+          {planned.map((x: any) => (
+            <p class="muted" style={{ fontSize: ".82rem", margin: ".2rem 0" }}><b>{x.label}</b>: {x.note}</p>
+          ))}
+        </details>
+      ) : null}
+      {f.features.some((x: any) => x.on) ? <button class="btn" onClick={run(async () => (await api("features/disable-all", { method: "POST" }), reloadF(), void refreshFlags()))}>Turn all off</button> : null}
     </div>
   );
 }
@@ -919,9 +755,9 @@ function LadderForm({ p, ladder, free, onSaved }: { p: any; ladder: any; free: s
       <summary>{p.label}{ladder.light || ladder.heavy || ladder.preferFree ? " · set" : ""}</summary>
       <p class="help">Type the exact model names this service offers, cheapest first (use Check on a bot to test one). Leave blank to keep its default.</p>
       <datalist id={list}>{[...(p.models ?? []), ...(p.customModels ?? [])].map((m: string) => <option value={m} />)}</datalist>
-      {row("light", "Quick requests (cheapest)", p.subId === "chatgpt" ? "e.g. the mini model" : "")}
+      {row("light", "Quick requests (cheapest)", "")}
       {row("standard", "Everyday", "")}
-      {row("heavy", "Hardest (your maximum)", p.subId === "chatgpt" ? "e.g. gpt-6.1" : "")}
+      {row("heavy", "Hardest (your maximum)", "")}
       <label class="toggle">
         <span>
           Use free models for quick and everyday requests
@@ -1571,13 +1407,6 @@ function LocationSection() {
 }
 
 // ---------------- Website & devices ----------------
-export function Qr({ text }: { text: string }) {
-  const q = qrcode(0, "M");
-  q.addData(text);
-  q.make();
-  return <div class="qr" dangerouslySetInnerHTML={{ __html: q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }) }} />;
-}
-
 function WebsiteTab() {
   const [s, reloadS] = useLoad<any>("settings");
   const [devices, reloadD] = useLoad<any[]>("devices");
@@ -2186,15 +2015,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
         <h2>Voice</h2>
         <div class="field">
           <label>Voice engine</label>
-          <select value={s.voice?.engine ?? "phone"} onChange={() => {}}>
-            <option value="phone">This phone's voice (free, works with every AI)</option>
-            <option value="api" disabled>
-              AI voices with an API key — coming later
-            </option>
-            <option value="local" disabled>
-              On-phone voices — see “On-phone voice” above
-            </option>
-          </select>
+          <p class="help">This phone’s voice reads replies aloud. Choose a voice in “On-phone voice” above.</p>
         </div>
         <div class="field">
           <label>Read replies aloud</label>
@@ -2395,11 +2216,11 @@ function MemoryTab() {
   );
 }
 
-export const SETTINGS_TABS = ["Overview", "AI", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
+export const SETTINGS_TABS = ["Overview", "AI", "AI brain", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
 
 /** Settings that need Dan's own hands: sign-ins and phone permissions. Everything else DanDroid sets when asked in chat. */
 const NEEDS_YOU = [
-  { tab: "AI", note: "Sign in to ChatGPT, or use the free on-phone AI" },
+  { tab: "AI", note: "Sign in to ChatGPT" },
   { tab: "Connected apps", note: "Connect Google Calendar, Gmail and other apps" },
   { tab: "Phone", note: "Notifications, battery and autostart" },
 ];
@@ -2408,7 +2229,7 @@ const NEEDS_YOU = [
 const SHORT: Record<string, string> = {
   quiet_hours: "Quiet hours", notify_updates: "Updates on the phone", read_replies: "Read replies aloud", speech_rate: "Speaking speed",
   natural_conversation: "Natural calls", reply_length: "Spoken reply length", checkin_minutes: "Check-ins", daily_action_limit: "Actions a day, at most",
-  daily_ai_budget: "Daily AI budget", local_only: "Phone AI only", phone_model_first: "Phone AI first", share_chats_across_bots: "Bots share chats",
+  daily_ai_budget: "Daily AI budget", share_chats_across_bots: "Bots share chats",
 };
 const WORDS: Record<string, string> = { voice: "When you speak", always: "Always", never: "Never", auto: "Does it", ask: "Asks first", off: "Off", brief: "Brief", adaptive: "Fits what you said", detailed: "Detailed" };
 
@@ -2510,7 +2331,7 @@ export function Settings({ tab, setTab, bots, onBack, openMain }: { tab: string;
         <h1>{overview ? "Settings" : tab}</h1>
       </div>
       <div class="page">
-        {overview ? <Overview setTab={setTab} openMain={openMain} /> : tab === "AI" ? <AiTab bots={bots} /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
+        {overview ? <Overview setTab={setTab} openMain={openMain} /> : tab === "AI" ? <AiTab bots={bots} openBrain={() => setTab("AI brain")} /> : tab === "AI brain" ? <AiBrain /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
       </div>
     </>
   );

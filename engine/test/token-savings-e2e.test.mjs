@@ -19,7 +19,7 @@ test("usage ledger records calls (flags off and on) and survives a restart; flag
     await ask("hello", 1);
     let led = (await e.call("/api/usage-ledger")).data;
     assert.deepEqual(led.recent[0].flags, []);
-    assert.equal(led.recent[0].provider, "local");
+    assert.equal(led.recent[0].provider, "standin");
 
     assert.equal((await e.call("/api/features", "PUT", { name: "memory.cognee", on: true })).status, 400);
     assert.equal((await e.call("/api/features", "PUT", { name: "compress.contextGuru", on: true })).status, 200);

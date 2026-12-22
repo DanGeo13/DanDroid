@@ -1,5 +1,5 @@
 // Decision Stage D: after the leave alert, a new incident adding 10+ minutes still gets the one extra alert (plain
-// code, as before). With the switch on, the Decision model is asked about smaller or unknown-delay incidents.
+// code, as before). With the switch on, ChatGPT is asked about smaller or unknown-delay incidents.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -41,9 +41,9 @@ test("on: the model can pick a smaller or unknown-delay incident; only incident 
   assert.equal(await m.incidentWorthAlert([inc("g", "jam", 2)], trip), null);
 });
 
-test("no answer, unsure, errors, slow or Disabled: no alert (as before)", { timeout: 20000 }, async () => {
+test("no answer, invalid answers, errors, slow or Disabled: no alert (as before)", { timeout: 20000 }, async () => {
   m.setTravelDeciderForTests(async (s) => {
-    if (s.road === "unsure") return { key: "alert", fallback: "unsure" };
+    if (s.road === "unsure") return { key: "alert", fallback: "invalid-output" };
     throw new Error("crash");
   }, 500);
   assert.equal(await m.incidentWorthAlert([{ ...inc("h", "road closed", undefined), road: "unsure" }, inc("i", "road closed", 5)], trip), null);

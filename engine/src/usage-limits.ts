@@ -35,6 +35,8 @@ export interface UsageReport {
 
 /** Reset periods already announced: "provider|kind|window" → when that period ends. */
 const sent = collection<Record<string, number>>("usage-limit-alerts", {});
+const nearUntil = new Map<string, number>();
+export const nearLimit = (providerId: string) => (nearUntil.get(providerId) ?? 0) > Date.now();
 
 /** Makes a number of seconds or milliseconds since 1970 into milliseconds. */
 const toMs = (n: number) => (n < 1e11 ? n * 1000 : n);
@@ -98,6 +100,7 @@ const listText = (items: string[]) => (items.length > 3 ? `${items.slice(0, 3).j
 export async function noteUsage(p: ProviderConfig, r: UsageReport, nowMs = Date.now()) {
   if (r.limited) return noteLimitHit(p, { resetsAt: r.resetsAt, window: r.window }, nowMs);
   const near = (r.used ?? 0) >= WARN_AT || (r.used === undefined && r.warning);
+  nearUntil.set(p.id, near ? r.resetsAt ?? nowMs + UNKNOWN_RESET_MS : 0);
   if (!near) return;
   const until = r.resetsAt && r.resetsAt > nowMs ? r.resetsAt : nowMs + UNKNOWN_RESET_MS;
   if (!claim(`${p.id}|warn|${r.window ?? ""}`, until, nowMs)) return;
@@ -110,6 +113,7 @@ export async function noteUsage(p: ProviderConfig, r: UsageReport, nowMs = Date.
 
 /** An AI refused because the limit is used up: one alert with the reset time and what to do next. */
 export async function noteLimitHit(p: ProviderConfig, r: { resetsAt?: number; window?: string } = {}, nowMs = Date.now()) {
+  nearUntil.set(p.id, r.resetsAt ?? nowMs + UNKNOWN_RESET_MS);
   const until = r.resetsAt && r.resetsAt > nowMs ? r.resetsAt : nowMs + UNKNOWN_RESET_MS;
   if (!claim(`${p.id}|hit|${r.window ?? ""}`, until, nowMs)) return;
   const next = nextOption(p);

@@ -1,7 +1,7 @@
 import { collection } from "../store.ts";
 import { notifyUser as sendAlert } from "../notify.ts";
 import { clip, id, now } from "../util.ts";
-import { addFact, listFacts, search } from "./facts.ts";
+import { listFacts, search } from "./facts.ts";
 import { checkLoginUrl, checkSignedIn, readSignedInPage, showSignIn } from "./browserLogin.ts";
 import { PERMISSIONS } from "./permissions.ts";
 
@@ -288,9 +288,6 @@ export function overrideToolForTests(name: string, run: ToolDef["run"]) {
   if (!process.env.MAUSDROID_DATA_DIR?.includes("md-wf-") || !TOOLS[name]) throw new Error("Not available.");
   TOOLS[name].run = run;
 }
-
-/** Remember a fact (used by the bot tool, not by workflows). */
-export const rememberFact = addFact;
 
 /** For approve-with-edits: read a draft, and change its recipient / subject / body before it's sent. */
 export const getDraft = (draftId: string) => drafts.get().find((d) => d.id === draftId);

@@ -85,7 +85,7 @@ test("Reply Desk: one card per conversation, one reminder, any bot shows the sam
     const bots = (await e.call("/api/state")).data.bots.slice(0, 2);
     assert.equal(bots.length, 2);
     for (const b of bots) {
-      await e.call(`/api/bots/${b.id}`, "PATCH", { providerId: "local", model: "fake", approvalMode: "auto" });
+      await e.call(`/api/bots/${b.id}`, "PATCH", { providerId: "standin", model: "fake", approvalMode: "auto" });
       await e.call(`/api/bots/${b.id}/messages`, "POST", { text: `Show me the card ${it.id}` });
       await e.until(async () => (await e.call(`/api/bots/${b.id}/messages`)).data.some((x) => x.card?.id === it.id), `card in ${b.name}`);
       const card = (await e.call(`/api/bots/${b.id}/messages`)).data.find((x) => x.card);
@@ -314,7 +314,7 @@ test("Resources: links from replies with keywords, archive stays searchable, del
   try {
     await useModel(e, m.url);
     const bot = (await e.call("/api/state")).data.bots[0];
-    await e.call(`/api/bots/${bot.id}`, "PATCH", { providerId: "local", model: "fake" });
+    await e.call(`/api/bots/${bot.id}`, "PATCH", { providerId: "standin", model: "fake" });
     await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "Find Christmas presents for Odette" });
     await e.until(async () => (await e.call("/api/resources")).data.items.length === 2, "two links saved");
     await e.call(`/api/bots/${bot.id}/messages`, "POST", { text: "Links for our Bali holiday please" });

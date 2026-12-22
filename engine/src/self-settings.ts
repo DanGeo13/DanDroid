@@ -4,7 +4,7 @@
  *
  * Each setting has a plain name, how to read it, how to set it (with the same checks the Settings screen uses), and
  * whether a change LOOSENS a safety limit. Loosening (more automatic actions, a bigger AI budget, an action going
- * from "ask" to automatic, turning off "Local AI only") is flagged so the tool asks you once before doing it;
+ * from "ask" to automatic) is flagged so the tool asks you once before doing it;
  * everything else happens straight away. Every change is written to the "What I did" log with how to undo it.
  * Keys, passwords, accounts and spending are not here and can't be changed this way.
  */
@@ -116,28 +116,15 @@ export const SELF_SETTINGS: Record<string, SettingDef> = {
     set: (v) => void savePolicy({ dailyTokenBudget: num(v) }),
     loosens: (b, a) => (num(a) > Number(b) ? `Raise the daily AI budget for automatic runs from ${b} to ${num(a)} tokens` : null),
   },
-  local_only: {
-    label: "Local AI only (everyday help uses only the phone's own AI)",
-    values: "on / off",
-    get: () => Boolean(settings().policy?.localOnly),
-    set: (v) => updateSettings((s) => void (s.policy = { ...(s.policy ?? {}), localOnly: onOff(v) })),
-    loosens: (b, a) => (b === true && !onOff(a) ? "Turn off Local AI only (online AIs may be used again)" : null),
-  },
   tool_gateway: {
-    label: "One-tool gateway (local = the phone's AI reaches every tool through one tool; all = every bot does; off)",
-    values: "local / all / off",
-    get: () => settings().gateway ?? "local",
+    label: "One-tool gateway for all API bots",
+    values: "all / off",
+    get: () => settings().gateway ?? "off",
     set: (v) => {
       const m = String(v).trim().toLowerCase();
-      if (m !== "local" && m !== "all" && m !== "off") throw new Error("Use local, all or off.");
+      if (m !== "all" && m !== "off") throw new Error("Use all or off.");
       updateSettings((s) => void (s.gateway = m));
     },
-  },
-  phone_model_first: {
-    label: "Try the phone's own AI first for simple requests",
-    values: "on / off",
-    get: () => settings().localFirst?.on !== false,
-    set: (v) => updateSettings((s) => void (s.localFirst = { ...(s.localFirst ?? {}), on: onOff(v) })),
   },
   share_chats_across_bots: {
     label: "Bots can see each other's chats (one conversation across bots)",

@@ -18,7 +18,7 @@ test("Muse notifications: stored, routines, bots, Improver review", async () => 
     await useModel(e, m.url);
     const st = (await e.call("/api/state")).data;
     const imp = st.bots.find((b) => b.name === "Improver");
-    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "local", model: "fake" });
+    await e.call(`/api/bots/${imp.id}`, "PATCH", { providerId: "standin", model: "fake" });
     const maus = st.bots.find((b) => b.name === "Main");
     const rt = (await e.call("/api/routines", "POST", { botId: maus.id, title: "Muse follow-up", prompt: "Act on Muse nudges.", schedule: { kind: "alert", alert: { type: "phone-notification", source: "Muse" } } })).data;
 

@@ -27,7 +27,6 @@ class BridgeServer(
 
     private val browser: BackgroundBrowser get() = browserProvider()
     private val voice by lazy { Voice(ctx) }
-    private val localModel by lazy { LocalModel(ctx) }
     private val localVoice by lazy { LocalVoice(ctx) }
     private val watch by lazy { VoiceWatch(ctx, voice) }
     private val recorder by lazy { VoiceRecorder(ctx) }
@@ -97,17 +96,6 @@ class BridgeServer(
                 "/update/status" -> ok(updater.status())
                 "/update/check" -> ok(updater.check())
                 "/update/apply" -> ok(JSONObject().put("restarting", hooks.applyUpdate()))
-                "/local-model/experts" -> ok(localModel.experts(body.optString("tree"), body.optBoolean("refresh")))
-                "/local-model/expert/start" -> ok(localModel.startExpert(body))
-                "/local-model/expert/stop" -> ok(localModel.stopExpert())
-                "/local-model/status" -> ok(localModel.status())
-                "/local-model/download" -> ok(localModel.download(body.getString("url"), body.getString("name")))
-                "/local-model/import" -> ok(localModel.importFrom(body.getString("uri")))
-                "/local-model/cancel" -> { localModel.cancelDownload(); ok() }
-                "/local-model/start" -> ok(localModel.start(body.getString("name"), body.optInt("contextSize", 4096), body.optInt("threads", 0), body.optString("slot", "chat"), body.optBoolean("lowMemory", false)))
-                "/local-model/stop" -> ok(localModel.stop(body.optString("slot", "chat")))
-                "/local-model/folder" -> ok(localModel.folderList(body.optString("tree", "")))
-                "/local-model/delete" -> ok(localModel.delete(body.getString("name")))
                 "/local-voice/status" -> ok(localVoice.status())
                 "/local-voice/download" -> ok(localVoice.download(body.getString("id")))
                 "/local-voice/cancel" -> { localVoice.cancelDownload(); ok() }

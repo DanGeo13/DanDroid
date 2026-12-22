@@ -81,7 +81,8 @@ function mcp(): McpClient | null {
   return client;
 }
 
-export async function composioTools(): Promise<ToolSpec[]> {
+export async function composioTools(cachedOnly = false): Promise<ToolSpec[]> {
+  if (cachedOnly) return tools ?? [];
   const c = mcp();
   if (!c) return [];
   if (!tools) {

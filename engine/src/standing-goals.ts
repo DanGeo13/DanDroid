@@ -3,10 +3,7 @@
 // usage, automations, approvals, benchmark results); a goal that code enforces, rather than measures, says so.
 // The Goals screen shows them, and a reviewer can use the same checks to collect what needs fixing.
 import { usage } from "./activity.ts";
-import { ROLES, type ModelRole } from "./intelligence/roles.ts";
-import { benchRanking } from "./intelligence/skills-bench.ts";
 import { listRoutines, listRuns } from "./routines.ts";
-import { settings } from "./settings.ts";
 import { ledgerSummary } from "./usage-ledger.ts";
 import { pendingItems } from "./workflow/approvalQueue.ts";
 import { listWorkflows, supervisionOf } from "./workflow/registry.ts";
@@ -95,29 +92,16 @@ export function standingGoals(now = Date.now()): StandingGoal[] {
       },
     },
     {
-      id: "local-first",
-      title: "Do the work on the phone where it can",
-      why: "On-phone work is private, free and works offline. Online AI is for what the phone can't do well.",
+      id: "on-device-work",
+      title: "Do repeat work with plain code where it can",
+      why: "For jobs it already knows how to do, DanDroid can use saved code without asking AI.",
       check: () => {
         const u = usage(7);
-        const phone = (u["local-model"] ?? 0) + (u.typescript ?? 0) + (u.native ?? 0);
+        const code = (u.typescript ?? 0) + (u.native ?? 0);
         const online = u["remote-ai"] ?? 0;
-        if (!phone && !online) return { state: "ok", detail: "No work recorded this week." };
-        const share = Math.round(100 * phone / (phone + online));
-        return { state: share >= 50 ? "ok" : "attention", detail: `${share}% of this week's work was done on the phone (aim: at least half).` };
-      },
-    },
-    {
-      id: "tested-team",
-      title: "Team jobs go to tested models",
-      why: "Each job should go to the model that measured best at it, not a guess.",
-      check: () => {
-        const chosen = settings().experts?.roles ?? {};
-        const roles = (Object.keys(ROLES) as string[]).filter((r) => r !== "dispatcher") as ModelRole[];
-        const open = roles.filter((r) => !chosen[r] && !benchRanking(r).length);
-        return open.length
-          ? { state: "attention", detail: `${plural(open.length, "job")} still use${open.length === 1 ? "s" : ""} the default model: run the skills benchmark, or no model has scored 40 for ${open.length === 1 ? "it" : "them"} yet.`, items: open.map((r) => ROLES[r].label) }
-          : { state: "ok", detail: "Every team job has a tested or chosen model." };
+        if (!code && !online) return { state: "ok", detail: "No work recorded this week." };
+        const share = Math.round(100 * code / (code + online));
+        return { state: share >= 50 ? "ok" : "attention", detail: `${share}% of this week's work was done with plain code. The aim is at least half.` };
       },
     },
     {
