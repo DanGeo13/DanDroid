@@ -23,7 +23,7 @@ export interface CliRun {
   engine: "codex";
   prompt: string;
   model?: string;
-  /** How hard ChatGPT thinks: low, medium or high (smart model choice; only sent when set). */
+  /** How hard ChatGPT thinks (smart model choice; only sent when set). */
   effort?: string;
   resume?: string;
   mcpUrl: string;
@@ -64,10 +64,9 @@ export function cliPermission(toolName: string): "allow" | "ask" {
 
 /** ChatGPT mode: no command-running, no file changes, no connected apps outside DanDroid's approvals. */
 export const CHATGPT_MODE = ["--disable", "apps", "--disable", "shell_tool", "-c", 'sandbox_mode="read-only"'];
-const EFFORTS = new Set(["minimal", "low", "medium", "high"]);
 
 export function cliArgs(run: CliRun): string[] {
-  const effort = run.effort && EFFORTS.has(run.effort) ? ["-c", `model_reasoning_effort="${run.effort}"`] : [];
+  const effort = run.effort && /^[a-z]+$/.test(run.effort) ? ["-c", `model_reasoning_effort="${run.effort}"`] : [];
   if (run.advisoryOnly) {
     const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
       "--disable", "apps", "--disable", "shell_tool", "-c", "mcp_servers={}", "-c", 'web_search="disabled"', ...effort];

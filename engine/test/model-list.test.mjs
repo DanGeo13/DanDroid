@@ -50,7 +50,9 @@ require("node:readline").createInterface({ input: fs.createReadStream(null, { fd
     const models = await modelList(refresh);
     const status = modelListStatus();
     assert.deepEqual(models, status.models);
-    return status;
+    const { failedAt, ...rest } = status;
+    if (status.error) assert.ok(failedAt);
+    return rest;
   };
   assert.equal(supportsEffort("model-a", "custom"), false);
   assert.deepEqual(await get(), { models: [], error: "ChatGPT isn't signed in" });
@@ -59,7 +61,8 @@ require("node:readline").createInterface({ input: fs.createReadStream(null, { fd
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(home + "/auth.json", "{}");
   mode("ok");
-  const first = await get();
+  assert.ok((await get()).error);
+  const first = await get(true);
   assert.ok(first.at, JSON.stringify(first));
   assert.deepEqual(first.models, [
     { id: "model-a", name: "A", description: "First", defaultEffort: "custom",

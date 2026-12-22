@@ -14,7 +14,7 @@ export type ListedModel = {
   isDefault: boolean;
 };
 
-type Status = { models: ListedModel[]; at?: number; error?: string };
+type Status = { models: ListedModel[]; at?: number; failedAt?: number; error?: string };
 const cache = collection<Status>("chatgpt-models", { models: [] });
 const unsupported = "This version of ChatGPT's program can't list models";
 const signedOut = "ChatGPT isn't signed in";
@@ -97,14 +97,15 @@ let pending: Promise<ListedModel[]> | undefined;
 
 export async function modelList(refresh = false): Promise<ListedModel[]> {
   const current = cache.get();
-  if (!refresh && current.at !== undefined && Date.now() - current.at < 86_400_000) return current.models;
+  if (!refresh && current.failedAt && Date.now() - current.failedAt < 3600_000) return current.models;
+  if (!refresh && current.models.length && current.at !== undefined && Date.now() - current.at < 86_400_000) return current.models;
   if (pending) return pending;
   pending = fetchModelList().then(models => {
     cache.set({ at: Date.now(), models });
     return models;
   }, err => {
     const error = [unsupported, signedOut, timeout].includes(err.message) ? err.message : failed;
-    cache.set({ ...current, error });
+    cache.set({ ...current, failedAt: Date.now(), error });
     return current.models;
   }).finally(() => { pending = undefined; });
   return pending;

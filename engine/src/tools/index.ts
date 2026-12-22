@@ -520,7 +520,7 @@ function quickReadTools(): Tool[] {
   ];
 }
 
-export async function toolsFor(bot: Bot, builtinsOnly = false): Promise<Tool[]> {
+export async function toolsFor(bot: Bot, builtinsOnly = false, cachedOnly = false): Promise<Tool[]> {
   const list = allBuiltins().concat(builtinsOnly ? quickReadTools() : []).filter((t) => t.group === "core" || bot.tools[t.group as keyof Bot["tools"]]);
   // Only the call bot (Maus) can phone the person.
   const off = new Set(bot.disabledTools ?? []);
@@ -529,7 +529,7 @@ export async function toolsFor(bot: Bot, builtinsOnly = false): Promise<Tool[]> 
   list.push(...allowed);
   if (bot.tools.apps && !builtinsOnly) {
     try {
-      for (const spec of await composioTools())
+      for (const spec of await composioTools(cachedOnly))
         list.push({
           group: "apps",
           spec,
