@@ -1,3 +1,4 @@
+import { emit } from "../events.ts";
 import { deleted } from "./attempts.ts";
 import { scriptProblem } from "../task-code/safety.ts";
 import { collection } from "../store.ts";
@@ -15,6 +16,7 @@ export function add(r: Recipe) {
   if (problem) throw new Error(problem);
   if (get(r.id)) throw new Error("Recipe already exists");
   recipes.update((all) => all.push(r));
+  emit("learned.changed");
   return r;
 }
 
@@ -32,6 +34,7 @@ export function update(id: string, patch: Partial<Recipe>) {
     all[all.indexOf(old)] = next;
   });
   if (Object.keys(patch).some((k) => k !== "stats" && k !== "needsRewrite")) forget(id);
+  emit("learned.changed");
   return next;
 }
 
@@ -43,4 +46,5 @@ export function remove(id: string) {
     delete all["recipe:" + id];
   });
   forget(id);
+  emit("learned.changed");
 }

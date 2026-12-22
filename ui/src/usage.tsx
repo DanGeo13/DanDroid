@@ -12,6 +12,7 @@ import { PullToRefresh } from "./mobile.tsx";
 type Group = { name: string; calls: number; tokensIn: number; tokensOut: number; cacheRead: number };
 type Row = { at: string; bot: string; provider: string; model: string; tokensIn: number; tokensOut: number; cacheRead: number; responseCacheHit: boolean; source?: string };
 type Ledger = {
+  callsSaved: { total: number; quick: number; saved: number; routine: number; reused: number };
   days: number;
   calls: number;
   responseCacheHits: number;
@@ -63,7 +64,7 @@ function VoiceTimes({ v }: { v: Voice }) {
 }
 
 const SAVERS: Record<string, { label: string; flag: string }> = {
-  layerCache: { label: "Prompt cache (Claude)", flag: "compress.layerCache" },
+  layerCache: { label: "Reuse shared instructions", flag: "compress.layerCache" },
   contextGuru: { label: "Shrink old tool output", flag: "compress.contextGuru" },
   responseCache: { label: "Reuse identical answers", flag: "mastra.responseCache" },
 };
@@ -114,6 +115,10 @@ export function Usage({ onBack }: { onBack: () => void }) {
               <button key={n} class={days === n ? "on" : ""} aria-pressed={days === n} onClick={() => setDays(n)}>{n === 1 ? "Today" : `${n} days`}</button>
             ))}
           </div>
+          {d && <section class="section">
+            <h2>AI calls saved · {d.callsSaved.total}</h2>
+            <p>Quick answers {d.callsSaved.quick} · Saved answers {d.callsSaved.saved} · Routines {d.callsSaved.routine} · Reused replies {d.callsSaved.reused}</p>
+          </section>}
           {v && (v.turns || v.interrupts) ? <VoiceTimes v={v} /> : null}
           {!d ? <p class="muted" role="status">Loading…</p> : !d.calls ? (
             <p class="muted">No AI calls with an API key in this period. Calls through your ChatGPT subscription don't report tokens, so they aren't counted here.</p>
@@ -123,7 +128,7 @@ export function Usage({ onBack }: { onBack: () => void }) {
                 <div class="stat"><small>AI calls</small><b>{d.calls.toLocaleString()}</b></div>
                 <div class="stat"><small>Tokens sent</small><b>{fmt(d.tokensIn)}</b></div>
                 <div class="stat"><small>Tokens back</small><b>{fmt(d.tokensOut)}</b></div>
-                <div class="stat"><small>Read from cache</small><b>{d.tokensIn ? Math.round((d.cacheRead / d.tokensIn) * 100) : 0}%</b></div>
+                <div class="stat"><small>Input reused</small><b>{d.tokensIn ? Math.round((d.cacheRead / d.tokensIn) * 100) : 0}%</b></div>
                 <div class="stat"><small>Saved (est.)</small><b>{fmt(saved)}</b></div>
               </div>
 
@@ -152,7 +157,7 @@ export function Usage({ onBack }: { onBack: () => void }) {
                 <h2>Latest calls</h2>
                 <div style={{ overflowX: "auto" }}>
                   <table style={{ width: "100%", fontSize: ".85rem", borderCollapse: "collapse" }}>
-                    <thead><tr><th align="left">When</th><th align="left">Model</th><th align="right">In</th><th align="right">Out</th><th align="right">Cached</th></tr></thead>
+                    <thead><tr><th align="left">When</th><th align="left">Model</th><th align="right">In</th><th align="right">Out</th><th align="right">Reused</th></tr></thead>
                     <tbody>
                       {d.recent.map((r, i) => (
                         <tr key={i} style={{ borderTop: "1px solid var(--line)" }}>

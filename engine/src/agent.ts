@@ -38,7 +38,7 @@ import { estimateTokens, logRequest, prepareRequest } from "./request-size.ts";
 import { getRoutine, getRun, listRoutines, listRuns } from "./routines.ts";
 import { usesScript } from "./routine-scripts.ts";
 import { feature, cacheTTLSeconds, FEATURES, type FeatureName } from "./features.ts";
-import { recordUsage } from "./usage-ledger.ts";
+import { countSaved, recordUsage } from "./usage-ledger.ts";
 import { cacheKey, cachedTurn, rememberTurn } from "./savings/response-cache.ts";
 import { compactToolResults } from "./savings/tool-compact.ts";
 import { randomBytes } from "node:crypto";
@@ -191,6 +191,7 @@ export function systemPrompt(bot: Bot, extra = ""): string {
 const capFor = (p: ProviderConfig, kind: TaskKind) => (p.baseUrl?.includes("openrouter.ai") ? outputCap(kind) : undefined);
 
 interface TurnMeta {
+  onReuse?: () => void;
   bot: string;
   turnId: string;
   tier?: string;
@@ -254,6 +255,7 @@ async function modelTurnInner(p: ProviderConfig, model: string, system: string, 
       const text = hit.turn.blocks.map((b: any) => b.text ?? "").join("");
       if (text) onText(text);
       recordUsage({ ...base, responseCacheHit: true, savings: { ...meta.saved, responseCache: hit.tokensIn } });
+      meta.onReuse?.();
       return hit.turn;
     }
   }
@@ -405,6 +407,7 @@ async function drain(botId: string) {
               if (text) {
                 const { id, title } = hit.recipe;
                 finishPlain(bot, beginChatTurn(botId), said, text, started, { id, title });
+                if (text.trim()) countSaved("saved");
                 usual = false;
               }
             }
@@ -541,6 +544,7 @@ function plainCodeRequest(bot: Bot, said: string, prev: Quick | null): Quick | n
 
 /** Answers a quick request with plain code through the bot's real tools (same approvals and log), no AI. */
 async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
+  let failed = false;
   const chat = beginChatTurn(bot.id);
   const started = Date.now();
   const tools = q.kind === "clock" ? [] : await toolsFor(bot, true);
@@ -548,6 +552,7 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
     if (!tools.some((t) => t.spec.name === name)) throw new Error(`This bot can't use ${name}.`);
     const r = await runTool(bot, tools, { type: "tool_use", id: newTurnId(), name, input }, signal, chat.add);
     if (r.type !== "tool_result") throw new Error("no result");
+    failed ||= !!r.isError;
     return { text: String(r.content ?? ""), isError: Boolean(r.isError) };
   };
   const text = await runIntent(q, { use, signal, safe, calendarText, runScriptedRoutine });
@@ -557,6 +562,7 @@ async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
     lastQuick.set(bot.id, { q: kept as Quick, at: Date.now() });
   }
   finishPlain(bot, chat, said, text, started);
+  if (!failed && q.kind !== "routine" && text.trim()) countSaved("quick");
 }
 
 function finishPlain(bot: Bot, chat: ReturnType<typeof beginChatTurn>, said: string, text: string, started: number, recipe?: { id: string; title: string }) {
@@ -755,6 +761,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
     }
     let text = "";
     let turn: ModelTurn;
+    let reused = false;
     const system = systemPrompt(bot);
     // Count before sending: older chat is summarised if it is too big; the latest message and this turn's tool work stay as they are.
     let req = shrink(prepareRequest({ system, history: h, tools }));
@@ -770,7 +777,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
       text += d;
       st.visible = true;
       emit("message.delta", { botId: bot.id, messageId: reply.id, delta: d });
-    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
+    }, taskKind({ hasTools: req.tools.length > 0, routineSystem: routine?.system, routineTitle: routine?.title }), { onReuse: () => { reused = true; }, bot: bot.name, turnId, tier: choice?.tier, saved: { contextGuru: req.savedTokens }, source: routineId ? "automation" : "you", botId: bot.id, domain: turnDomain.get(bot.id) });
     try {
       let trimmed = false;
       for (;;) {
@@ -834,6 +841,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
         return runApiTurn(bot, p, batch, request, signal, st, primary, exclude, next);
       }
       if (cutOff) lastFailed.add(bot.id);
+      else if (reused && finalText.trim() && !signal.aborted) countSaved("reused");
       break;
     }
     const results: Block[] = [];

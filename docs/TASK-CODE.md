@@ -163,6 +163,8 @@ Every example is run in the real sandbox by `engine/test/task-code.test.mjs` wit
 
 ## Recipes
 
+Settings → Things I've learned shows saved answers and lets you turn them on or off or delete them. Usage counts one AI call saved for each successful quick answer, saved answer, routine run by script or reused reply, counting a routine requested in chat only once. Separate daily totals keep 60 local days without storing text and exclude failures and practice runs.
+
 After you ask the same bot twice in 30 days, DanDroid can test a shortcut in the background. It saves it only if the facts check out. Requests that need judgement or actions stay with AI. Disable a recipe to stop using and learning it. Deleting it stops learning for 90 days.
 
 - Recipes only read data. Never take actions.

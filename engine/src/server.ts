@@ -1,3 +1,5 @@
+import * as learned from "./recipes/store.ts";
+import { secret } from "./recipes/learn.ts";
 import { proposeSlots } from "./routing/fill.ts";
 import { saveSlots, slotsStatus, store as brainStore, clean as cleanModel } from "./routing/slots.ts";
 import { tiers as brainTiers } from "./routing/types.ts";
@@ -243,6 +245,42 @@ route("POST", "/api/logout", (req) => {
 });
 
 route("GET", "/api/state", () => json(state()));
+const safeAnswerText = (s: string) => secret(s) ? "[hidden]" : s;
+route("GET", "/api/learned", () => json(learned.list().map(r => {
+  const state = r.disabled ? "off" : r.stats.failsInARow >= 3 ? "resting" : "on";
+  const reads = new Set<string>();
+  for (const tool of r.tools) {
+    if (tool.startsWith("calendar_")) reads.add("your calendar");
+    if (tool === "reply_desk_list") reads.add("your messages");
+    if (tool === "phone_notifications") reads.add("your phone's notifications");
+    if (tool === "file_read") reads.add("a file");
+    if (tool === "web_fetch") for (const host of r.hosts)
+      reads.add(/^[\w.-]+(:\d+)?$/.test(host) && !secret(host) ? `a web page (${host})` : "a web page");
+  }
+  return {
+    id: r.id, bot: safeAnswerText(bots.getBot(r.botId)?.name ?? "Unknown bot"),
+    title: safeAnswerText(r.title), example: safeAnswerText(r.match.examples?.[0] ?? ""),
+    createdAt: r.createdAt, runs: r.stats.runs, worked: r.stats.ok, failsInARow: r.stats.failsInARow,
+    lastUsed: r.stats.lastRunAt ?? null, aiCallsSaved: r.stats.aiCallsSaved, state,
+    reason: state === "resting" ? "It failed three times in a row, so the AI answers instead." : undefined,
+    reads: [...reads], code: safeAnswerText(r.source),
+  };
+})));
+
+for (const method of ["POST", "DELETE"]) route(method, "/api/learned/:id", (req, [id]) => {
+  const r = learned.get(id);
+  if (!r) throw new HttpError(404, "Saved answer not found.");
+  const on = req.body?.on;
+  if (method === "DELETE") learned.remove(id);
+  else {
+    if (typeof on !== "boolean") throw new HttpError(400, "Choose On or Off.");
+    const reset = on && (r.disabled || r.stats.failsInARow >= 3);
+    learned.update(id, { disabled: !on, ...(reset ? { stats: { ...r.stats, failsInARow: 0 }, needsRewrite: undefined } : {}) });
+  }
+  const action = method === "DELETE" ? "Deleted" : on ? "Turned on" : "Turned off";
+  processLog.logAction({ who: "you", by: "You", what: action + " saved answer: " + safeAnswerText(r.title), why: "Changed in Settings", tools: [], outcome: "done" });
+  return json({ ok: true });
+});
 
 // Bots
 route("POST", "/api/bots", (req) => json(bots.createBot(req.body ?? {})));

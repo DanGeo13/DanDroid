@@ -343,6 +343,12 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
                 ) : null}
               </div>
               {m.role === "user" && m.noted && m.noted.status !== "dismissed" ? <NotedRow botId={bot.id} m={m} /> : null}
+              {m.role === "assistant" && m.recipe && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
+                <summary style={{ minHeight: 48 }}>Answered without AI</summary>
+                <p>Used a saved answer: {m.recipe.title}.</p>
+                <p>Ask again within 2 minutes to have the AI answer instead.</p>
+                {openSettings && <button class="btn secondary" style={{ minHeight: 48, whiteSpace: "normal" }} onClick={() => openSettings("Things I've learned")}>See saved answers</button>}
+              </details>}
               {m.role === "assistant" && m.route && m.status !== "streaming" && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
                 <summary>Why this model?</summary>
                 {m.route.tier[0].toUpperCase() + m.route.tier.slice(1)} · {m.route.effort || "automatic"} effort · {m.route.reason}

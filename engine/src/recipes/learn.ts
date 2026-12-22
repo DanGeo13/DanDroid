@@ -29,7 +29,7 @@ type Run = {
   at: number;
 };
 type Draft = (botId: string, prompt: string) => Promise<string>;
-const secret = (s: string) =>
+export const secret = (s: string) =>
   /\b(?:password|passkey|passcode|otp|session[_ -]?token|api[_ -]?key|access[_ -]?token|cookie|bearer)\b/i.test(s) ||
   looksSecret(s) ||
   looksLikeCode(s.replace(/\s+/g, " ")) ||
