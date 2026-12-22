@@ -250,6 +250,33 @@ route("POST", "/api/logout", (req) => {
 });
 
 route("GET", "/api/state", () => json(state()));
+
+// Only synchronous local reads here. Calendar, journeys and weather load separately.
+function section<T>(read: () => T): T | null {
+  try { return read(); } catch { return null; }
+}
+route("GET", "/api/for-you", () => json({
+  replies: section(() => {
+    const items = rd.listItems({ attention: "needs" }).sort((a, b) => Number(!!b.likely) - Number(!!a.likely));
+    return { count: items.length, items: items.slice(0, 3).map(({ id, sender, service, text, subject }) =>
+      ({ id, sender, app: rd.serviceById(service)?.label ?? service, text: subject || text })) };
+  }),
+  tasks: section(() => {
+    const g = todos.groups();
+    const items = [...g.important, ...g.suggested.filter((t) => t.kind === "task")];
+    // With nothing urgent, show a few open tasks without counting them as needing him.
+    return { count: g.needsYou, items: (items.length ? items : g.canWait).slice(0, 3).map(({ id, title }) => ({ id, title })) };
+  }),
+  alerts: section(() => listAlerts().filter((a) => a.tier === "act" && !a.read)
+    .map(({ id, title, body, link, botId, cardId }) => ({ id, title, body, link, botId, cardId }))),
+  briefs: section(() => brief.listBriefings().map(({ id, date }) => ({ id, date }))),
+  work: section(() => [
+    ...workList.listTasks().filter((t) => t.status === "running" || t.status === "queued")
+      .map((t) => ({ id: t.id, title: t.request, status: t.status, canStop: true })),
+    ...routines.listRuns(undefined, 1000).filter((r) => r.status === "running" || r.status === "queued")
+      .map((r) => ({ id: r.id, title: routines.getRoutine(r.routineId)?.title ?? "Routine", status: r.status, canStop: false })),
+  ]),
+}));
 const safeAnswerText = (s: string) => secret(s) ? "[hidden]" : s;
 route("GET", "/api/learned", () => json(learned.list().map(r => {
   const state = r.disabled ? "off" : r.stats.failsInARow >= 3 ? "resting" : "on";

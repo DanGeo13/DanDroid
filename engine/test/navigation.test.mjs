@@ -1,5 +1,5 @@
 // Navigation checks (NAVIGATION_RULES.md). The registry in ui/src/nav/registry.ts is the single source of truth for
-// every screen; these tests keep it complete and keep the rules true: at most five primary destinations, every
+// every screen; these tests keep it complete and keep the rules true: exactly three primary destinations, every
 // feature within three taps, one canonical route each, every deep link the engine or Android app sends resolves,
 // plain labels, labelled icon buttons, 48dp touch targets, consistent Back and state restoration.
 import { test } from "node:test";
@@ -38,31 +38,48 @@ test("no unregistered screens: every screen kind main.tsx renders and every sett
   for (const k of new Set(kinds)) assert.ok(owned.has(k) || k === "settings", `route kind "${k}" has no owner`);
 });
 
-test("at most five primary destinations, in a fixed order, each with a short label", () => {
-  assert.ok(nav.PRIMARY.length <= 5 && nav.PRIMARY.length >= 3);
-  assert.deepEqual(nav.PRIMARY.map((f) => f.tabLabel), ["Home", "Today", "Talk", "Saved", "More"]);
+test("exactly three primary destinations, in a fixed order, each with a short label", () => {
+  assert.ok(nav.PRIMARY.length === 3);
+  assert.deepEqual(nav.PRIMARY.map((f) => f.tabLabel), ["Chat", "For you", "Yours"]);
   for (const f of nav.PRIMARY) assert.ok(f.tabLabel.length <= 8, `${f.tabLabel} is too long for the bar`);
   assert.match(main, /<PrimaryNav /, "the bottom bar is drawn from the registry");
   assert.doesNotMatch(main, /<nav class="signnav"/, "no hand-made bottom bar");
 });
 
-test("no unreachable screens: every listed feature is in More and within three taps of Home", () => {
-  const inDirectory = new Set(nav.directory(ctxAll).flatMap((g) => g.items.map((f) => f.id)));
+test("no unreachable screens: every listed feature has one home and is within three taps", () => {
+  const groups = nav.directory(ctxAll);
+  assert.deepEqual(groups.map((g) => g.name), ["Goals and routines", "Saved and memory", "Money and travel", "Connected apps", "Settings"]);
+  assert.deepEqual(groups.map((g) => g.items.map((f) => f.name)), [
+    ["Goals", "Routines & alerts", "Automations", "Ongoing jobs", "What I did"],
+    ["Saved", "Memory", "Things I've learned"],
+    ["Tracker", "Journeys", "Weather", "Places", "Arrange a time"],
+    ["Connected apps"],
+    ["AI", "Voice & assistant", "Appearance", "Phone", "Website & devices", "AI brain", "Usage", "Tools", "Skills", "Memory settings", "Indexers", "Improvements", "All settings by chat"],
+  ]);
+  assert.deepEqual(groups[4].items.filter(nav.isAdvanced), groups[4].items.slice(5));
+  for (const item of groups[4].items.filter(nav.isAdvanced)) {
+    assert.ok(nav.searchFeatures(item.name, ctxAll).slice(0, 8).includes(item), item.name);
+  }
+  assert.deepEqual(nav.forYouItems(ctxAll).map((f) => f.id), ["notifications", "reply-desk", "tasks", "approvals", "today", "briefing"]);
+  const entries = (ctx) => [...nav.directory(ctx).flatMap((g) => g.items), ...nav.forYouItems(ctx), ...nav.offered(ctx).filter((f) => f.parent === "home")];
+  const ids = entries(ctxAll).map((f) => f.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(nav.FEATURES.filter((f) => f.parent === "home").map((f) => f.id), ["talk", "new-bot"]);
   for (const f of nav.FEATURES) {
     if (f.primary) continue;
     assert.ok(f.parent && nav.feature(f.parent), `${f.id} has no parent`);
     assert.ok(nav.taps(f) <= 3, `${f.id} takes ${nav.taps(f)} taps`);
     if (f.listed !== false) {
       assert.ok(f.route, `${f.id} is listed but has no route`);
-      assert.ok(inDirectory.has(f.id), `${f.id} is not in the More directory`);
+      assert.ok(ids.includes(f.id), `${f.id} has no home`);
     }
   }
   // Hidden behind a switch means hidden, not broken.
-  const off = new Set(nav.directory(ctxNone).flatMap((g) => g.items.map((f) => f.id)));
+  const off = new Set(entries(ctxNone).map((f) => f.id));
   assert.ok(!off.has("approvals") && off.has("reply-desk") && off.has("settings-routines"));
   // The lit tab for every screen is a primary destination.
   for (const f of nav.FEATURES.filter((x) => x.route)) assert.ok(nav.primaryFor(f.route).primary, f.id);
-  assert.equal(nav.primaryFor({ kind: "journey", key: "x" }).id, "today");
+  assert.equal(nav.primaryFor({ kind: "journey", key: "x" }).id, "more");
   assert.equal(nav.primaryFor({ kind: "chat", botId: "b" }).id, "home");
   assert.equal(nav.primaryFor({ kind: "settings", tab: "Phone" }).id, "more");
 });
@@ -133,17 +150,18 @@ test("touch targets: navigation controls are at least 48dp (3rem)", () => {
     const vals = [...css.matchAll(new RegExp(`(^|\\n)${sel.replace(/[.*]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "g"))].map((m) => m[2].match(new RegExp(`(^|;)\\s*${prop}:\\s*([\\d.]+)rem`))?.[2]).filter(Boolean);
     return vals.length ? Number(vals.at(-1)) : 0;
   };
+  assert.ok(size(".group-toggle", "min-height") >= 3, "accordion buttons");
   assert.ok(size(".icon-btn", "height") >= 3, "icon buttons");
   assert.ok(size(".signnav button", "min-height") >= 3, "bottom bar");
   assert.ok(size(".top-action", "min-height") >= 3, "top bar actions");
   assert.ok(size(".sign-sq", "height") >= 3, "destination rows");
 });
 
-test("state: More keeps its search text and scroll; pinned and recent survive missing storage", () => {
+test("state: Yours keeps its search text and scroll; pins survive missing storage", () => {
   const more = read("ui/src/nav/more.tsx");
-  assert.match(more, /const moreState = \{ q: "", scroll: 0 \}/);
+  assert.match(more, /const moreState = \{ q: "", scroll: 0, group: "", advanced: false \}/);
   assert.match(more, /useState\(moreState\.q\)/);
-  assert.doesNotMatch(more, /localStorage/, "More uses the shared readMemory / writeMemory");
+  assert.doesNotMatch(more, /localStorage/, "Yours uses the shared readMemory / writeMemory");
   const c = read("ui/src/nav/components.tsx");
   assert.equal((c.match(/localStorage/g) ?? []).length, 2, "storage is read and written in one place each");
   assert.match(c, /try \{\s*const m = JSON\.parse\(localStorage/);
@@ -158,11 +176,13 @@ test("consistent back: every screen's Back goes to the previous screen, never a 
   assert.match(main, /mausdroidBack = \(\) => \{\s*if \(depth\.current > 0\) \{\s*history\.back\(\);\s*return true;/);
 });
 
-test("tabs: Today, Saved and More show the bottom bar and swap in place, so Back from them goes Home", () => {
-  assert.match(main, /const TAB_HOMES = new Set<string>\(\["today", "resources", "more"\]\)/);
-  for (const k of ["today", "resources", "more"]) assert.ok(nav.PRIMARY.some((f) => f.route?.kind === k), k);
-  assert.match(main, /TAB_HOMES\.has\(view\.kind\)\) replaceView\(f\.route, true\)/);
-  assert.match(main, /\{TAB_HOMES\.has\(view\.kind\) \? <PrimaryNav /);
+test("tabs swap in place and show the bar on Chat, For you and Yours", () => {
+  assert.deepEqual(nav.PRIMARY.map((f) => f.route.kind), ["list", "foryou", "more"]);
+  assert.match(main, /const TAB_HOMES = new Set\(PRIMARY.map/);
+  assert.match(main, /depth\.current === 1\) replaceView\(f\.route, true\)/);
+  assert.match(main, /TAB_HOMES\.has\(view\.kind\) \? "tab-home"/);
+  assert.equal(main.match(/<PrimaryNav /g).length, 1);
+  assert.match(read("ui/public/app.css"), /\.layout:not\(\.tab-home\) > \.signnav/);
 });
 
 test("state restoration: scroll positions are remembered on leaving and restored on Back and tab switches", () => {
@@ -172,11 +192,54 @@ test("state restoration: scroll positions are remembered on leaving and restored
 });
 
 test("Home gives the chats the screen: one scrolling column, no extra bar, Main first and other bots folded away", () => {
-  assert.doesNotMatch(main, /<TabBar/, "Approvals, Memory and Usage live in More, not in a second bar on Home");
-  assert.match(main, /<div class="home-scroll">\s*<NextBand/);
+  assert.doesNotMatch(main, /<TabBar/, "no second bar on Chat");
+  assert.match(main, /<div class="home-scroll">\s*<div class="list">/);
+  assert.doesNotMatch(main, /<NextBand/);
+  assert.doesNotMatch(read("ui/src/foryou.tsx"), /NextBand/);
+  assert.doesNotMatch(read("ui/public/app.css"), /nextband/);
   assert.match(main, /document\.querySelector\("\.sidebar \.home-scroll"\)/, "Home's scroll position is the column's");
   assert.match(main, /Earlier chats/, "Main's earlier chats are listed to go back to");
   assert.match(main, /<details class="other-bots"/, "bots other than Main stay folded until opened");
-  assert.doesNotMatch(main, /Also \{unreadAlerts\} notification/, "the band doesn't repeat the Notifications count");
-  for (const id of ["approvals", "memory", "usage", "automations"]) assert.ok(nav.feature(id).route, `${id} is reachable from More`);
+  assert.doesNotMatch(read("ui/src/foryou.tsx"), /Also \{unreadAlerts\} notification/, "the band doesn't repeat the Notifications count");
+  for (const id of ["approvals", "memory", "usage", "automations"]) assert.ok(nav.feature(id).route, `${id} is reachable from its parent`);
+});
+
+
+test("root chat shows Chats instead of Back and shares live updates", () => {
+  assert.match(main, /onChats=\{view.kind === "list" \?/);
+  assert.match(read("ui/src/chat.tsx"), /onChats \? \([\s\S]*?>Chats<\/button>\s*\) : \(\s*<button [^>]*aria-label="Back"/);
+  assert.match(main, /v.botId === mainId.current\) v = \{ kind: "list" \}/);
+  assert.match(main, /e.botId === visibleChat\(\)/);
+  assert.match(main, /hideBotId=\{activeId\}/);
+  assert.match(main, /mausdroidBack = [\s\S]*?return true;\s*\}\s*return false;/);
+});
+
+test("For you counts only cards, replies and tasks", () => {
+  assert.equal(nav.waitingCount(0, 0, 0), 0);
+  assert.equal(nav.waitingCount(2, 3, 5), 10);
+  assert.match(main, /"for-you": waitingCount\(cards.length, pendingReplies, tasksNeedYou\)/);
+});
+
+test("primary headers, compact chat actions and search", () => {
+  for (const [file, name] of [["foryou", "For you"], ["nav/more", "Yours"]]) {
+    assert.ok(read(`ui/src/${file}.tsx`).includes(`<ScreenHeader title="${name}" />`));
+  }
+  assert.match(read("ui/src/nav/header.tsx"), /onBack && <button/);
+  assert.match(read("ui/src/nav/more.tsx"), /placeholder="Search"/);
+  assert.match(read("ui/src/chat.tsx"), /<summary aria-label="Chat options">[\s\S]*New chat[\s\S]*Edit bot/);
+  assert.match(read("ui/public/app.css"), /\.chat-top \{[^}]*flex-wrap: nowrap/);
+  assert.notEqual(nav.feature("more").icon, "more");
+});
+
+test("For you keeps urgency order, existing actions, live updates and a single approval surface", () => {
+  const feed = read("ui/src/foryou.tsx");
+  const order = ["Needs your OK", "Messages to reply to", "{!!tasks?.count && todo}", "Heads-up", "<Day go=", "{!tasks?.count && todo}", "Working on it", 'class="feed-links"'];
+  let last = -1;
+  for (const title of order) {
+    assert.ok(feed.indexOf(title) > last, title);
+    last = feed.indexOf(title);
+  }
+  for (const part of ["<CardView", "c.id === a.cardId", "parseLink(a.link)", "todos/${t.id}", "work/${w.id}/stop", "useDay()", "Try again", "dandroid-feed"]) assert.ok(feed.includes(part), part);
+  assert.match(main, /view.kind !== "foryou" && <ApprovalTray/);
+  assert.doesNotMatch(feed, /setInterval|NextBand/);
 });

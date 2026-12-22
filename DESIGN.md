@@ -312,7 +312,7 @@ components:
 
 DanDroid is signposted like a good international airport. The traveller never hunts: one signal-yellow band says how many things need him and names the single next one, with an arrow pointing the way. Everything else in the hall is calm sign black on white and pale grey, ruled with hairlines and heavy frame rules, carried by one humanist sans in sentence case. Yellow is not decoration; it means "this is where you are going" or "this needs you", and nothing else.
 
-The system is a sign system first and an app second. Every screen opens on a yellow sign band naming its destination in bold black, closed off by a heavy black rule; the home screen closes at the foot with a black sign bar. Destinations are identified by marker-drawn pictograms set in black inset squares, the way a terminal marks gates, toilets and baggage. The drawn line is the personal part: strokes cross at the corners and overshoot their ends like a marker sketch, which keeps the rigour of wayfinding from turning corporate. Density is phone-first and glanceable, built for one-handed taps between lessons, in the car and on the couch.
+The system is a sign system first and an app second. Every screen opens on a yellow sign band naming its destination in bold black, closed off by a heavy black rule; each primary screen closes at the foot with a black sign bar. Destinations are identified by marker-drawn pictograms set in black inset squares, the way a terminal marks gates, toilets and baggage. The drawn line is the personal part: strokes cross at the corners and overshoot their ends like a marker sketch, which keeps the rigour of wayfinding from turning corporate. Density is phone-first and glanceable, built for one-handed taps between lessons, in the car and on the couch.
 
 Light mode is the daylit concourse (pale grey hall, white panels, black frames). Dark mode is the terminal at night: the hall goes black, frames turn near-white, and the yellow sign stays lit at full strength. It replaced the earlier teal and purple gradient look outright; no gradient, glow or brand tint survives in the system.
 
@@ -359,7 +359,7 @@ The build carries one frame token for outlines and heavy rules on panels: sign b
 
 **The Two Inks Rule.** Actions and emphasis are black (near-white in dark mode), never a third accent colour. The accent tokens in the build alias to sign black on purpose.
 
-**The Lit Sign Rule.** Dark mode inverts the hall, not the signs: bands, the next panel, the empty-pane sign, the sign bar, the toast and the location banner keep their light-mode yellow and black.
+**The Lit Sign Rule.** Dark mode inverts the hall, not the signs: bands, the next panel, the sign bar, the toast and the location banner keep their light-mode yellow and black.
 
 ## Typography
 
@@ -371,7 +371,7 @@ The build carries one frame token for outlines and heavy rules on panels: sign b
 
 ### Hierarchy
 The ramp is dense at the small end because the app is information-heavy on a phone; every step below is in use.
-- **Display** (700, 4.6rem, line-height 0.82, -0.03em, tabular figures): the needs-you count in the next-decision band. One per screen, home only.
+- **Display** (700, 4.6rem, line-height 0.82, -0.03em, tabular figures): the needs-you count in the next-decision band. One per screen, For you only.
 - **Headlines** (700): the desktop empty-pane sign (2rem, 1.1), the bot's name on the call screen (1.6rem), the "things need you" label beside the count (1.35rem, 1.1).
 - **Titles** (700): the brand name (1.3rem, -0.02em), the destination in every sign band (1.25rem, -0.01em), settings section headings, the "Nothing needs you" line and the call button (1.1rem), bot names, the next item and the "Your bots" heading (1.05rem, 1.25), card headers and sheet headings (1rem).
 - **Body** (400, 1.03rem, 1.45; chat bubbles 1.5): messages, descriptions and running text. Bubbles cap at 42rem wide. Call transcript lines step to 0.95rem; toasts, share-menu items, suggestion text and the next panel's supporting line use 0.9rem; banners, slash-command items and inline notes 0.88rem; row previews and small buttons 0.86rem.
@@ -385,11 +385,9 @@ The ramp is dense at the small end because the app is information-heavy on a pho
 
 ## Layout
 
-Phone first, and the shell fits the screen exactly (100dvh): each area scrolls inside, the page never does. On screens up to 800px the app is one column: the list view and the detail view swap, with Android Back returning to the list. From 801px a 24rem sidebar (sign band, next-decision band, search, bot list, sign bar) sits beside the main pane, divided by a hairline; with nothing open, the main pane centres a single yellow sign pointing at the list: "Choose a bot".
+The shell fills the screen (100dvh) and each area scrolls independently. Up to 800px wide, Chat opens Main’s current conversation with a yellow header, messages, composer and black sign bar. Chats opens the list. From 801px the chat list and bar stay in the left column and Main opens on the right by default.
 
-Home stacks in sign order: the yellow sign band (logo and name, then 48dp icon buttons for Reply Desk, Improver, Notifications and Settings), continuing straight into the yellow next-decision band, a heavy black rule, the search field, then the bot list. The list opens with a sticky "Your bots" heading on the panel ground, ruled off underneath in the strong-rule colour, carrying the black New bot button at its right; it stays pinned at the top while the rows scroll. Rows group under muted "Pinned" and "Others" labels. The black sign bar (Home, Today, Brief, Talk, Saved) closes the column at the foot, ruled off above in black. Nothing floats over the list.
-
-Content pages use a 1rem gutter and a 54rem maximum width. Today, Tracker and Arrange a time cap their content at 44rem. Lists are full-bleed rows divided by hairlines rather than separate cards. Spacing steps are 0.3, 0.5, 0.8, 1 and 1.2rem; most panels pad 0.9 to 1rem. Every touch target is at least 2.75rem and usually 3rem (48dp at default size); below 460px wide the header name gives way before any header button shrinks below 2.75rem. Safe-area insets pad the top band, the composer, the sign bar, the toast and the location banner.
+Content pages use a 1rem gutter and a 54rem maximum width. Today, Tracker and Arrange a time cap their content at 44rem. Lists are full-bleed rows divided by hairlines rather than separate cards. Spacing steps are 0.3, 0.5, 0.8, 1 and 1.2rem; most panels pad 0.9 to 1rem. Navigation targets are at least 3rem (48dp at default size). Safe-area insets pad the top band, the composer, the sign bar, the toast and the location banner.
 
 ## Elevation & Depth
 
@@ -405,7 +403,7 @@ Flat. Depth comes from ink and rules, not shadow: a heavy 3px black rule closes 
 
 ## Shapes
 
-Squared sign panels: one radius (0.45rem, about 7px) for buttons, fields, cards, tabs, chips, pictogram squares, the next panel, the empty-pane sign, the toast and the location banner. The steps that sit around it are all in use: 0.4rem for small tiles inside a sign (the empty-pane square, app icons), 0.35rem for the white square inside the next panel, 0.3rem for badges and day dividers, 0.25rem for pills and service tags (pills are squared, not capsules). Chat bubbles and the panels nested in cards (quoted context, review blocks, code in cards, share-menu items) round a little more at 0.6rem, with 0.5rem for a block nested one level deeper; a bubble's corner nearest the speaker is cut to 0.15rem. Circles (50%) are for status dots only. No pill-shaped buttons. The logo is the one generous corner: a yellow tile (24 on a 108 grid; 1.2rem on the 5.5rem onboarding logo) holding a drawn black droid, ringed in 2px of the strong-rule colour; in the sign band it is clipped to the sign radius inside a 2px black ring.
+Squared sign panels: one radius (0.45rem, about 7px) for buttons, fields, cards, tabs, chips, pictogram squares, the next panel, the toast and the location banner. The steps that sit around it are all in use: 0.4rem for small tiles inside a sign (app icons), 0.35rem for the white square inside the next panel, 0.3rem for badges and day dividers, 0.25rem for pills and service tags (pills are squared, not capsules). Chat bubbles and the panels nested in cards (quoted context, review blocks, code in cards, share-menu items) round a little more at 0.6rem, with 0.5rem for a block nested one level deeper; a bubble's corner nearest the speaker is cut to 0.15rem. Circles (50%) are for status dots only. No pill-shaped buttons. The logo is the one generous corner: a yellow tile (24 on a 108 grid; 1.2rem on the 5.5rem onboarding logo) holding a drawn black droid, ringed in 2px of the strong-rule colour; in the sign band it is clipped to the sign radius inside a 2px black ring.
 
 ## Components
 
@@ -418,26 +416,20 @@ The visual voice of the system. Pictograms are marker sketches on a 24 grid: str
 **The Hand-Drawn Pictogram Rule.** Every icon in the product is a drawn pictogram from the house set, never an emoji, icon font or library glyph, and a destination's pictogram sits in a black sign square.
 
 ### Next-decision band (signature)
-The home screen's yellow band, continuing directly from the sign band above it. Left: the needs-you count in Display weight; beside it "thing needs you" or "things need you" with a muted "Next: answer a bot / a message to reply to / your notifications" line. Below: the black next panel (inverse pictogram square, the item's text in white bold, who and where in yellow, yellow edge arrow) that opens the item in one tap. Priority: a bot's approval or question first, then a message to reply to, then notifications. Notifications are counted on the top-bar Notifications button, not repeated in the band. Home scrolls as one column, so the band moves up out of the way and "Your bots" stays pinned; on phones the band uses a 3.4rem count to leave room for the first bots. When nothing needs Dan it collapses to a single line: bell pictogram and "Nothing needs you".
+The yellow band on For you, continuing directly from the sign band above it. Left: the needs-you count in Display weight; beside it "thing needs you" or "things need you" with a muted "Next: answer a bot / a message to reply to / your notifications" line. Below: the black next panel (inverse pictogram square, the item's text in white bold, who and where in yellow, yellow edge arrow) that opens the item in one tap. Priority: a bot's approval or question first, then a message to reply to, then waiting tasks, then notifications. The Notifications row shows its own count. When nothing needs Dan it collapses to a single line: bell pictogram and "Nothing needs you".
 - **Motion:** when the count changes it flips like a split-flap board (0.38s, rotateX from -88deg through a 10deg overshoot, the house ease-out). Under reduced motion it changes instantly.
 
 ### Sign bands (headers)
 Every screen header is a yellow band at least 3.8rem tall with a 3px black rule beneath: back arrow, optional bot square, destination name in bold black (subtitle in sign shadow ink), and 48dp black icon buttons. Header badges are black with yellow figures. A primary button in a band is black with white text; a secondary is outlined in black.
 
-### "Your bots" heading
-A sticky heading at the top of the bot list on the panel ground: "Your bots" in bold row-title type at the left, a small black New bot button (plus pictogram and label) at the right, ruled off beneath in 2px of the strong-rule colour. It stays visible while the list scrolls, so creating a bot is always one tap away without anything floating over the rows.
+### Chats
+A sticky heading keeps New chat above Main, earlier chats, active helpers and the folded Other bots list and New bot. The root header shows the bot name, Chats on phones and Speak for a hands-free call. There is no Back arrow at the root.
 
 ### Black sign bar
-The home navigation at the foot: black, a 3px black rule above, white pictograms (1.75rem) over 0.85rem semibold captions, each item at least 3.4rem tall. The current destination turns signal yellow; a press washes 10% white. It stays black in both themes and shows on Home, Today, Saved and More (on phones; the sidebar carries it on wide screens). Its five items come from the navigation registry (`PrimaryNav`, ui/src/nav/): Home, Today, Talk, Saved, More, always in that order (NAVIGATION_RULES.md). A count sits on a pictogram's corner as a standard badge.
+Chat, For you and Yours always appear in that order from `PrimaryNav`. Keep the black ground and 3px rule in both themes. White pictograms (1.75rem) sit over 0.85rem semibold captions in targets at least 3.4rem high. The current destination turns signal yellow. The For you badge counts open cards, pending replies and tasks needing attention. The phone bar hides while composing.
 
-### Top-bar actions
-On Home the sign band carries the logo and two labelled actions, Search and Notifications: a 1.45rem pictogram over a 0.74rem bold word in sign black, each at least 3rem tall and 3.4rem wide. Never icon-only. Everything else (Reply Desk, Goals, Improvements, Settings) lives in More.
-
-### More directory
-More opens with a full-width search field (3rem tall), then Pinned, Recently opened, and every feature in its category section (Needs you, Your day, Money, Bots and talking, Automations, Saved and memory, Settings). Each feature is a destination row (`SignRow`) with a 48dp star button at its right to pin it; a pinned star is filled in the text colour, never yellow. Search results are grouped Features, Bots, Saved. Empty results suggest plainer words.
-
-### Desktop empty pane
-With no bot open on a wide screen, the main pane centres one yellow sign: a black pictogram square (3.6rem), "Choose a bot" in the 2rem sign headline and a smaller muted line, framed by an inset 3px black rule at the sign radius.
+### Yours
+Full-width search comes first, then any pins, then Goals and routines, Saved and memory, Money and travel, Connected apps and Settings. Connected apps opens directly. Opening a group closes the previous one. Settings ends with Advanced, initially closed. Show pin stars only beside eligible rows inside open groups. Search groups results under Features, Bots and Saved.
 
 ### Buttons
 - **Shape:** squared sign corners (0.45rem), at least 2.9rem tall; small buttons 2.5rem with 0.86rem text.
@@ -480,7 +472,7 @@ Dan's messages are solid black bubbles with white text (night ink with black tex
 - **Do** open every screen with a yellow sign band naming the destination in bold black, closed by a 3px black rule.
 - **Do** mark destinations with a marker-drawn pictogram in a 3rem black sign square, and end tappable rows with the drawn edge arrow.
 - **Do** keep the next-decision band to one count and one next item, collapsing to "Nothing needs you" when clear.
-- **Do** keep bands, the next panel, the empty-pane sign, notices and the black sign bar lit at full strength in dark mode.
+- **Do** keep bands, the next panel, notices and the black sign bar lit at full strength in dark mode.
 - **Do** put list actions in the list's own sticky heading as a black button, not in a floating button over the content.
 - **Do** frame panels in the strong-rule colour (black by day, near-white by night).
 - **Do** size everything in rem so the text-size setting scales the whole interface, and keep targets at 3rem (48dp).

@@ -1,5 +1,5 @@
-/** The More screen: universal search, pinned and recently opened features, and every feature by category. */
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+/** Yours: universal search, pins and expandable groups. */
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api.ts";
 import type { Bot } from "../types.ts";
 import { BotPicto, IconDoc, IconLink, IconSearch, IconStar, IconX } from "../icons.tsx";
@@ -8,18 +8,16 @@ import { openResource } from "../resources.tsx";
 import { FeatureIcon, readMemory, writeMemory } from "./components.tsx";
 import { ScreenHeader } from "./header.tsx";
 import { aboutBot } from "../bot-about.ts";
-import { directory, feature, searchFeatures, type Feature, type NavContext } from "./registry.ts";
+import { directory, feature, isAdvanced, offered, searchFeatures, type Feature, type NavContext } from "./registry.ts";
 
 // ---- Universal search ----
 
 type SavedHit = { id: string; title: string; url?: string; fileId?: string; kind: string };
 
-/**
- * The More screen. Search finds features, bots and saved links/documents; below it, pinned features, recently
- * opened ones, and every feature by category. Search text and scroll position survive leaving and coming back.
- */
-export function MoreScreen({ ctx, bots, open, openBot, onBack, focusSearch, badges }: { ctx: NavContext; onBack: () => void; bots: Bot[]; open: (f: Feature) => void; openBot: (id: string) => void; focusSearch?: boolean; badges?: Record<string, number> }) {
+export function MoreScreen({ ctx, bots, open, openBot, focusSearch, badges }: { ctx: NavContext; bots: Bot[]; open: (f: Feature) => void; openBot: (id: string) => void; focusSearch?: boolean; badges?: Record<string, number> }) {
   const [q, setQ] = useState(moreState.q);
+  const [group, setGroup] = useState(moreState.group);
+  const [advanced, setAdvanced] = useState(moreState.advanced);
   const [mem, setMem] = useState(readMemory);
   const [saved, setSaved] = useState<{ q: string; items: SavedHit[] | null; error?: boolean }>({ q: "", items: [] });
   const input = useRef<HTMLInputElement>(null);
@@ -28,7 +26,6 @@ export function MoreScreen({ ctx, bots, open, openBot, onBack, focusSearch, badg
   useEffect(() => {
     if (focusSearch) input.current?.focus();
     if (page.current) page.current.scrollTop = moreState.scroll;
-    return () => void (moreState.scroll = page.current?.scrollTop ?? 0);
   }, []);
   useEffect(() => void (moreState.q = q), [q]);
 
@@ -44,23 +41,21 @@ export function MoreScreen({ ctx, bots, open, openBot, onBack, focusSearch, badg
     return () => clearTimeout(t);
   }, [term]);
 
-  const features = useMemo(() => searchFeatures(term, ctx), [term]);
+  const features = searchFeatures(term, ctx);
   const botHits = term ? bots.filter((b) => !b.hidden && `${b.name} ${b.persona}`.toLowerCase().includes(term.toLowerCase())).slice(0, 5) : [];
-  const groups = useMemo(() => directory(ctx), []);
-  const isOffered = (id: string) => groups.some((g) => g.items.some((f) => f.id === id));
-  const pinned = mem.pinned.filter(isOffered).map((id) => feature(id)!);
-  const recent = mem.recent.filter((id) => isOffered(id) && !mem.pinned.includes(id)).slice(0, 4).map((id) => feature(id)!);
+  const groups = directory(ctx);
+  const visible = new Set(offered(ctx).filter((f) => f.pinnable).map((f) => f.id));
+  const pinned = mem.pinned.filter((id) => visible.has(id)).map((id) => feature(id)!);
 
   const togglePin = (id: string) => {
-    const m = readMemory();
-    const next = { ...m, pinned: m.pinned.includes(id) ? m.pinned.filter((x) => x !== id) : [...m.pinned, id] };
+    const next = { pinned: mem.pinned.includes(id) ? mem.pinned.filter((x) => x !== id) : [...mem.pinned, id] };
     writeMemory(next);
     setMem(next);
   };
-  const row = (f: Feature) => (
+  const row = (f: Feature, canPin = false) => (
     <div class="nav-row" key={f.id}>
       <SignRow icon={<FeatureIcon icon={f.icon} />} title={badges?.[f.id] ? <>{f.name} <span class="badge">{badges[f.id]}</span></> : f.name} note={f.description} onClick={() => open(f)} />
-      {f.pinnable ? (
+      {canPin && f.pinnable ? (
         <button class="icon-btn pin-btn" aria-pressed={mem.pinned.includes(f.id)} aria-label={`${mem.pinned.includes(f.id) ? "Unpin" : "Pin"} ${f.name}`} onClick={() => togglePin(f.id)}>
           <IconStar />
         </button>
@@ -70,11 +65,11 @@ export function MoreScreen({ ctx, bots, open, openBot, onBack, focusSearch, badg
 
   return (
     <>
-      <ScreenHeader title="More" sub="Search, and everything by category" onBack={onBack} />
-      <div class="page more-page" ref={page}>
+      <ScreenHeader title="Yours" />
+      <div class="page more-page" ref={page} onScroll={(e) => { moreState.scroll = e.currentTarget.scrollTop; }}>
         <label class="search more-search">
           <IconSearch />
-          <input ref={input} type="text" inputMode="search" enterKeyHint="search" value={q} onInput={(e) => setQ(e.currentTarget.value)} placeholder="Search features, bots, saved" aria-label="Search features, bots and saved things" />
+          <input ref={input} type="text" inputMode="search" enterKeyHint="search" value={q} onInput={(e) => setQ(e.currentTarget.value)} placeholder="Search" aria-label="Search features, bots and saved things" />
           {q ? (
             <button class="icon-btn" aria-label="Clear search" onClick={() => (setQ(""), input.current?.focus())}>
               <IconX />
@@ -86,7 +81,7 @@ export function MoreScreen({ ctx, bots, open, openBot, onBack, focusSearch, badg
             {features.length ? (
               <section class="section plan-links" aria-label="Features">
                 <h2>Features</h2>
-                {features.slice(0, 8).map(row)}
+                {features.slice(0, 8).map((f) => row(f))}
               </section>
             ) : null}
             {botHits.length ? (
@@ -120,22 +115,33 @@ export function MoreScreen({ ctx, bots, open, openBot, onBack, focusSearch, badg
             {pinned.length ? (
               <section class="section plan-links" aria-label="Pinned">
                 <h2>Pinned</h2>
-                {pinned.map(row)}
+                {pinned.map((f) => row(f))}
               </section>
             ) : null}
-            {recent.length ? (
-              <section class="section plan-links" aria-label="Recently opened">
-                <h2>Recently opened</h2>
-                {recent.map(row)}
-              </section>
-            ) : null}
-            {groups.map((g) => (
-              <section class="section plan-links" key={g.id} aria-label={g.name}>
-                <h2>{g.name}</h2>
-                {g.items.map(row)}
-              </section>
-            ))}
-            {!pinned.length ? <p class="help more-tip">Tap the star next to anything you use often to pin it to the top.</p> : null}
+            {groups.map((g) => {
+              if (g.id === "apps") return <section class="section plan-links" key={g.id}>{row(g.items[0])}</section>;
+              const expanded = group === g.id;
+              const extra = g.items.filter(isAdvanced);
+              return (
+                <section class="section plan-links" key={g.id}>
+                  <button class="group-toggle" aria-label={g.name} aria-expanded={expanded} onClick={() => {
+                    setGroup(moreState.group = expanded ? "" : g.id);
+                    setAdvanced(moreState.advanced = false);
+                  }}><span>{g.name}<small>{g.note}</small></span></button>
+                  {expanded && (
+                    <>
+                      {g.items.filter((f) => !isAdvanced(f)).map((f) => row(f, true))}
+                      {extra.length > 0 && (
+                        <>
+                          <button class="group-toggle" aria-expanded={advanced} onClick={() => setAdvanced(moreState.advanced = !advanced)}>Advanced</button>
+                          {advanced && extra.map((f) => row(f, true))}
+                        </>
+                      )}
+                    </>
+                  )}
+                </section>
+              );
+            })}
           </>
         )}
       </div>
@@ -143,4 +149,4 @@ export function MoreScreen({ ctx, bots, open, openBot, onBack, focusSearch, badg
   );
 }
 /** Search text and scroll position, kept while the app is open (state preservation). */
-const moreState = { q: "", scroll: 0 };
+const moreState = { q: "", scroll: 0, group: "", advanced: false };
