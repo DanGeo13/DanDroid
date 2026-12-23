@@ -717,6 +717,37 @@ test("dictating during a held call: the call lets go of the microphone, then tak
   }
 });
 
+test("weather on a call: said straight away without the AI, unless the place isn't really a place", async () => {
+  const days = Array.from({ length: 10 }, (_, k) => new Date(Date.now() + (k - 1) * 86_400_000).toISOString().slice(0, 10));
+  const fill = (v) => days.map(() => v);
+  const wx = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    const name = new URL(req.url, "http://x").searchParams.get("name") ?? "";
+    // Like the real place search, it finds some town for "the beach" too.
+    if (req.url.startsWith("/v1/search")) return res.end(JSON.stringify(/parramatta|beach/i.test(name) ? { results: [{ name, admin1: "New South Wales", country_code: "AU", latitude: -33.81, longitude: 151 }] } : {}));
+    res.end(JSON.stringify({ daily: { time: days, weather_code: fill(61), temperature_2m_max: fill(27.4), temperature_2m_min: fill(17.2), precipitation_probability_max: fill(70), precipitation_sum: fill(4.2), wind_speed_10m_max: fill(22), uv_index_max: fill(9) } }));
+  });
+  await new Promise((r) => wx.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${wx.address().port}`;
+  const { ph, e, asked, done } = await callWith(() => ({ text: "From the AI." }), { MAUSDROID_OPEN_METEO: url, MAUSDROID_OPEN_METEO_GEO: url });
+  const said = () => ph.st.enq.flatMap((q) => q.items).map((i) => i.text ?? "").join(" ");
+  try {
+    ph.st.heard.push("What's the weather in Parramatta tomorrow?");
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => /seventeen to twenty-seven degrees/.test(said()), "the forecast, out loud");
+    assert.equal(asked.length, 0, "no AI needed");
+    assert.ok(!/Open-Meteo/.test(said()), "the credit isn't read out");
+    ph.st.heard.push("What's the weather like for the beach tomorrow?");
+    await e.until(async () => /From the AI/.test(said()), "the AI works out which beach");
+    ph.st.heard.push("What's the weather in Nowhereville tomorrow?");
+    await e.until(async () => asked.length === 2, "a place that isn't found goes to the AI");
+  } finally {
+    await done();
+    wx.close();
+  }
+});
+
 test("own ears: straight to listening, a soft voice is heard, no speech service or spoken fuss", async () => {
   const { ph, e, asked, done } = await callWith((last) => ({ text: /Friday/.test(last) ? "Friday is sport." : "ok" }));
   try {

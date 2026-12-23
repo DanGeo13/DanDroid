@@ -564,7 +564,9 @@ async function work(botId: string) {
         const eligible = said && !repeat && !batch[0].attachments?.length;
         // On a call, only what sounds right spoken: the time, the date and the weather.
         const spoken = batch.length === 1 && batch[0].source === "call" ? plainCodeRequest(bot, (batch[0].raw ?? "").trim(), prevQuick) : null;
-        const quick = eligible ? plainCodeRequest(bot, said, prevQuick) : spoken?.kind === "clock" || spoken?.kind === "weather" ? spoken : null;
+        // "For the beach" isn't a town, and "I couldn't find that place" is no answer out loud: those go to the AI.
+        const sayable = spoken?.kind === "clock" ? spoken : spoken?.kind === "weather" && !/^(?:the|my|our|a|an) /.test(spoken.place ?? "") ? { ...spoken, guess: true } : null;
+        const quick = eligible ? plainCodeRequest(bot, said, prevQuick) : sayable;
         if (quick) {
           try {
             await runQuick(bot, quick, said || (batch[0].raw ?? "").trim(), ctl.signal);

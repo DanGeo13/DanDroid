@@ -65,7 +65,7 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
-## 7f. Replies you can hear, and better hearing (engine 0.18.13, app 0.19.15)
+## 7f. Replies you can hear, and better hearing (engine 0.18.14, app 0.19.15)
 
 - [ ] Tap **Speak**. Tap **Download** (482 MB, on Wi-Fi). Voice mode starts straight away.
 - [ ] Ask "What day is it today?" You hear the answer from the loudspeaker.

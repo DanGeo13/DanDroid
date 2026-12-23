@@ -5,7 +5,7 @@ it describes.
 
 ## Waiting for Dan to merge: replies you can hear, sooner, and far better hearing
 
-Engine 0.18.13, app 0.19.15. On 0.19.14 Dan's words do arrive (screenshots, 23 Dec 2026), so the deafness is fixed. But no
+Engine 0.18.14, app 0.19.15. On 0.19.14 Dan's words do arrive (screenshots, 23 Dec 2026), so the deafness is fixed. But no
 reply was heard, replies took about 20 seconds or never came, and only very clear speech was understood.
 
 - **Replies that were written but never spoken: reproduced and fixed.** Any small noise while DanDroid was thinking stopped
@@ -22,6 +22,10 @@ reply was heard, replies took about 20 seconds or never came, and only very clea
   returned nothing at all for some clear recordings and garbled others.
 - **Settings → Voice & assistant → On-phone voice** shows how long each part of the last spoken reply took, and where the
   sound came out.
+
+The first release try (engine 0.18.13) stopped at the tests on 23 Dec 2026, and nothing was published. "What's the weather
+like for the beach?" on a call was looked up as a town called "the beach". Now a place that isn't a name, or can't be found,
+goes to the AI, and the forecast's credit is no longer read out loud. Fixed in 0.18.14.
 
 **Not verified:** not tried on a phone. How fast Parakeet and the voice are on Dan's phone isn't known. The free AI only
 helps if Groq or OpenRouter is set up. Claude alone wrote it, and nobody else has reviewed it.
