@@ -2093,10 +2093,28 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
         <SpokenUpdates />
         <div class="field">
           <label>Speaking speed: {Math.round((s.voice?.rate ?? 1) * 100)}%</label>
-          <input type="range" min="0.6" max="1.6" step="0.1" value={s.voice?.rate ?? 1} onChange={(e) => save({ rate: Number(val(e)) })()} />
+          <input type="range" min="0.6" max="1.6" step="0.05" value={s.voice?.rate ?? 1} onChange={(e) => save({ rate: Number(val(e)) })()} />
+          <p class="help">The average speed. Tap Test voice below to hear it.</p>
+        </div>
+        <div class="field">
+          <label>Changes of pace</label>
+          <div class="seg">
+            {(
+              [
+                ["even", "Even"],
+                ["natural", "Natural"],
+                ["lively", "Lively"],
+              ] as const
+            ).map(([k, label]) => (
+              <button class={(s.voice?.speech?.paceVariety ?? "lively") === k ? "on" : ""} aria-pressed={(s.voice?.speech?.paceVariety ?? "lively") === k} onClick={save({ speech: { paceVariety: k } })}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p class="help">Speeds up and slows down inside each sentence, a little differently every time. Prices, dates and times are never rushed. Even = one speed all through. Needs app 0.19.13 and Natural delivery on.</p>
         </div>
         <VoicePicker s={s} save={(b) => save(b)()} />
-        <button class="btn secondary" onClick={run(async () => api("voice/speak", { body: { text: "Hi! {pause 250}This is how your bots sound now. {faster}Quick bits go a little faster, {pause 200}{slower}and careful bits slow down." } }))}>
+        <button class="btn secondary" onClick={run(async () => api("voice/speak", { body: { text: "Hi! This is how your bots sound now, with some parts of a sentence quicker than others. I had a look at the kettles for you, and the cheapest one is forty-two dollars fifty. Do you want me to put it on your list?" } }))}>
           Test voice
         </button>
       </div>

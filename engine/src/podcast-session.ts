@@ -1,5 +1,6 @@
 import { enqueueSpeech } from "./speech-queue.ts";
 import { bridge } from "./bridge.ts";
+import { micLent } from "./mic.ts";
 import { emit } from "./events.ts";
 import { onTurnEnd, sendToBot } from "./agent.ts";
 import { getMainBotId } from "./playbook.ts";
@@ -184,6 +185,10 @@ async function run(s: Session, fromMs: number) {
       const to = s.seekTo;
       s.seekTo = null;
       await playFrom(s, to);
+      continue;
+    }
+    if (s.state === "paused" && micLent()) {
+      await sleep(200); // you're dictating something else
       continue;
     }
     if (w === "speech" || s.state === "paused") {

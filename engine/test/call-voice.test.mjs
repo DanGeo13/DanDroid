@@ -96,6 +96,7 @@ async function newPhone() {
             st.speakingUntil = 0;
             return send({ speech: true, speaking: false });
           }
+          if (st.tooSoft) return send({ speech: false, speaking: speaking() });
           // Idle with words queued: you've started talking.
           if (!speaking() && st.heard.length && !body.bargeIn) return send({ speech: true, speaking: false });
           return send({ speech: false, speaking: speaking() });
@@ -108,12 +109,14 @@ async function newPhone() {
           return send(next === undefined ? { text: "", missed: true } : { text: next });
         }
         case "/voice/hold-listen": {
+          st.holdListens = (st.holdListens ?? 0) + 1;
           // Like the phone: on-device only, and only words containing the held bot's name come back.
           await wait(20);
           const next = st.holdHeard.shift();
           if (next === undefined) { await wait(200); return send({ text: "" }); }
           return send({ text: new RegExp(`(^|\\W)${body.name}(\\W|$)`, "i").test(next) ? next : "" });
         }
+        case "/voice/lend-mic": (st.lent ??= []).push(body.ms); return send({});
         default: return send({});
       }
     });
@@ -594,6 +597,42 @@ test("call: with on-device listening, silence never starts the recognizer; quiet
   }
 });
 
+test("call: a voice too soft for the microphone check is still heard, and quiet isn't taken for a fault", async () => {
+  const { ph, e, asked, done } = await callWith((last) => ({ text: /Friday/.test(last) ? "Friday is sport." : "ok" }), { MAUSDROID_CALL_CHECK_MS: "400" });
+  try {
+    ph.st.tooSoft = true;
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => ph.st.listens.length >= 2, "the recognizer has a go by itself");
+    assert.ok(!(await live(e, c.id)).lines.some((x) => /trouble hearing|didn't catch/i.test(x.text)), "nothing said is normal");
+    ph.st.heard.push("What's on Friday?");
+    await e.until(async () => asked.some((a) => /Friday/.test(a)), "heard");
+  } finally {
+    await done();
+  }
+});
+
+test("reading a reply out stops when you're about to talk; phrases carry a moving pace", async () => {
+  const { ph, e, done } = await callWith(() => ({ text: "ok" }));
+  try {
+    await e.call("/api/voice/speak", "POST", { text: "I had a look at the kettles for you this morning, and the one you liked is back in the shop." });
+    const said = ph.st.enq.flatMap((q) => q.items).filter((i) => i.kind === "speech");
+    assert.ok(said.length && said.every((i) => i.pace?.length > 3 && new Set(i.pace.map((x) => x[1])).size > 3), JSON.stringify(said));
+    ph.st.speakingUntil = Date.now() + 5000;
+    assert.equal((await e.call("/api/voice/hush", "POST", {})).data.ok, true);
+    // A podcast (another turn) isn't touched.
+    ph.st.speakingUntil = Date.now() + 5000;
+    ph.st.current = { turn: "podcast", seq: 0 };
+    assert.equal((await e.call("/api/voice/hush", "POST", {})).data.ok, false);
+    await e.call("/api/settings/voice", "PUT", { speech: { paceVariety: "even" } });
+    ph.st.enq.length = 0;
+    await e.call("/api/voice/speak", "POST", { text: "One steady speed for this whole sentence, please and thank you." });
+    assert.ok(ph.st.enq.flatMap((q) => q.items).every((i) => i.pace === undefined));
+  } finally {
+    await done();
+  }
+});
+
 test("call: Natural Conversation on — fuller phrases, pauses between them, reply length by kind, laughs only on Expressive", async () => {
   const { ph, e, asked, done } = await callWith((last) => {
     if (last.includes("beach")) return { chunks: ["{laugh} Sure.", " {warm}It's sunny and about twenty-four degrees.", " Light winds.", " No rain until Friday, so it's good beach weather.", "\n\nSeparately,", " your dentist moved to Thursday at 10."], chunkDelay: 40 };
@@ -617,7 +656,8 @@ test("call: Natural Conversation on — fuller phrases, pauses between them, rep
     // Pauses between phrases (beyond the beat at the front), a longer one for the new topic.
     const pauses = items.slice(1).filter((i) => i.kind === "pause").map((i) => i.ms);
     assert.ok(pauses.length >= 1, JSON.stringify(items));
-    assert.ok(pauses.includes(500), `topic pause in ${JSON.stringify(pauses)}`);
+    // About 500 ms: the breaths aren't all the same length (pace.ts), but a new topic is always longer than a sentence.
+    assert.ok(pauses.some((p) => p >= 400 && p <= 625), `topic pause in ${JSON.stringify(pauses)}`);
     // The AI was asked with spoken style v2 and the question hint, not the fixed wording.
     assert.match(asked[0], /Never invent a fact/);
     assert.match(asked[0], /one to three short sentences/);
@@ -644,6 +684,28 @@ test("call: DanDroid's own recognizer is fed from the call microphone, so the st
     assert.equal(first.engine, "moonshine");
     assert.ok(first.preroll >= 500, `pre-roll ${first.preroll} ms`);
     assert.ok(!ph.st.listens.some((x) => x.route === "/voice/listen" && x.listenEngine === "local"));
+  } finally {
+    await done();
+  }
+});
+
+test("dictating during a held call: the call lets go of the microphone, then takes it back", async () => {
+  const { ph, e, done } = await callWith(() => ({ text: "ok" }));
+  try {
+    ph.st.heard.push("Hold on a sec");
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => (ph.st.holdListens ?? 0) >= 1, "on hold");
+    await e.call("/api/voice/hush", "POST", {});
+    assert.equal(ph.st.lent.at(-1), 45000, "the phone is told to keep it free");
+    await wait(500); // the listen already under way ends
+    const before = ph.st.holdListens;
+    await wait(700);
+    assert.equal(ph.st.holdListens, before, "the held call doesn't listen meanwhile");
+    await e.call("/api/voice/mic-back", "POST", {});
+    assert.equal(ph.st.lent.at(-1), 0);
+    await e.until(async () => ph.st.holdListens > before, "listens for its name again");
+    assert.equal((await live(e, c.id)).phase, "on-hold");
   } finally {
     await done();
   }

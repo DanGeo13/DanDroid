@@ -6,6 +6,7 @@ import { settings, speechPrefs } from "./settings.ts";
 import { CUE_GUIDE, SPOKEN_STYLE, atPace, planPhrase, plainForSpeech, pronounce, stripCues } from "./speech-style.ts";
 import { NaturalChunker, pauseAfter } from "./natural-speech.ts";
 import { MOOD_ENGINE, MOOD_GUIDE, deliver, feelingOf, type Said } from "./delivery.ts";
+import { withPace } from "./pace.ts";
 import { spokenWords } from "./spoken-words.ts";
 import { notifyUser } from "./notify.ts";
 import { emit } from "./events.ts";
@@ -102,7 +103,7 @@ export async function speak(text: string, wait = false, voiceOverride?: { engine
   if (speechPrefs().natural && (await hasPlayer())) {
     const items = speechItems(text, { engine: vp.engine, theirs });
     if (!items.length) return true;
-    const ok = await enqueueSpeech({ items, turn: "read", flush: true, ...vp }).then(() => true).catch(() => false);
+    const ok = await enqueueSpeech({ items: withPace(items, speechPrefs().paceVariety), turn: "read", flush: true, ...vp }).then(() => true).catch(() => false);
     if (ok) {
       if (wait) for (let i = 0; i < 900; i++) {
         await new Promise((r) => setTimeout(r, 200));
@@ -128,6 +129,15 @@ export async function say(text: string, flush = false): Promise<boolean> {
   if (ok) speechWorked();
   else speechFailed();
   return ok;
+}
+
+/** You're about to talk: stops a reply being read out, so the microphone hears you. Calls and podcasts look after themselves. */
+export async function hush(): Promise<boolean> {
+  if (!bridgeAvailable() || (await import("./call-session.ts")).inCall()) return false;
+  const st = await bridge<{ speaking?: boolean; current?: { turn?: string } | null }>("/speech/state", {}, 1000).catch(() => null);
+  if (st && (!st.speaking || (st.current && st.current.turn !== "read"))) return false;
+  await bridge("/voice/stop", {}, 1000).catch(() => {});
+  return true;
 }
 
 /** Messages you said aloud are answered out loud (setting: "voice" / "always" / "never"). */

@@ -21,7 +21,7 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
 
     sealed class Item {
         abstract val tag: Tag?
-        data class Speech(val text: String, val rate: Float = 1f, val pitch: Float = 1f, override val tag: Tag? = null, val mood: String? = null) : Item()
+        data class Speech(val text: String, val rate: Float = 1f, val pitch: Float = 1f, override val tag: Tag? = null, val mood: String? = null, val pace: List<Pair<Float, Float>> = emptyList()) : Item()
         data class Pause(val ms: Int, override val tag: Tag? = null) : Item()
         data class Clip(val name: String, override val tag: Tag? = null) : Item()
         /** A recorded file (e.g. a podcast episode) from [startMs]; its position is reported while it plays. */
@@ -96,6 +96,7 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
                 while (off < s.size && r.gen == gen.get()) {
                     val n = sink.write(r.pcm.rate, s, off, minOf(slice, s.size - off))
                     if (n <= 0) break
+                    if (r.item !is Item.Pause) lastSoundAt = System.currentTimeMillis()
                     off += n
                     posSamples = off.toLong()
                 }
@@ -137,6 +138,9 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
     }
 
     fun isSpeaking() = busy.get() > 0
+    @Volatile private var lastSoundAt = 0L
+    /** Sound is coming out now, or its echo may still be in the room. Not while a phrase is only being made. */
+    fun isAudible() = System.currentTimeMillis() - lastSoundAt < 400
     fun current(): Tag? = playing
 
     private fun render(item: Item, voice: Voice): Pcm? = when (item) {
@@ -145,7 +149,8 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
             val v = if (item.mood != null) voice.copy(rate = voice.rate * item.rate, mood = item.mood) else voice
             val p = trimSilence(synth.speech(item.text, v))
             lastRate = p.rate
-            if (item.mood != null) p else applySonic(p, item.rate, item.pitch)
+            // The speed then moves about inside the phrase (engine/src/pace.ts); the words and the tune are the voice's own.
+            if (item.mood != null) applySonic(p, 1f, 1f, item.pace) else applySonic(p, item.rate, item.pitch, item.pace)
         }
         is Item.Pause -> Pcm(lastRate, ShortArray((lastRate.toLong() * item.ms.coerceIn(0, 5000) / 1000).toInt()))
         // A reaction that can't be made naturally becomes a short beat instead.
@@ -158,15 +163,38 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
     }
 
     companion object {
-        /** Speed and pitch for one phrase, independently (1 = unchanged). Subtle limits. */
-        fun applySonic(p: Pcm, speed: Float, pitch: Float): Pcm {
+        /** The speed at one place (0 to 1) in a phrase: a straight line between the points either side. */
+        fun paceAt(pace: List<Pair<Float, Float>>, at: Float): Float {
+            if (pace.isEmpty()) return 1f
+            val i = pace.indexOfFirst { it.first >= at }
+            if (i < 0) return pace.last().second
+            if (i == 0) return pace[0].second
+            val (x0, y0) = pace[i - 1]
+            val (x1, y1) = pace[i]
+            return if (x1 <= x0) y1 else y0 + (y1 - y0) * (at - x0) / (x1 - x0)
+        }
+
+        /** Speed and pitch for one phrase, independently (1 = unchanged). Subtle limits. [pace] moves the speed along the phrase. */
+        fun applySonic(p: Pcm, speed: Float, pitch: Float, pace: List<Pair<Float, Float>> = emptyList()): Pcm {
             val sp = speed.takeIf { it.isFinite() && it > 0 }?.coerceIn(0.5f, 2f) ?: 1f
             val pi = pitch.takeIf { it.isFinite() && it > 0 }?.coerceIn(0.5f, 2f) ?: 1f
-            if (sp == 1f && pi == 1f || p.samples.isEmpty()) return p
+            val plan = pace.filter { it.first.isFinite() && it.second.isFinite() && it.second > 0 }.sortedBy { it.first }
+            if (sp == 1f && pi == 1f && plan.isEmpty() || p.samples.isEmpty()) return p
             val s2 = sonic.Sonic(p.rate, 1)
             s2.speed = sp
             s2.pitch = pi
-            s2.writeShortToStream(p.samples, p.samples.size)
+            if (plan.isEmpty()) s2.writeShortToStream(p.samples, p.samples.size)
+            else {
+                // 10 ms at a time, so the speed glides instead of stepping.
+                val step = maxOf(1, p.rate / 100)
+                var i = 0
+                while (i < p.samples.size) {
+                    val n = minOf(step, p.samples.size - i)
+                    s2.speed = (sp * paceAt(plan, (i + n / 2f) / p.samples.size)).coerceIn(0.5f, 2f)
+                    s2.writeShortToStream(p.samples.copyOfRange(i, i + n), n)
+                    i += n
+                }
+            }
             s2.flushStream()
             val all = ShortArray(s2.samplesAvailable())
             val n = s2.readShortFromStream(all, all.size)

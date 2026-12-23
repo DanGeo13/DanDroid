@@ -148,6 +148,40 @@ class SpeechPlayerTest {
         assertEquals(8001 + 320 + 960, t.samples.size)
     }
 
+    @Test fun paceMovesTheSpeedInsideAPhraseWithoutChangingTheNote() {
+        val p = tone(2.0)
+        // The first half slow, the second half quick.
+        val plan = listOf(0f to 0.8f, 0.49f to 0.8f, 0.51f to 1.25f, 1f to 1.25f)
+        val out = SpeechPlayer.applySonic(p, 1f, 1f, plan)
+        // 1 s at 0.8 and 1 s at 1.25 = 1.25 + 0.8 s.
+        assertEquals(2.05, out.samples.size / rate.toDouble(), 0.06)
+        fun hz(from: Int, to: Int): Double { var n = 0; for (i in from + 1 until to) if (out.samples[i - 1] < 0 && out.samples[i] >= 0) n++; return n * rate.toDouble() / (to - from) }
+        assertEquals("slow part, same note", 200.0, hz(rate / 10, rate), 8.0)
+        assertEquals("quick part, same note", 200.0, hz(rate * 14 / 10, rate * 19 / 10), 8.0)
+    }
+
+    @Test fun paceIsReadBetweenItsPoints() {
+        val plan = listOf(0.2f to 1f, 0.6f to 1.2f)
+        assertEquals(1f, SpeechPlayer.paceAt(plan, 0f), 0.001f)
+        assertEquals(1.1f, SpeechPlayer.paceAt(plan, 0.4f), 0.001f)
+        assertEquals(1.2f, SpeechPlayer.paceAt(plan, 1f), 0.001f)
+        assertEquals(1f, SpeechPlayer.paceAt(emptyList(), 0.5f), 0.001f)
+        val p = tone(0.3)
+        assertTrue("no plan leaves the sound alone", SpeechPlayer.applySonic(p, 1f, 1f) === p)
+    }
+
+    @Test fun silentWhileAPhraseIsBeingMadeAndAudibleWhenItPlays() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val p = SpeechPlayer(FakeSynth({ gate.await(); tone(0.3) }), FakeSink(realTime = true))
+        p.enqueue(listOf(SpeechPlayer.Item.Speech("slow to make")), v)
+        Thread.sleep(80)
+        assertTrue(p.isSpeaking())
+        assertFalse("nothing can be heard yet", p.isAudible())
+        gate.countDown()
+        Thread.sleep(120)
+        assertTrue(p.isAudible())
+    }
+
     @Test fun blendedVoiceIsAShareOfEachVoiceAndLeavesTheRestAlone() {
         // Three pretend voices of two numbers each (sound, speaking). The third gets a mix's sound, and the second's way of speaking.
         val bb = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)

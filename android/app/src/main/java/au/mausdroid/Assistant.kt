@@ -345,6 +345,14 @@ class AssistPanel(private val ctx: Context, private val close: () -> Unit) {
         }
         statusLine.text = "Listening…"
         mic.text = "🎤  Listening…"
+        // The answer is read out by the engine, not this panel: stop it first, or the microphone hears it instead of you.
+        Thread {
+            runCatching { engine("/api/voice/hush", JSONObject().put("micMs", 20_000), 700) }
+            ui { if (active) startListening() }
+        }.start()
+    }
+
+    private fun startListening() {
         voice.listenWithFallback(object : Voice.Listener {
             override fun onPartial(text: String) { heard.text = "“$text”" }
             override fun onFinal(text: String) {

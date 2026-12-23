@@ -65,6 +65,15 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7d. Being heard, and a pace that moves (engine 0.18.11, app 0.19.13)
+
+- [ ] While a reply is being read out, tap the mic and talk. The voice stops and your words appear.
+- [ ] Do the same with **Talk** in the assistant (long-press home).
+- [ ] Start a call and ask something in a normal voice, then in a soft one. Both get an answer.
+- [ ] On a call, say "Hold on a sec", go to a chat, tap the mic and talk. Your words appear. Go back: the call still answers
+      to its name.
+- [ ] Listen to a long answer: some parts are quicker than others. Try Settings → Voice & assistant → **Changes of pace**.
+
 ## 7c. A calmer, clearer voice (engine 0.18.10, app 0.19.12)
 
 - [ ] Ask "What does $12.50/kg for 2 kg come to?" and have it read aloud. Prices are said properly, with a breath between

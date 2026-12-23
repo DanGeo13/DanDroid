@@ -36,16 +36,24 @@ class BridgeServer(
     private val player by lazy {
         SpeechPlayer(phraseSynth, AudioTrackSink { voice.inCallMode() }).also { p ->
             watch.otherSpeaking = { p.isSpeaking() }
+            watch.otherAudible = { p.isAudible() }
             watch.stopOther = { p.stop()?.let { lastStopped = it } }
         }
     }
     private fun speechVoice(b: JSONObject) = SpeechPlayer.Voice(b.optString("engine").ifBlank { null }, b.optString("voice").ifBlank { null }, b.optDouble("pitch", 1.0).toFloat(), b.optDouble("rate", 1.0).toFloat())
     private fun tagJson(t: SpeechPlayer.Tag?) = t?.let { JSONObject().put("turn", it.turn).put("seq", it.seq) } ?: JSONObject.NULL
+    /** The pace plan for a phrase: [[place, speed], ...]. Anything odd is left out. */
+    private fun pace(a: org.json.JSONArray?): List<Pair<Float, Float>> = if (a == null) emptyList() else (0 until minOf(a.length(), 400)).mapNotNull { i ->
+        val p = a.optJSONArray(i) ?: return@mapNotNull null
+        val at = p.optDouble(0).toFloat()
+        val v = p.optDouble(1).toFloat()
+        if (at.isFinite() && v.isFinite() && v > 0) at.coerceIn(0f, 1f) to v.coerceIn(0.6f, 1.6f) else null
+    }
     private fun items(arr: org.json.JSONArray, turn: String?): List<SpeechPlayer.Item> = (0 until arr.length()).mapNotNull { i ->
         val o = arr.optJSONObject(i) ?: return@mapNotNull null
         val tag = if (turn != null) SpeechPlayer.Tag(turn, o.optInt("seq", i)) else null
         when (o.optString("kind")) {
-            "speech" -> o.optString("text").takeIf { it.isNotBlank() }?.let { SpeechPlayer.Item.Speech(it, o.optDouble("rate", 1.0).toFloat(), o.optDouble("pitch", 1.0).toFloat(), tag, o.optString("mood").ifBlank { null }) }
+            "speech" -> o.optString("text").takeIf { it.isNotBlank() }?.let { SpeechPlayer.Item.Speech(it, o.optDouble("rate", 1.0).toFloat(), o.optDouble("pitch", 1.0).toFloat(), tag, o.optString("mood").ifBlank { null }, pace(o.optJSONArray("pace"))) }
             "pause" -> SpeechPlayer.Item.Pause(o.optInt("ms", 300), tag)
             "clip" -> SpeechPlayer.Item.Clip(o.optString("name"), tag)
             "audio" -> java.io.File(o.optString("path")).takeIf { it.isFile && it.canonicalPath.startsWith(ctx.filesDir.parentFile!!.canonicalPath) }?.let { SpeechPlayer.Item.Audio(it.path, o.optLong("startMs", 0), tag) }
@@ -147,6 +155,7 @@ class BridgeServer(
                     val (heard, speaking, problem) = watch.awaitSpeech(body.optLong("maxMs", 300), body.optBoolean("bargeIn", true))
                     ok(JSONObject().put("speech", heard).put("speaking", speaking).put("level", watch.level()).apply { if (problem != null) put("error", problem) })
                 }
+                "/voice/lend-mic" -> { watch.lend(body.optLong("ms", 0).coerceIn(0, 300_000)); ok() }
                 "/voice/watch-stop" -> { watch.stop(); ok() }
                 "/voice/call-mode" -> { voice.setCallMode(body.optBoolean("on")); if (!body.optBoolean("on")) watch.stop(); ok() }
                 "/voice/synthesize" -> {
@@ -181,7 +190,7 @@ class BridgeServer(
                 "/speech/stop" -> { player.stop()?.let { lastStopped = it }; ok(JSONObject().put("stopped", tagJson(lastStopped)).put("fraction", player.stoppedFraction)) }
                 "/speech/state" -> ok(JSONObject().put("speaking", player.isSpeaking()).put("current", tagJson(player.current())).put("lastStopped", tagJson(lastStopped)).put("firstAudioMs", player.lastFirstAudioMs).put("positionMs", player.positionMs()).put("stoppedAtMs", player.stoppedAtMs).put("stoppedFraction", player.stoppedFraction).put("interruptMs", watch.lastInterruptMs))
                 "/speech/clear-stopped" -> { lastStopped = null; ok() }
-                "/speech/warm" -> { val v = speechVoice(body); Thread { runCatching { phraseSynth.warmClips(v) } }.start(); ok() }
+                "/speech/warm" -> { val v = speechVoice(body); Thread { runCatching { phraseSynth.warmClips(v) { player.isSpeaking() } } }.start(); ok() }
                 "/voice/local-available" -> ok(JSONObject().put("onDevice", voice.onDeviceAvailable()))
                 "/voice/listen-local" -> {
                     // On-device only, fed from the call microphone with a short pre-roll (your first word is kept).

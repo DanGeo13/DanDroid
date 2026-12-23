@@ -1,3 +1,4 @@
+import { toast } from "./actions.tsx";
 import { api } from "./api.ts";
 
 /** What was meant, from what the phone heard (engine/src/dictation: plain code, no AI). If that can't be reached: as heard. */
@@ -18,6 +19,8 @@ async function sendHints(shell: any) {
  * (the most reliable way); otherwise the phone's background listener.
  */
 export async function dictate(): Promise<string> {
+  // A reply still being read out would be heard instead of you, and a call on hold would keep the microphone.
+  await Promise.race([api("voice/hush", { body: {} }), new Promise((resolve) => setTimeout(resolve, 900))]).catch(() => {});
   const shell = (window as any).MausDroidShell;
   if (shell?.dictate) {
     await sendHints(shell);
@@ -25,8 +28,13 @@ export async function dictate(): Promise<string> {
       // An older app gives only the first two.
       (window as any).mausdroidDictation = (text: string | null, error: string | null, guesses?: string[], scores?: number[] | null) => {
         delete (window as any).mausdroidDictation;
+        void api("voice/mic-back", { body: {} }).catch(() => {});
         if (error) reject(new Error(error));
-        else void tidied({ text: text ?? "", guesses, scores }).then(resolve);
+        else {
+          // The pop-up can close without a word of explanation.
+          if (!text?.trim()) toast("I didn't hear anything. Tap the microphone and try again.");
+          void tidied({ text: text ?? "", guesses, scores }).then(resolve);
+        }
       };
       if (!shell.dictate()) {
         delete (window as any).mausdroidDictation;

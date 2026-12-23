@@ -196,6 +196,7 @@ for (const [key, label] of Object.entries(SPEECH_SWITCHES) as [keyof typeof SPEE
 const briefPref = (patch: Partial<BriefPrefs>) => void saveBriefSettings({ prefs: patch });
 Object.assign(SELF_SETTINGS, {
   speech_pause: { label: "Calls: the pause before answering", values: "quick / normal / relaxed", get: () => speechPrefs().beat, set: (v) => speech({ beat: pick(v, ["quick", "normal", "relaxed"] as const) }) },
+  speech_pace_variety: { label: "How much the speaking pace moves about inside a sentence", values: "even / natural / lively", get: () => speechPrefs().paceVariety, set: (v) => speech({ paceVariety: pick(v, ["even", "natural", "lively"] as const) }) },
   speech_expressiveness: { label: "Calls: how strong tones are", values: "subtle / balanced / expressive", get: () => speechPrefs().expressiveness, set: (v) => speech({ expressiveness: pick(v, ["subtle", "balanced", "expressive"] as const) }) },
   assistant_speaks: { label: "The phone's assistant pop-up reads its answers aloud", values: "on / off", get: () => settings().assistant.speak, set: (v) => updateSettings((s) => void (s.assistant.speak = onOff(v))) },
   calls: { label: "DanDroid may phone you", values: "on / off", get: () => callSettings().enabled, set: (v) => void saveCallSettings({ enabled: onOff(v) }) },
