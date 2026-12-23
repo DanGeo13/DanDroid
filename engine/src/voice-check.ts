@@ -3,7 +3,8 @@ import { collection } from "./store.ts";
 import { emit } from "./events.ts";
 import { settings } from "./settings.ts";
 import { clip, errorText, id as newId, now } from "./util.ts";
-import { plainForSpeech, pronounce } from "./speech-style.ts";
+import { atPace, plainForSpeech, pronounce } from "./speech-style.ts";
+import { spokenWords } from "./spoken-words.ts";
 import { listenWithRetry, listenCode, plainListenProblem, type ListenAttempt } from "./listen-retry.ts";
 
 /**
@@ -86,7 +87,8 @@ function record(r: Omit<CheckResult, "id" | "at" | "pass" | "problems"> & { prob
 const NUM: Record<string, string> = { zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12", fifteen: "15", twenty: "20", thirty: "30" };
 /** Words for comparing: lower case, no punctuation, "it's" = "its", number words = digits. */
 export function normalizeWords(t: string): string[] {
-  return t
+  // "$3.50" and "three dollars fifty" are the same words said aloud.
+  return spokenWords(t)
     .toLowerCase()
     .replace(/&/g, " and ")
     .replace(/['’]/g, "")
@@ -140,6 +142,7 @@ export function judge(r: Partial<CheckResult>, c: VoiceCriteria): string[] {
 export const TEST_SENTENCES = [
   "Your next class is at 11:15 in room 4, and sport is on Thursday afternoon.",
   "Quick reminder, Dan: the staff meeting moved to Wednesday, so bring the reports with you.",
+  "The kettle is $42.50, down from $1,049.99 for the set, and the sale ends on 5 January.",
 ];
 
 type SelfCheck = { heard?: string; speechMs?: number; audioMs?: number; error?: string; code?: number; attempts?: ListenAttempt[]; message?: string };
@@ -188,7 +191,7 @@ export async function checkVoice(over: { engine?: string; voice?: string; rate?:
   const v = voiceNow(over);
   const text = sentences.join(" ");
   // Spoken with your pronunciations; judged against the real words.
-  return score(kind, text, await selfCheck({ text: pronounce(plainForSpeech(text)), ...v }), v);
+  return score(kind, text, await selfCheck({ text: pronounce(plainForSpeech(spokenWords(text))), ...v, rate: atPace(v.rate, v.engine) }), v);
 }
 
 /** Checks part of a recording (e.g. a podcast line) against what it should say. */

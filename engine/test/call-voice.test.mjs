@@ -173,7 +173,7 @@ test("call: cues are playback-only, beat before speaking, unfinished thoughts wa
     assert.equal(said, "Sure thing. It's at 3:15 in room 4.");
     const turnItems = ph.st.enq.filter((q) => q.turn?.startsWith("callturn")).flatMap((q) => q.items);
     assert.deepEqual(turnItems.map((i) => i.kind), ["pause", "speech", "pause", "speech", "clip"]);
-    assert.equal(turnItems[3].text, "It's at 3:15 in room 4.");
+    assert.equal(turnItems[3].text, "It's at three fifteen in room four.");
     assert.equal(turnItems[3].rate, undefined, "next phrase back to normal speed");
     assert.equal(turnItems[1].rate, 1.08);
     assert.equal(turnItems[1].text, "Sure thing.");

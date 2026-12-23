@@ -330,11 +330,13 @@ async function sayAll(l: Partial<Pick<Live, "note">>, phrases: Phrase[], flush =
   }
 }
 
-export function makePhrase(seq: number, raw: string, cues: boolean, natural?: NaturalOpts & { pauseMs?: number }): Phrase {
+export function makePhrase(seq: number, raw: string, cues: boolean, natural?: NaturalOpts & { pauseMs?: number }, gapMs = 0): Phrase {
   const clean = speakable(raw);
   if (!natural) {
-    const items = (cues ? planPhrase(clean) : [{ kind: "speech" as const, text: stripCues(clean) }]).map((it) => ({ ...it, seq }));
-    return { seq, text: stripCues(raw), items };
+    const items: PlayItem[] = cues ? planPhrase(clean) : [{ kind: "speech", text: stripCues(clean) }];
+    // The player trims silence, so the breath between sentences is put back.
+    if (cues && gapMs >= 60 && items[0]?.kind === "speech") items.unshift({ kind: "pause", ms: gapMs });
+    return { seq, text: stripCues(raw), items: items.map((it) => ({ ...it, seq })) };
   }
   // Natural Conversation: tones scaled, laughs only on Expressive, shorthand in words, and a short
   // silence before this phrase where a person would pause (only on the phrase player).
@@ -342,6 +344,9 @@ export function makePhrase(seq: number, raw: string, cues: boolean, natural?: Na
   if (cues && natural.naturalPauses && natural.pauseMs && natural.pauseMs >= 60 && planned.length) planned.unshift({ kind: "pause", ms: natural.pauseMs });
   return { seq, text: stripCues(raw), items: planned.map((it) => ({ ...it, seq })) };
 }
+
+/** How the last phrase ended, which sets the breath after it. */
+const endOf = (t: string) => (/[.!?…]["')\]]*\s*$/.test(t) ? "sentence" as const : /[,;:]\s*$/.test(t) ? "clause" as const : "none" as const);
 
 async function speakLine(l: Live, text: string, flush = false) {
   l.lines.push({ at: Date.now(), who: "maus", text });
@@ -386,7 +391,7 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
   setPhase(l, "thinking");
   const speakPiece = (piece: string, pauseMs = 0) => {
     if (turn.cancelled) return;
-    const ph = makePhrase(turn.phrases.length, piece, l.player, nat && { ...nat, pauseMs: turn.phrases.length ? pauseMs : 0 });
+    const ph = makePhrase(turn.phrases.length, piece, l.player, nat && { ...nat, pauseMs: turn.phrases.length ? pauseMs : 0 }, turn.phrases.length && sp.naturalPauses ? pauseAfter(endOf(turn.phrases[turn.phrases.length - 1].text), sp.beat) : 0);
     if (!ph.text && !ph.items.length) return;
     turn.phrases.push(ph);
     if (ph.text) {
@@ -437,12 +442,12 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
       return;
     }
     for (const piece of chunker.push(String(e.delta ?? ""))) speakPiece(piece);
-    // Start talking after the first few words, even before a comma or full stop arrives.
+    // A whole first sentence sounds best. If it's slow to arrive, start with the first few words anyway.
     if (!turn.spoke && !earlyTimer) earlyTimer = setTimeout(() => {
       if (turn.spoke || turn.cancelled) return;
       const first = chunker.early();
       if (first) speakPiece(first);
-    }, 300);
+    }, 600);
   });
   // A slow job: say so quickly, keep working, and give a short progress update now and then.
   const prefs0 = speechPrefs();
@@ -681,6 +686,8 @@ async function resume(l: Live, hold: Hold, action: "wake" | "continue" | "ask", 
     t.muted = false;
     l.turn = t;
     const rest = t.phrases.filter((p) => p.seq >= hold.resumeSeq);
+    // It starts talking straight away: the breath before the first phrase belongs to the sentence before it.
+    if (rest[0]?.items[0]?.kind === "pause" && rest[0].items.length > 1) rest[0] = { ...rest[0], items: rest[0].items.slice(1) };
     setPhase(l, rest.length || !t.done ? (rest.length ? "speaking" : "thinking") : "listening");
     if (rest.length) await play(l, t.id, rest, { flush: true });
     else if (t.done) await speakLine(l, "That was everything I had.", true);

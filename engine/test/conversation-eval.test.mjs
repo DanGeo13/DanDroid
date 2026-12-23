@@ -189,8 +189,8 @@ test("laughs and chuckles only on Expressive; sighs any time", () => {
   assert.deepEqual(s.planPhrase("[sighs] Long day.", opts("subtle")), [{ kind: "clip", name: "sigh" }, { kind: "speech", text: "Long day." }]);
 });
 
-test("without hooks planPhrase is unchanged (new tone names are just ignored)", () => {
+test("without hooks planPhrase ignores new tone names, and says shorthand in words", () => {
   assert.deepEqual(s.planPhrase("{curious}Oh really? {laugh}"), [{ kind: "speech", text: "Oh really?" }, { kind: "clip", name: "laugh" }]);
   assert.deepEqual(s.planPhrase("{warm}Hi there."), [{ kind: "speech", text: "Hi there.", rate: 0.97, pitch: 0.98 }]);
-  assert.deepEqual(s.planPhrase("e.g. this & that"), [{ kind: "speech", text: "e.g. this & that" }]);
+  assert.deepEqual(s.planPhrase("e.g. this & that"), [{ kind: "speech", text: "for example, this and that" }]);
 });

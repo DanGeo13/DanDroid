@@ -3,7 +3,9 @@ import { bridge, bridgeAvailable } from "./bridge.ts";
 import { onTurnEnd, sendToBot } from "./agent.ts";
 import { getBot, listBots } from "./bots.ts";
 import { settings, speechPrefs } from "./settings.ts";
-import { CUE_GUIDE, SPOKEN_STYLE, SpeechChunker, planPhrase, plainForSpeech, pronounce, stripCues } from "./speech-style.ts";
+import { CUE_GUIDE, SPOKEN_STYLE, atPace, planPhrase, plainForSpeech, pronounce, stripCues } from "./speech-style.ts";
+import { NaturalChunker, pauseAfter } from "./natural-speech.ts";
+import { spokenWords } from "./spoken-words.ts";
 import { notifyUser } from "./notify.ts";
 import { emit } from "./events.ts";
 import type { Attachment } from "./files.ts";
@@ -21,18 +23,28 @@ export function speakable(text: string): string {
     .replace(/```[\s\S]*?```/g, " (code) ")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "a link")
-    .replace(/[*_#>`|]/g, "")
-    .replace(/^\s*[-•]\s+/gm, "")
-    .replace(/\n{2,}/g, ". ")
+    // Table rules, headings, quotes and bullets; a table's cells become a short list.
+    .replace(/^[\s|:-]*-{3,}[\s|:-]*$/gm, "")
+    .replace(/^\s*(?:#{1,6}|>)\s+/gm, "")
+    .replace(/^\s*[-•*]\s+/gm, "")
+    .replace(/^\s*\|\s*|\s*\|\s*$/gm, "")
+    .replace(/\s*\|\s*/g, ", ")
+    .replace(/[*`]/g, "")
+    .replace(/_+/g, " ")
+    // Each line is its own thought: without a stop, a list runs into one long sentence.
+    .replace(/([^\s.!?:,;])[ \t]*\n\s*/g, "$1. ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 3000);
 }
 
+/** The words as they're said: prices, dates and shorthand in full, then your pronunciations. */
+const toSay = (text: string) => pronounce(plainForSpeech(speakable(stripCues(text).split("\n").map(spokenWords).join("\n"))));
+
 /** The voice chosen in Settings: speed, engine (e.g. Kokoro), voice and pitch. */
 export function voiceParams() {
   const v = settings().voice;
-  return { rate: v.rate, engine: v.ttsEngine ?? "", voice: v.voiceName ?? "", pitch: v.pitch ?? 1 };
+  return { rate: atPace(v.rate, v.ttsEngine), engine: v.ttsEngine ?? "", voice: v.voiceName ?? "", pitch: v.pitch ?? 1 };
 }
 
 /** What the person is told when the phone can't speak: the words stay on screen. */
@@ -59,10 +71,20 @@ async function hasPlayer(): Promise<boolean> {
 
 /** Text → what the phrase player plays: phrases with any delivery cues (pauses, speed, pitch, reactions). */
 export function speechItems(text: string) {
-  const c = new SpeechChunker();
-  const pieces = [...c.push(`${text}\n`), c.flush()].filter(Boolean);
-  const reactions = speechPrefs().reactions;
-  return pieces.flatMap((p, seq) => planPhrase(speakable(p)).map((it) => ({ ...it, seq }))).filter((i) => reactions || i.kind !== "clip");
+  // A sentence at a time (very short ones together), with the pause a person would leave: the player trims silence.
+  const c = new NaturalChunker({ firstWords: 3, minWords: 5, maxWords: 32 });
+  const tidy = text.replace(/^[\s|:-]*-{3,}[\s|:-]*$/gm, "").replace(/```[\s\S]*?```/g, " (code) ");
+  const pieces = [...c.push(`${tidy}\n`), ...c.flush()];
+  const { reactions, naturalPauses, beat } = speechPrefs();
+  let gap = 0;
+  return pieces.flatMap((p, seq) => {
+    // A heading or list item with no full stop still ends like a sentence.
+    const said = speakable(p.text);
+    const items = planPhrase(p.after === "topic" && /[A-Za-z0-9)]$/.test(said) ? `${said}.` : said).filter((i) => reactions || i.kind !== "clip");
+    if (naturalPauses && gap && items[0]?.kind === "speech") items.unshift({ kind: "pause", ms: gap });
+    if (items.length) gap = pauseAfter(p.after, beat);
+    return items.map((it) => ({ ...it, seq }));
+  });
 }
 
 /**
@@ -71,7 +93,7 @@ export function speechItems(text: string) {
  */
 export async function speak(text: string, wait = false, voiceOverride?: { engine?: string; voice?: string }): Promise<boolean> {
   if (!bridgeAvailable() || !text.trim()) return true;
-  const vp = { ...voiceParams(), ...(voiceOverride ?? {}) };
+  const vp = { ...voiceParams(), ...(voiceOverride ?? {}), ...(voiceOverride?.engine !== undefined ? { rate: atPace(settings().voice.rate, voiceOverride.engine) } : {}) };
   // Natural speech: phrase by phrase through the voice engine (e.g. Phonon), with delivery cues.
   if (speechPrefs().natural && (await hasPlayer())) {
     const items = speechItems(text);
@@ -88,7 +110,7 @@ export async function speak(text: string, wait = false, voiceOverride?: { engine
     }
   }
   // The next option once; if that fails too, the text on screen is all there is (no more tries).
-  const spoke = await bridge("/voice/speak", { text: pronounce(plainForSpeech(speakable(stripCues(text)))), ...vp, wait }, wait ? 180_000 : 60_000).then(() => true).catch(() => false);
+  const spoke = await bridge("/voice/speak", { text: toSay(text), ...vp, wait }, wait ? 180_000 : 60_000).then(() => true).catch(() => false);
   if (spoke) speechWorked();
   else speechFailed();
   return spoke;
@@ -96,7 +118,7 @@ export async function speak(text: string, wait = false, voiceOverride?: { engine
 
 /** Adds a piece to what's being said, without waiting (calls speak replies as they arrive). */
 export async function say(text: string, flush = false): Promise<boolean> {
-  const t = pronounce(plainForSpeech(speakable(stripCues(text))));
+  const t = toSay(text);
   if (!bridgeAvailable() || !t) return true;
   const ok = await bridge("/voice/say", { text: t, ...voiceParams(), flush }, 15_000).then(() => true).catch(() => false);
   if (ok) speechWorked();
@@ -111,6 +133,8 @@ export function sendByVoice(botId: string, text: string) {
   const p = speechPrefs();
   const hint = p.natural ? `(Said aloud; your reply is read out.\n${SPOKEN_STYLE}\n${CUE_GUIDE})` : undefined;
   const msg = sendToBot(botId, text, "voice", [], undefined, hint);
+  // DanDroid's own voices take a moment to load: do it while the answer is written.
+  if (/^dandroid-/.test(settings().voice.ttsEngine ?? "") && bridgeAvailable()) void bridge("/speech/warm", voiceParams()).catch(() => {});
   spokenTo.add(msg.id);
   return msg;
 }

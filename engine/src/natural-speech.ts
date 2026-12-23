@@ -10,7 +10,7 @@
  * emotion control of its own; nothing here claims it does.
  * With the setting off, none of this runs and calls behave exactly as before.
  */
-import { CUE_GUIDE, NAMED, SPOKEN_STYLE, TOOL_PREAMBLE, openCue, type PlanHooks } from "./speech-style.ts";
+import { CUE_GUIDE, NAMED, NOT_THE_END, SPOKEN_STYLE, TOOL_PREAMBLE, openCue, type PlanHooks } from "./speech-style.ts";
 
 export type ResponseLength = "brief" | "adaptive" | "detailed";
 export type Expressiveness = "subtle" | "balanced" | "expressive";
@@ -146,8 +146,6 @@ export interface Piece {
   after: Break;
 }
 
-/** Abbreviations whose full stop doesn't end a sentence. */
-const ABBR = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|approx|dr|mr|mrs|ms|st|mt|prof|no|fig|est|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|a\.m|p\.m)$/i;
 const SPEAKABLE = /[^\s!-/:-@[-`{-~–—‘’“”…]/;
 /** Spoken words only: delivery cues don't count. */
 const wordCount = (s: string) => {
@@ -208,7 +206,7 @@ export class NaturalChunker {
         const rel = this.buf.slice(from).search(/[.!?…](?=[\s"')\]]|$)|\n/);
         if (rel < 0) break;
         const end = from + rel;
-        if (this.buf[end] === "." && ABBR.test(this.buf.slice(0, end))) {
+        if (this.buf[end] === "." && NOT_THE_END.test(this.buf.slice(0, end))) {
           from = end + 1;
           continue;
         }

@@ -7,7 +7,7 @@
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import { settings, updateSettings } from "./settings.ts";
 
-export const VOICE_ENGINES: Record<string, string> = { "dandroid-kokoro": "kokoro-en", "dandroid-kitten": "kitten-nano-en", "dandroid-piper": "piper-amy" };
+export const VOICE_ENGINES: Record<string, string> = { "dandroid-warm": "kokoro-warm", "dandroid-kokoro": "kokoro-en", "dandroid-kitten": "kitten-nano-en", "dandroid-piper": "piper-amy" };
 export const VOICE_MODELS = ["moonshine-tiny-en", "silero-vad", ...Object.values(VOICE_ENGINES)];
 
 export type VoiceModelState = { id: string; kind: "stt" | "vad" | "tts"; label: string; bytes: number; installed: boolean; downloading: boolean; error?: string };

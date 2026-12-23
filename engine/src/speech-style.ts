@@ -12,12 +12,14 @@
  *   {react mm-hmm}   a short cached reaction clip (mm-hmm, uh-huh, hmm, oh, right, yeah, ah)
  */
 
+import { spokenWords } from "./spoken-words.ts";
+
 export const SPOKEN_STYLE = `Write for listening, not reading:
 - Say the point first, plainly. No run-ups ("Here's the thing", "Let's dive in"), no "not X but Y" framing, no one-line closers that repeat the point.
 - Use natural contractions (it's, you'll, didn't) and vary sentence length: mostly short, the odd longer one.
 - Don't force things into threes, don't inflate ordinary facts, and don't argue with objections nobody raised.
 - Keep every fact, name, number, date and time exactly; keep uncertainty ("I think", "probably") where it's real.
-- No lists, headings, links, emoji or formatting: it's heard, not seen.
+- No lists, headings, links, emoji or formatting: it's heard, not seen. With several prices or options, one short sentence each.
 - Sound like a person who cares, not a script: match their mood (excited with good news, calm and gentle when they're stressed or sad, brief when they're busy), react before you inform ("Oh, nice!", "Ah, that's annoying"), and have a view when asked.
 - An occasional natural filler or self-correction ("well,", "hmm,", "I mean", "actually—") is fine; don't overdo it.`;
 
@@ -59,6 +61,18 @@ export function pronounce(text: string, list = saying): string {
   }
   return out;
 }
+
+/**
+ * Speed 1 in Settings is a comfortable listening pace (about two and a half words a second with pauses). Voices rush at
+ * their own "normal", some more than others.
+ */
+const PACE: Record<string, number> = { "dandroid-warm": 0.92, "dandroid-kokoro": 0.88, "dandroid-kitten": 0.9, "dandroid-piper": 0.9 };
+export const paceOf = (engine = "") => PACE[engine] ?? 0.93;
+/** The speed to ask the voice for, from the speed chosen in Settings. */
+export const atPace = (rate = 1, engine = "") => Math.round(rate * paceOf(engine) * 100) / 100;
+
+/** Full stops that don't end a sentence: "Dr.", "approx.", and the "2." that starts a list item. */
+export const NOT_THE_END = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|approx|incl|dr|mr|mrs|ms|st|mt|prof|no|fig|est|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|mon|tue|tues|wed|thu|thur|thurs|fri|a\.m|p\.m)$|(?:^|\n)\s*\d{1,2}$/i;
 
 export type PlayItem =
   | { kind: "speech"; text: string; rate?: number; pitch?: number }
@@ -118,7 +132,7 @@ export function planPhrase(phrase: string, hooks: PlanHooks = {}): PlayItem[] {
   let pitch: number | undefined;
   let last = 0;
   const pushText = (raw: string) => {
-    const plain = plainForSpeech(stripCues(raw));
+    const plain = plainForSpeech(spokenWords(stripCues(raw)));
     const text = pronounce(hooks.say ? hooks.say(plain) : plain);
     if (!/[A-Za-z0-9]/.test(text)) return;
     const prev = out[out.length - 1];
@@ -286,7 +300,12 @@ export class SpeechChunker {
     const out: string[] = [];
     for (;;) {
       let cut = -1;
-      const end = this.buf.search(/[.!?…](?=[\s"')\]]|$)|\n/);
+      let end = -1;
+      for (let from = 0; ; from = end + 1) {
+        const at = this.buf.slice(from).search(/[.!?…](?=[\s"')\]]|$)|\n/);
+        end = at < 0 ? -1 : from + at;
+        if (end < 0 || this.buf[end] !== "." || !NOT_THE_END.test(this.buf.slice(0, end))) break;
+      }
       if (end >= 0 && (end + 1 < this.buf.length || /\n$/.test(this.buf))) cut = end + 1;
       if (cut < 0 && this.first) {
         const m = this.buf.slice(18).search(/[,;:—–](?=\s)/);
@@ -317,6 +336,8 @@ export class SpeechChunker {
     if (!this.first || openCue(this.buf)) return "";
     const m = /^(\s*(?:\S+\s+){4,7})/.exec(this.buf);
     if (!m || m[1].trim().split(/\s+/).length < minWords) return "";
+    // Not between "5" and "kg", or "from" and "$5": an amount is only read properly whole.
+    if (/\d\S*\s*$|\b(?:the|a|an|of|to|for|at|on|by|about|from|and|or|jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\s*$/i.test(m[1])) return "";
     const piece = m[1].trim();
     this.buf = this.buf.slice(m[1].length);
     this.first = false;

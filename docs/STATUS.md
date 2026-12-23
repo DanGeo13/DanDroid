@@ -3,7 +3,23 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Waiting for Dan to merge: free AI first, and small checked steps when ChatGPT is out
+## Waiting for Dan to merge: a warmer voice, a calmer pace, and prices said properly
+
+Engine 0.18.10, app 0.19.12. Dan asked for it on 23 Dec 2026. Details: [voice/warm-voice.md](voice/warm-voice.md).
+
+- Every voice: prices, dates and times are written out in words first, sentences and list items get a breath between them,
+  and the normal speed is a little slower. This part needs no new app.
+- New app: **DanDroid Warm**, an original female voice (with Soft and Bright versions). A 350 MB download, only when Dan
+  taps Download in Settings → Voice & assistant → On-phone voice.
+
+**Not verified:** nobody has heard it on a phone, and its speed there is unknown. Claude can't hear audio, so Dan's ears
+are the test; it isn't proven better than ElevenLabs or ChatGPT's voice. The new Android code couldn't be compiled here
+(the Maven download site is limiting this computer); the release run compiles it. Claude alone wrote it, and nobody else
+has reviewed it.
+
+## Merged (#166): free AI first, and small checked steps when ChatGPT is out
+
+**Release:** run 51214679890 passed its tests on 23 Dec and is waiting for Dan's two approvals.
 
 Engine 0.18.9, no new app. Dan asked for both on 23 Dec 2026. Details: [AI-PROVIDERS.md](AI-PROVIDERS.md).
 
@@ -29,7 +45,7 @@ Engine 0.18.8, app 0.19.11. Dan asked for both on 23 Dec 2026. Details: [SIDE-BY
 here because the Maven download site was limiting this computer; the release run compiled it on 23 Dec. Claude alone wrote it,
 and nobody else has reviewed it.
 
-**Release:** the second try (run 51209924011) passed its tests and is waiting for Dan's two approvals. The first try (23 Dec, 00:15 UTC) stopped safely in the tests. Three repeat-task tests failed only when
+**Release:** published on 23 Dec 2026 (engine 0.18.8, app 0.19.11; the files match their fingerprints). The first try (23 Dec, 00:15 UTC) stopped safely in the tests. Three repeat-task tests failed only when
 started between about 00:00 and 00:35 UTC, because their pretend clock ended just before a 03:00 job. Tests only: they
 now start at a fixed time, and a quiet-hours test no longer fails at 23:59.
 

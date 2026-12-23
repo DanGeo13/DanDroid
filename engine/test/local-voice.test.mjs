@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { fakeModel, startEngine } from "./_engine.mjs";
 
-const LABELS = { "silero-vad": "vad", "moonshine-tiny-en": "stt", "piper-amy": "tts", "kitten-nano-en": "tts", "kokoro-en": "tts" };
-const ENGINE = { "kokoro-en": "dandroid-kokoro", "kitten-nano-en": "dandroid-kitten", "piper-amy": "dandroid-piper" };
+const LABELS = { "silero-vad": "vad", "moonshine-tiny-en": "stt", "piper-amy": "tts", "kitten-nano-en": "tts", "kokoro-en": "tts", "kokoro-warm": "tts" };
+const ENGINE = { "kokoro-warm": "dandroid-warm", "kokoro-en": "dandroid-kokoro", "kitten-nano-en": "dandroid-kitten", "piper-amy": "dandroid-piper" };
 
 /** A stand-in phone: the local-voice and voice bridge endpoints, recording what it was asked. */
 async function fakePhone() {
-  const st = { calls: [], installed: new Set(), listens: [] };
+  const st = { calls: [], installed: new Set(), listens: [], spoken: [] };
   const server = http.createServer((req, res) => {
     let b = "";
     req.on("data", (d) => (b += d));
@@ -32,6 +32,7 @@ async function fakePhone() {
       if (req.url === "/local-voice/download") return st.installed.add(body.id), body.id === "moonshine-tiny-en" && st.installed.add("silero-vad"), send({ ok: true });
       if (req.url === "/local-voice/import") return send({ ok: true, loading: body.uris.map(() => "x"), skipped: [], needsVoiceDetection: false });
       if (req.url === "/local-voice/delete") return st.installed.delete(body.id), send({ ok: true });
+      if (req.url === "/speech/enqueue") return st.spoken.push(body), send({ ok: true });
       if (req.url === "/voice/listen") return st.listens.push(body), send({ text: "hello there", by: body.listenEngine === "local" ? "local" : "phone" });
       return send({});
     });
@@ -126,6 +127,23 @@ test("local voice: files picked on the phone are passed to the app to load; only
     assert.equal(ph.st.calls.filter(([u]) => u === "/local-voice/import").length, 1, "bad picks never reach the phone");
   } finally {
     await e.stop();
+    ph.close();
+  }
+});
+
+test("DanDroid Warm: downloaded only when asked, then used at its comfortable pace", { timeout: 60000 }, async () => {
+  const ph = await fakePhone();
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  try {
+    assert.ok(!ph.st.installed.has("kokoro-warm"));
+    await e.call("/api/local-voice/download", "POST", { id: "kokoro-warm" });
+    assert.ok(ph.st.installed.has("kokoro-warm"));
+    await e.call("/api/settings/voice", "PUT", { ttsEngine: "dandroid-warm", voiceName: "soft" });
+    await e.call("/api/voice/speak", "POST", { text: "It's $12.50/kg." });
+    const said = ph.st.spoken.at(-1);
+    assert.deepEqual([said.engine, said.voice, said.rate, said.items[0].text], ["dandroid-warm", "soft", 0.92, "It's twelve dollars fifty a kilo."]);
+  } finally {
+    await e.stop?.();
     ph.close();
   }
 });

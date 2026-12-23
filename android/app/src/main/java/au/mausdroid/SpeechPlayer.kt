@@ -234,16 +234,15 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
         }
 
         /** Drops near-silence at the start and end, so phrases join without gaps. */
-        fun trimSilence(p: Pcm, threshold: Int = 300): Pcm {
+        fun trimSilence(p: Pcm, threshold: Int = 160): Pcm {
             val s = p.samples
             var a = 0
             while (a < s.size && kotlin.math.abs(s[a].toInt()) < threshold) a++
             var b = s.size
             while (b > a && kotlin.math.abs(s[b - 1].toInt()) < threshold) b--
             if (a == 0 && b == s.size) return p
-            // Keep 20 ms either side so words aren't clipped.
-            val pad = p.rate / 50
-            return Pcm(p.rate, s.copyOfRange(maxOf(0, a - pad), minOf(s.size, b + pad)))
+            // Keep 20 ms before and 60 ms after: soft endings ("six", "yes", a breathy voice) fade out instead of being cut.
+            return Pcm(p.rate, s.copyOfRange(maxOf(0, a - p.rate / 50), minOf(s.size, b + p.rate * 60 / 1000)))
         }
 
         fun writeWav(p: Pcm): ByteArray {

@@ -1555,6 +1555,8 @@ function WebsiteTab() {
 // Kokoro voice names: first letter = accent, second = gender (e.g. "bf_emma" = British female).
 const KOKORO_ACCENT: Record<string, string> = { a: "American", b: "British", e: "Spanish", f: "French", h: "Hindi", i: "Italian", j: "Japanese", p: "Portuguese", z: "Mandarin" };
 export function voiceLabel(v: { name: string; locale?: string; network?: boolean }) {
+  const own: Record<string, string> = { warm: "Warm — female, relaxed and close", soft: "Soft — female, quieter and breathier", bright: "Bright — female, a little livelier" };
+  if (own[v.name]) return own[v.name];
   const k = v.name.match(/^([abefhijpz])([fm])_([a-z]+)$/i);
   if (k) return `${k[3][0].toUpperCase()}${k[3].slice(1)} — ${KOKORO_ACCENT[k[1].toLowerCase()] ?? ""} ${k[2].toLowerCase() === "f" ? "female" : "male"}`;
   return `${v.name}${v.locale ? ` (${v.locale})` : ""}${v.network ? " · needs internet" : ""}`;
@@ -1928,7 +1930,7 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
   const post = (path: string, body: object = {}, ok?: string) => run(async () => (await api(`local-voice/${path}`, { method: "POST", body }), reload(), reloadSettings()), ok)();
   const saveVoice = (body: object, ok?: string) => run(async () => (await api("settings/voice", { method: "PUT", body }), reload(), reloadSettings()), ok)();
   const model = (id: string) => (st.models ?? []).find((m: any) => m.id === id);
-  const engineOf: Record<string, string> = { "kokoro-en": "dandroid-kokoro", "kitten-nano-en": "dandroid-kitten", "piper-amy": "dandroid-piper" };
+  const engineOf: Record<string, string> = { "kokoro-warm": "dandroid-warm", "kokoro-en": "dandroid-kokoro", "kitten-nano-en": "dandroid-kitten", "piper-amy": "dandroid-piper" };
   const row = (id: string, extra: any) => {
     const m = model(id);
     if (!m) return null;
@@ -1979,11 +1981,29 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
           <p class="help">English only. It hears the whole sentence once you stop talking (no words appear while you talk).</p>
           <div class="ov-list" style={{ marginTop: ".6rem" }}><span>Speaking with</span><strong>{(st.engines ?? []).find((e: any) => e.name === s.voice?.ttsEngine)?.label ?? "Another voice (see Voice below)"}</strong></div>
           {st.lastSpeakError ? <p class="help">Last on-phone voice problem: {st.lastSpeakError}</p> : null}
-          {["kokoro-en", "kitten-nano-en", "piper-amy"].map((id) =>
+          {model("kokoro-warm") ? <p class="help">DanDroid Warm sounds the most natural. It's also the biggest: allow about 1 GB free while it downloads and unpacks (it then keeps about 400 MB), and use Wi-Fi.</p> : null}
+          {["kokoro-warm", "kokoro-en", "kitten-nano-en", "piper-amy"].map((id) =>
             row(
               id,
               s.voice?.ttsEngine === engineOf[id] ? (
-                <span class="muted">In use (pick the voice under Voice below)</span>
+                id === "kokoro-warm" ? (
+                  <div class="field">
+                    <span class="help">In use. Tap a voice to choose it and hear it.</span>
+                    <div class="seg">
+                      {[["warm", "Warm"], ["soft", "Soft"], ["bright", "Bright"]].map(([v, label]) => (
+                        <button class={(s.voice?.voiceName || "warm") === v ? "on" : ""} aria-pressed={(s.voice?.voiceName || "warm") === v} onClick={run(async () => {
+                          await api("settings/voice", { method: "PUT", body: { voiceName: v } });
+                          reloadSettings();
+                          await api("voice/sample", { body: { engine: "dandroid-warm", voice: v, text: "Hi! The kettle you liked is $42.50 today, down from $59.95. Want me to put it on your list?" } });
+                        })}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <span class="muted">In use (pick the voice under Voice below)</span>
+                )
               ) : (
                 <button class="btn primary" onClick={() => saveVoice({ ttsEngine: engineOf[id], voiceName: "" }, "Voice changed")}>Use this voice</button>
               ),

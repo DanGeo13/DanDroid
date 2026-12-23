@@ -58,7 +58,7 @@ class TtsPhraseSynth(private val ctx: Context, private val recorder: VoiceRecord
     }
 
     /** Makes the reactions ahead of time, so the first one plays without a wait. */
-    fun warmClips(voice: SpeechPlayer.Voice) { for (k in spoken.keys) clip(k, voice) }
+    fun warmClips(voice: SpeechPlayer.Voice) { runCatching { local?.warm(voice.engine) }; for (k in spoken.keys) clip(k, voice) }
 }
 
 class AudioTrackSink(private val callMode: () -> Boolean) : SpeechPlayer.AudioSink {
