@@ -1,8 +1,8 @@
 # On-phone voice (Phase 8, steps C and D)
 
 DanDroid can now listen and speak with its own speech models, running inside the app. Nothing is sent anywhere,
-it works offline and it's free. It's **off by default**: the phone's own recognizer and voices are used until you
-switch these on in **Settings → Voice → On-phone voice** (or ask any bot, e.g. "use the offline voice").
+it works offline and it's free. Listening is offered the first time you talk to a bot. For voices, the phone's own are
+used until you switch these on in **Settings → Voice → On-phone voice** (or ask any bot, e.g. "use the offline voice").
 
 ## What's in it
 
@@ -25,9 +25,9 @@ model's folder.
 
 ## How it fits
 
-- **Listening:** `voice.listenEngine` = `"phone"` (default) or `"local"`. The engine passes it to the app's
-  `/voice/listen`. On calls, DanDroid's recognizer is tried first when chosen. If it has a problem (other than
-  "heard nothing"), the app uses the phone's speech service straight away, and the reply says `fallback`.
+- **Listening:** since engine 0.18.12, DanDroid's recognizer is used as soon as it's downloaded, unless `voice.listenEngine`
+  is `"phone"`. Voice mode, the chat mic and the assistant offer the download on first use. All three go through the app's
+  `/voice/listen-local`. If the recognizer itself fails, calls use the phone's speech service.
 - **Speaking:** the on-phone voices show up as voice engines `dandroid-warm`, `dandroid-kokoro`, `dandroid-kitten`,
   `dandroid-piper`, so the usual Voice engine and Voice pickers choose them. They're used for replies read aloud,
   calls, reactions ("mm-hmm") and podcasts. If one fails, the phone's default voice says it instead.

@@ -155,7 +155,11 @@ class BridgeServer(
                     val (heard, speaking, problem) = watch.awaitSpeech(body.optLong("maxMs", 300), body.optBoolean("bargeIn", true))
                     ok(JSONObject().put("speech", heard).put("speaking", speaking).put("level", watch.level()).apply { if (problem != null) put("error", problem) })
                 }
-                "/voice/lend-mic" -> { watch.lend(body.optLong("ms", 0).coerceIn(0, 300_000)); ok() }
+                "/voice/lend-mic" -> { watch.lend(body.optLong("ms", 0).coerceIn(0, 3_600_000)); ok() }
+                // For the moving orb: how loud you are, and whether DanDroid is talking.
+                "/voice/level" -> ok(JSONObject().put("level", watch.level()).put("speaking", voice.isSpeaking() || player.isAudible()))
+                "/voice/listen-done" -> { localVoice.stopListening(); ok() }
+                "/voice/warm-ears" -> { Thread { localVoice.warmEars() }.start(); ok() }
                 "/voice/watch-stop" -> { watch.stop(); ok() }
                 "/voice/call-mode" -> { voice.setCallMode(body.optBoolean("on")); if (!body.optBoolean("on")) watch.stop(); ok() }
                 "/voice/synthesize" -> {
@@ -195,7 +199,9 @@ class BridgeServer(
                 "/voice/listen-local" -> {
                     // On-device only, fed from the call microphone with a short pre-roll (your first word is kept).
                     SpeechHints.setWords(body.optJSONArray("words"))
-                    val pfd = watch.openFeed(body.optInt("prerollMs", 500)) ?: return err(Response.Status.INTERNAL_ERROR, "The microphone couldn't be opened.")
+                    // Dictation has no call going on: the plain microphone, and nothing from before you tapped.
+                    if (body.optBoolean("dictate")) { watch.stop(); watch.plain = true }
+                    val pfd = watch.openFeed(body.optInt("prerollMs", 500)) ?: return ok(JSONObject().put("text", "").put("error", watch.problem() ?: "The microphone couldn't be opened.").put("blocked", true))
                     try {
                         // While you talk at length: a soft "mm-hmm" about 8 s in, then at most every 15 s.
                         val nod = body.optBoolean("backchannel")
@@ -208,6 +214,8 @@ class BridgeServer(
                             val (t, e, c) = localVoice.listenFeed(pfd, body.optLong("timeoutSec", 30), body.optLong("silenceMs", 700))
                             return if (t != null) ok(JSONObject().put("text", t).put("by", "local").put("code", c))
                             else if (c == android.speech.SpeechRecognizer.ERROR_NO_MATCH || c == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ok(JSONObject().put("text", "").put("missed", c == android.speech.SpeechRecognizer.ERROR_NO_MATCH).put("code", c))
+                            // The microphone itself gave out: say why, and that no other recognizer would do better.
+                            else if (c == android.speech.SpeechRecognizer.ERROR_AUDIO && watch.problem() != null) ok(JSONObject().put("text", "").put("error", watch.problem()).put("blocked", true))
                             else ok(JSONObject().put("text", "").put("error", e ?: "No speech").put("code", c))
                         }
                         val (text, error, code) = voice.listenOnDevice(pfd, body.optLong("silenceMs", 700), body.optLong("timeoutSec", 30)) { _ ->
@@ -223,18 +231,24 @@ class BridgeServer(
                         // "missed" = it heard sound but no words (not just silence), so the call can ask you to say it again.
                         if (text != null) ok(JSONObject().put("text", text).put("missed", text.isBlank() && code != android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT).put("code", code).put("nods", nods).also { voice.lastGuesses.addTo(it) })
                         else ok(JSONObject().put("text", "").put("error", error ?: "No speech").put("code", code).put("nods", nods))
-                    } finally { watch.closeFeeds(); runCatching { pfd.close() } }
+                    } finally {
+                        watch.closeFeed(pfd)
+                        runCatching { pfd.close() }
+                        if (body.optBoolean("dictate")) { watch.stop(); watch.plain = false }
+                    }
                 }
                 "/voice/hold-listen" -> {
                     // On hold: only the held bot's name is let through. Everything else said here stays on the phone
                     // and is dropped (on-device recognition only; never a transcript, never sent anywhere).
-                    if (!voice.onDeviceAvailable()) return err(Response.Status.CONFLICT, "On-device speech recognition isn't available, so I can't listen for my name privately.")
+                    val own = localVoice.listenReady()
+                    if (!own && !voice.onDeviceAvailable()) return err(Response.Status.CONFLICT, "On-device speech recognition isn't available, so I can't listen for my name privately.")
                     val name = body.optString("name").trim().lowercase()
                     val until = System.currentTimeMillis() + body.optLong("timeoutSec", 25) * 1000
                     var heard = ""
                     while (heard.isEmpty() && System.currentTimeMillis() < until && name.isNotEmpty()) {
                         val pfd = watch.openFeed(300) ?: break
-                        val (text, _, _) = try { voice.listenOnDevice(pfd, 600, maxOf(1, (until - System.currentTimeMillis()) / 1000)) } finally { watch.closeFeeds(); runCatching { pfd.close() } }
+                        val left = maxOf(1, (until - System.currentTimeMillis()) / 1000)
+                        val (text, _, _) = try { if (own) localVoice.listenFeed(pfd, left, 700) else voice.listenOnDevice(pfd, 600, left) } finally { watch.closeFeed(pfd); runCatching { pfd.close() } }
                         val t = text.orEmpty()
                         if (Regex("(^|\\W)${Regex.escape(name)}(\\W|$)", RegexOption.IGNORE_CASE).containsMatchIn(t)) heard = t
                     }

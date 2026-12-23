@@ -1952,7 +1952,7 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
       </div>
     );
   };
-  const listening = s.voice?.listenEngine === "local";
+  const listening = st.listenEngine === "local";
   return (
     <div class="section">
       <h2>On-phone voice</h2>

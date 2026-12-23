@@ -1,4 +1,5 @@
-import { micLent, micLentSince } from "./mic.ts";
+import { lendMic, micBack, micLent, micLentSince } from "./mic.ts";
+import { ownEars } from "./local-voice.ts";
 import { enqueueSpeech } from "./speech-queue.ts";
 import { hints, understand } from "./dictation/words.ts";
 import { bridge } from "./bridge.ts";
@@ -143,6 +144,12 @@ export interface Live {
   player: boolean;
   /** The phone can recognise speech on the device (pre-roll, private hold listening). */
   local: boolean;
+  /** DanDroid hears by itself (its own microphone and recognizer), so a call needs none of the phone's speech service. */
+  ears: boolean;
+  /** You muted yourself. */
+  muted: boolean;
+  /** The phone gives no sound from the microphone at all. */
+  blocked: boolean;
   /** Don't start playing a reply before this (the beat after you finish). */
   beatUntil: number;
   /** Woken by name alone: the next thing said may be "continue". */
@@ -173,7 +180,7 @@ export const anyLiveCall = () => live.size > 0;
 export const inCall = () => [...live.values()].some((l) => l.active);
 export const liveCall = (callId: string) => {
   const l = live.get(callId);
-  return l ? { callId, phase: l.phase, lines: l.lines.slice(-12), note: l.note, active: l.active, interruptions: l.interruptions, onHold: l.phase === "on-hold", canResumeByVoice: l.local, firstAudioMs: l.firstAudioMs.slice(-5), interruptMs: l.interruptMs.slice(-5), working: l.background.filter((t) => !t.done).length, canTypeReply: l.textReply, listenLog: l.listenLog.slice(-8) } : null;
+  return l ? { callId, phase: l.phase, lines: l.lines.slice(-12), note: l.note, active: l.active, interruptions: l.interruptions, onHold: l.phase === "on-hold", canResumeByVoice: l.local, firstAudioMs: l.firstAudioMs.slice(-5), interruptMs: l.interruptMs.slice(-5), working: l.background.filter((t) => !t.done).length, canTypeReply: l.textReply, listenLog: l.listenLog.slice(-8), muted: l.muted, blocked: l.blocked } : null;
 };
 
 const changed = (l: Live) => emit("call.live", { callId: l.callId, phase: l.phase });
@@ -190,12 +197,23 @@ export function runCall(callId: string) {
   if (existing?.active) return existing;
   const c = getCall(callId);
   if (!c || c.state !== "active") throw new Error("This call isn't active.");
-  const l: Live = { callId, phase: "connecting", lines: [], note: "", active: true, interruptions: 0, turn: null, holds: new Map(), player: false, local: false, beatUntil: 0, woke: null, resumeAsked: false, firstAudioMs: [], interruptMs: [], background: [], botId: c.botId, textReply: false, listenFailures: 0, listenLog: [] };
+  const l: Live = { callId, phase: "connecting", lines: [], note: "", active: true, interruptions: 0, turn: null, holds: new Map(), player: false, local: false, ears: false, muted: false, blocked: false, beatUntil: 0, woke: null, resumeAsked: false, firstAudioMs: [], interruptMs: [], background: [], botId: c.botId, textReply: false, listenFailures: 0, listenLog: [] };
   live.set(callId, l);
   void conversation(l, c.botId, c.direction === "incoming" ? c.openingLine || c.reason : "")
     .catch((e) => (l.note = (e as Error).message))
     .finally(() => finish(l));
   return liveCall(callId)!;
+}
+
+/** Mute: the call goes on, but DanDroid lets go of the microphone until you unmute. */
+export async function setMuted(callId: string, on: boolean) {
+  const l = live.get(callId);
+  if (!l?.active) return liveCall(callId);
+  l.muted = on;
+  changed(l);
+  if (on) await lendMic(3_600_000);
+  else await micBack();
+  return liveCall(callId);
 }
 
 /** You hang up. */
@@ -237,6 +255,7 @@ async function finish(l: Live) {
   // The call's timing goes into the voice checks (first audio, interruptions).
   if (l.firstAudioMs.length || l.interruptMs.length || l.listenLog.some((a) => a.status === "failed")) void import("./voice-check.ts").then((vc) => vc.recordCall(l.firstAudioMs, l.interruptMs, l.listenLog)).catch(() => {});
   l.active = false;
+  if (l.muted) await micBack();
   cancelTurn(l);
   for (const h of l.holds.values()) if (h.turn) dropTurn(h.turn);
   l.holds.clear();
@@ -375,7 +394,7 @@ async function waitWhileBusy(l: Live): Promise<"speech" | "idle"> {
     if (st.speech && (bargeIn || (!busy && !st.speaking))) return "speech";
     if (st.error) {
       // No interrupting without the microphone: just wait for Maus to finish.
-      if (errors++ === 0) l.note = st.error;
+      if (errors++ === 0 && !l.ears) l.note = st.error; // (with its own ears, listening says so itself)
       const s = await bridge<{ speaking?: boolean }>("/voice/state", {}).catch(() => ({ speaking: false }));
       if (!busy && !s.speaking) return "idle";
       await sleep(200);
@@ -558,13 +577,13 @@ export function sentenceStart(phrases: { seq: number; text: string }[], seq: num
   return phrases[i].seq;
 }
 
-type Heard = { text?: string; guesses?: string[]; scores?: number[]; missed?: boolean; error?: string; nods?: number; code?: number; message?: string };
+type Heard = { blocked?: boolean; text?: string; guesses?: string[]; scores?: number[]; missed?: boolean; error?: string; nods?: number; code?: number; message?: string };
 /**
  * One listen: after an interruption, on-device with a pre-roll so the first word is kept. A recoverable
  * failure (codes 8, 11, 13 or a timeout) is retried twice with a short wait, then the phone's other
  * speech option is tried; `message` is set only when all of that failed.
  */
-export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listenLog" | "active" | "lastHeard">>, opts: { preroll?: number; silenceMs?: number; timeoutSec?: number; /** One try with the first option only. */ once?: boolean } = {}): Promise<Heard> {
+export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listenLog" | "active" | "lastHeard" | "ears">>, opts: { preroll?: number; silenceMs?: number; timeoutSec?: number; /** One try with the first option only. */ once?: boolean } = {}): Promise<Heard> {
   const silenceMs = opts.silenceMs ?? silenceFor(speechPrefs().beat);
   const timeoutSec = opts.timeoutSec ?? 30;
   const wait = (timeoutSec + 10) * 1000;
@@ -574,7 +593,7 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
   // fed from the call's open microphone, pre-roll included: switching to a second microphone after your voice was
   // detected used to cut off the start of every sentence, which garbled what was heard. (An app too old for this
   // ignores `engine` and uses the phone's on-device recognizer from the same microphone, which also keeps the start.)
-  if (settings().voice.listenEngine === "local" && l.local) {
+  if ((l.ears || settings().voice.listenEngine === "local") && l.local) {
     options.push({
       name: "DanDroid on-phone recognizer",
       run: () => bridge<Heard>("/voice/listen-local", { engine: "moonshine", prerollMs: Math.max(opts.preroll || 0, 500), silenceMs, timeoutSec, words }, wait).catch((e) => ({ error: (e as Error).message }) as Heard),
@@ -727,6 +746,9 @@ async function resume(l: Live, hold: Hold, action: "wake" | "continue" | "ask", 
 /** Quiet this long on a call: let the recognizer check for itself. */
 const CHECK_AFTER_MS = Number(process.env.MAUSDROID_CALL_CHECK_MS) || 6000; // (tests shorten it)
 
+/** With its own ears a call just waits quietly, and ends after this long without a word. */
+const EARS_QUIET_MS = Number(process.env.MAUSDROID_CALL_QUIET_MS) || 5 * 60_000;
+
 async function conversation(l: Live, botId: string, reason: string) {
   const bot = getBot(botId);
   const botName = bot?.name ?? "Maus";
@@ -736,8 +758,14 @@ async function conversation(l: Live, botId: string, reason: string) {
   const prefs = speechPrefs();
   l.player = prefs.natural && Boolean(await bridge("/speech/state", {}).then(() => true).catch(() => false));
   l.local = l.player && Boolean(await bridge<{ onDevice?: boolean }>("/voice/local-available", {}).then((r) => r.onDevice).catch(() => false));
+  l.ears = l.player && (await ownEars().catch(() => false));
+  if (l.ears) {
+    l.local = true;
+    void bridge("/voice/warm-ears", {}).catch(() => {});
+  }
   if (l.player) void bridge("/speech/warm", voiceParams()).catch(() => {});
-  await speakLine(l, reason ? `${shortGreeting(name)}, it's ${botName}. ${reason}` : greeting(name), true);
+  // You started it, so you go first: no greeting to sit through. (Calls from the bot still say why they rang.)
+  if (!l.ears || reason) await speakLine(l, reason ? `${shortGreeting(name)}, it's ${botName}. ${reason}` : greeting(name), true);
   // Ending for quiet is timed, not counted: the phone's recognizer gives up after a few seconds of
   // silence, and those quick give-ups aren't you going away. "Still there?" after 45 s of real quiet,
   // goodbye 30 s after that — and talking over the goodbye keeps the call going.
@@ -750,8 +778,8 @@ async function conversation(l: Live, botId: string, reason: string) {
   let failures = 0;
   while (l.active) {
     const waitStart = Date.now();
-    if (micLent()) {
-      await sleep(200); // you're dictating something else: the call waits
+    if (micLent() || l.muted) {
+      await sleep(200); // you're dictating something else, or muted: the call waits
       quietSince = Date.now();
       continue;
     }
@@ -792,7 +820,19 @@ async function conversation(l: Live, botId: string, reason: string) {
     setPhase(l, "listening");
     let heardVoice = w === "speech";
     let r: Heard;
-    if (w === "idle" && l.local) {
+    if (l.ears) {
+      // Its own voice detector listens all the time, however softly you talk: nothing to wait for first. Short goes, so
+      // a job that finishes in the background can speak up. After a cut-in, a few seconds decide if it was really you.
+      r = await listen(l, { preroll: w === "speech" ? 1000 : 300, timeoutSec: w === "speech" ? 3 : 8 });
+      l.blocked = Boolean(r.blocked);
+      if (l.blocked && l.active && !micLentSince(waitStart)) {
+        l.note = r.error ?? "";
+        changed(l);
+        await sleep(1500); // the screen says what to do; it picks up by itself once there's sound
+        if (Date.now() - quietSince > EARS_QUIET_MS) break;
+        continue;
+      }
+    } else if (w === "idle" && l.local) {
       // Wait for your voice first (the microphone is already open), then start the recognizer with
       // a long pre-roll — so it never times out on silence, and the start of your question is kept.
       const limit = (askedThere ? byeAfter : askAfter) - (Date.now() - quietSince);
@@ -833,6 +873,16 @@ async function conversation(l: Live, botId: string, reason: string) {
     l.listenFailures = 0;
     failures = 0;
     let text = (r.text ?? "").trim();
+    if (!text && l.ears) {
+      // A cough or a door, not you: pick the reply up again where it stopped.
+      if (interrupted && !interrupted.cancelled) {
+        // Nothing was cut off when it had just finished what it had to say: then there's nothing to repeat.
+        const from = stoppedAt ? sentenceStart(interrupted.phrases, stoppedAt.seq) : interrupted.spoke ? Infinity : 0;
+        if (from < Infinity || !interrupted.done) await resume(l, { botId, name: botName, turn: interrupted, resumeSeq: from }, "continue");
+        else cancelTurn(l);
+      } else if (Date.now() - quietSince > EARS_QUIET_MS) break; // nobody there: ends without a fuss
+      continue;
+    }
     if (!text) {
       if (interrupted) cancelTurn(l);
       // You spoke but it couldn't make out the words: ask again (at most every 20 s) instead of counting it as quiet.

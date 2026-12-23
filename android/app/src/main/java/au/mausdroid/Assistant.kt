@@ -347,6 +347,18 @@ class AssistPanel(private val ctx: Context, private val close: () -> Unit) {
         mic.text = "🎤  Listening…"
         // The answer is read out by the engine, not this panel: stop it first, or the microphone hears it instead of you.
         Thread {
+            // DanDroid's own listener first (no beeps, nothing sent anywhere). Without it: the phone's speech service.
+            val own = runCatching { engine("/api/voice/listen", JSONObject().put("ownOnly", true), 200_000) }.getOrNull()
+            if (own != null && !own.optBoolean("unavailable")) {
+                val said = own.optString("text").trim()
+                ui {
+                    if (!active) return@ui
+                    mic.text = "🎤  Talk"
+                    if (said.isEmpty()) statusLine.text = own.optString("error").ifBlank { "I didn't hear anything. Tap Talk to try again." }
+                    else { heard.text = "“$said”"; ask(said) }
+                }
+                return@Thread
+            }
             runCatching { engine("/api/voice/hush", JSONObject().put("micMs", 20_000), 700) }
             ui { if (active) startListening() }
         }.start()

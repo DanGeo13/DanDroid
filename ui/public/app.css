@@ -207,17 +207,42 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .loc-banner { position: fixed; top: calc(var(--safe-top) + .4rem); left: 50%; transform: translateX(-50%); z-index: 60; background: #0b0b0b; color: #ffcc00; padding: .45rem .9rem; border-radius: var(--radius); font-size: .82rem; box-shadow: 0 0 0 2px #ffcc00; max-width: 92%; text-align: center; }
 .loc-banner.active { animation: pulse 1.4s infinite; }
 .loc-banner.done { background: #0b0b0b; color: #fff; }
-.call { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: calc(2rem + var(--safe-top)) 1.2rem calc(2rem + var(--safe-bottom)); background: var(--bg); min-height: 100%; }
-.call-top { text-align: center; }
-.call-top h2 { margin: .8rem 0 .2rem; font-size: 1.6rem; }
-.call-avatar { width: 7rem; height: 7rem; border-radius: var(--radius); display: grid; place-items: center; font-size: 3.5rem; background: var(--picto-bg); color: var(--picto-fg); margin: 0 auto; }
-.call-avatar.listening { box-shadow: 0 0 0 .5rem color-mix(in srgb, var(--ok) 40%, transparent); animation: pulse 1.2s infinite; }
-.call-avatar.speaking { box-shadow: 0 0 0 .5rem var(--sign); }
-.call-avatar.thinking { opacity: .7; animation: pulse 1.6s infinite; }
-.call-lines { width: 100%; max-width: 32rem; font-size: .95rem; }
-.call-lines p { background: var(--panel); padding: .5rem .8rem; border-radius: var(--radius); margin: .35rem 0; }
-.call-lines p.mine { background: var(--accent-soft); }
-.call-btn { width: 100%; max-width: 20rem; padding: 1rem; font-size: 1.1rem; }
+/* Voice mode: one shape that moves with your voice (--v, 0 to 1), and three buttons. */
+.voice { flex: 1; min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 1rem; padding: calc(1.6rem + var(--safe-top)) 1.4rem calc(1.8rem + var(--safe-bottom)); background: var(--bg); }
+.voice-name { min-height: 1.5rem; color: var(--muted); font-weight: 500; }
+.voice-mid { flex: 1; width: 100%; max-width: 30rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.6rem; text-align: center; }
+.orb { --v: 0; position: relative; width: min(62vw, 15rem); aspect-ratio: 1; border-radius: 50%; flex: none; overflow: hidden; background: #ffcc00; transform: scale(calc(.86 + var(--v) * .3)); box-shadow: 0 0 calc(1.5rem + var(--v) * 4rem) color-mix(in srgb, #ffcc00 calc(25% + var(--v) * 45%), transparent); transition: opacity .4s, filter .4s; }
+.orb::before, .orb::after { content: ""; position: absolute; inset: -30%; border-radius: 42% 58% 55% 45%; filter: blur(1.4rem); animation: orb-turn 9s linear infinite; }
+.orb::before { background: radial-gradient(circle at 32% 34%, #fff7cf 0 22%, transparent 52%); }
+.orb::after { background: radial-gradient(circle at 68% 70%, #ff8a00 0 20%, transparent 50%); animation-duration: 13s; animation-direction: reverse; }
+.orb.speaking { animation: orb-talk 1.5s ease-in-out infinite; }
+.orb.speaking::before, .orb.speaking::after { animation-duration: 3.2s; }
+.orb.thinking { animation: orb-think 1.9s ease-in-out infinite; }
+.orb.connecting { opacity: .45; animation: orb-think 1.6s ease-in-out infinite; }
+.orb.muted, .orb.on-hold, .orb.stuck { filter: grayscale(1); opacity: .5; }
+.orb.stuck { width: 7rem; }
+@keyframes orb-turn { to { transform: rotate(1turn); } }
+@keyframes orb-talk { 0%, 100% { transform: scale(.9); } 30% { transform: scale(1.03); } 55% { transform: scale(.95); } 78% { transform: scale(1.06); } }
+@keyframes orb-think { 50% { transform: scale(.76); } }
+.voice-hint { margin: 0; color: var(--muted); }
+.voice-lines { width: 100%; max-height: 32vh; overflow: auto; }
+.voice-lines p { margin: .5rem 0; font-size: 1.05rem; line-height: 1.45; }
+.voice-lines p.mine { color: var(--muted); }
+.voice-problem, .voice-setup { width: 100%; }
+.voice-problem p, .voice-setup p { margin: .5rem 0 1rem; line-height: 1.45; }
+.voice-problem .inline { margin-top: .9rem; gap: .5rem; }
+.voice-problem input { flex: 1; min-width: 0; }
+.voice-setup h2 { margin: 0; font-size: 1.6rem; }
+.voice-setup progress { width: 100%; accent-color: var(--accent); }
+.voice-fail { color: var(--danger); }
+.voice-skip { display: block; margin: 1.2rem auto 0; min-height: 2.75rem; background: none; border: 0; color: var(--muted); text-decoration: underline; font: inherit; }
+.voice-bar { display: flex; gap: 1.6rem; }
+.voice-btn { width: 4rem; height: 4rem; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--panel2); color: var(--text); }
+.voice-btn svg { width: 1.7rem; height: 1.7rem; }
+.voice-btn.on { background: var(--text); color: var(--bg); }
+.voice-btn.end { background: var(--danger); color: #fff; }
+:root[data-theme="dark"] .voice-btn.end { color: #0b0b0b; }
+@media (prefers-reduced-motion: reduce) { .orb, .orb::before, .orb::after { animation: none !important; } }
 .improve-card { box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent); }
 .improve-card p { margin: .3rem 0; font-size: .9rem; }
 .improve-card details pre { margin: .2rem 0; }
@@ -343,8 +368,8 @@ h1, h2, h3, .topbar h1 { text-wrap: balance; letter-spacing: -.01em; }
 :root[data-theme="dark"] .reply-head .svc { background: #000; box-shadow: 0 0 0 1px var(--rule-strong); }
 
 /* Sign squares: drawn pictograms large enough that the hand shows. */
-.avatar svg, .call-avatar svg { width: 64%; height: 64%; }
-.avatar .picto, .call-avatar .picto { stroke-width: 2.3; }
+.avatar svg { width: 64%; height: 64%; }
+.avatar .picto { stroke-width: 2.3; }
 .share-menu .avatar { display: inline-grid; vertical-align: middle; margin-right: .3rem; }
 
 /* The black sign bar: Chat · For you · Yours from nav/registry.ts. Active item in signal yellow. */

@@ -101,7 +101,7 @@ import { pendingItems, resolveItem } from "./workflow/approvalQueue.ts";
 import { llmStats } from "./workflow/llm.ts";
 import { setPronunciations } from "./speech-style.ts";
 import { PACE_VARIETIES } from "./pace.ts";
-import { lendMic, micBack } from "./mic.ts";
+import { lendMic, micBack, pauseCallsFor } from "./mic.ts";
 import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
 import { saveToDownloads } from "./downloads.ts";
@@ -688,12 +688,49 @@ route("POST", "/api/voice/hush", async (req) => {
 });
 route("POST", "/api/voice/mic-back", async () => (await micBack(), json({ ok: true })));
 route("POST", "/api/voice/listen", async (req) => {
-  await Promise.all([voice.hush(), lendMic(200_000)]);
+  const words = dictation.hints();
+  const own = await localVoice.ownEars();
+  if (!own && req.body?.ownOnly) return json({ unavailable: true });
+  const options: { name: string; run: () => Promise<any> }[] = [];
+  // DanDroid's own microphone and recognizer: no pop-up, no beeps. It stops when you tap again, or after a real pause.
+  if (own)
+    options.push({
+      name: "DanDroid on-phone recognizer",
+      run: () => bridge("/voice/listen-local", { engine: "moonshine", dictate: true, prerollMs: 0, silenceMs: 2200, timeoutSec: 12, words }, 240_000).catch((e) => ({ text: "", error: errorText(e) })),
+    });
   // Busy / disconnected / timed-out listens are retried twice; if it still fails, one plain message.
-  const run = () => bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "", listenEngine: settings().voice.listenEngine ?? "phone", words: dictation.hints() }, 60_000).catch((e) => ({ text: "", error: errorText(e) }));
-  const res = await (await import("./listen-retry.ts")).listenWithRetry([{ name: "phone speech service", run }]).finally(() => void micBack());
+  if (!req.body?.ownOnly)
+    options.push({
+      name: "phone speech service",
+      run: async () => (await lendMic(200_000), bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "", listenEngine: settings().voice.listenEngine ?? "phone", words }, 60_000).catch((e) => ({ text: "", error: errorText(e) }))),
+    });
+  pauseCallsFor(240_000);
+  await voice.hush();
+  const res = await (await import("./listen-retry.ts")).listenWithRetry(options).finally(() => void micBack());
   const reply = res.reply as typeof res.reply & dictation.HeardWords;
   return json({ ...reply, ...(reply.text ? { text: dictation.understand(reply) } : {}), ...(res.message ? { error: res.message } : {}) });
+});
+/** You tapped the mic again: use what was said so far. */
+/** Yes to DanDroid's own listener: use it, and fetch it if it isn't here yet. */
+route("POST", "/api/voice/ears", async () => {
+  localVoice.setListen("local");
+  if (!(await localVoice.ownEars())) await localVoice.download("listen");
+  return json({ ok: true });
+});
+route("POST", "/api/voice/listen-done", async () => json(await bridge("/voice/listen-done", {}).catch(() => ({}))));
+route("GET", "/api/voice/level", async () => json(await bridge("/voice/level", {}, 1000).catch(() => ({ level: -90, speaking: false }))));
+/** Can DanDroid hear by itself, and if not, could it (a one-time download)? */
+route("GET", "/api/voice/ears", async () => {
+  const st = await localVoice.status();
+  const parts = st.models.filter((m) => m.id === "moonshine-tiny-en" || m.id === "silero-vad");
+  const wanted = parts.filter((m) => !m.installed);
+  const ready = await localVoice.ownEars();
+  const downloading = Boolean(st.download && parts.some((m) => m.id === st.download!.id));
+  return json({
+    ready, canGet: !ready && st.available && st.library, // (also when the phone's listener was chosen once: then it only needs switching on)
+    bytes: wanted.reduce((n, m) => n + m.bytes, 0), downloading,
+    progress: downloading && st.download!.total > 0 ? st.download!.done / st.download!.total : null, error: wanted.find((m) => m.error)?.error ?? null,
+  });
 });
 // Dictation: "Words I use", and turning what the phone heard into what was meant (plain code, no AI).
 route("GET", "/api/dictation/words", () => json({ words: dictation.listWords(), hints: dictation.hints(), suggestions: dictation.suggestions(), max: dictation.MAX_WORDS }));
@@ -1114,6 +1151,7 @@ route("POST", "/api/calls/:id/turn", async (req, [id]) => {
 });
 route("POST", "/api/calls/:id/end", async (_r, [id]) => (await callSession.hangUp(id), json(calls.getCall(id) ?? {})));
 route("POST", "/api/calls/:id/typed", (req, [id]) => json(badRequest(() => callSession.typedReply(id, String(req.body?.text ?? "")))));
+route("POST", "/api/calls/:id/mute", async (req, [id]) => json((await callSession.setMuted(id, Boolean(req.body?.on))) ?? {}));
 route("POST", "/api/calls/:id/resume", (_r, [id]) => json(callSession.resumeHold(id) ?? {}));
 route("POST", "/api/calls/:id/run", (_r, [id]) => json(badRequest(() => callSession.runCall(id))));
 route("GET", "/api/calls/:id/live", (_r, [id]) => json(callSession.liveCall(id) ?? { callId: id, phase: "ended", lines: [], note: "", active: false }));

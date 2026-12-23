@@ -10,6 +10,8 @@ export interface ListenReply {
   error?: string;
   code?: number;
   nods?: number;
+  /** The microphone itself gives no sound: another recognizer would hear nothing either. */
+  blocked?: boolean;
 }
 
 /** What happened on one try — status only, never the words that were spoken. */
@@ -115,6 +117,10 @@ export async function listenWithRetry(
         return { reply: r, attempts };
       }
       last = r;
+      if (r.blocked) {
+        attempts.push({ option: opt.name, status: "failed" });
+        return { reply: r, attempts, message: r.error };
+      }
       const more = isRecoverable(r) && n < max;
       attempts.push({ option: opt.name, status: more ? "retry" : "failed", code: listenCode(r), kind: isTimeout(r) && listenCode(r) === undefined ? "timeout" : undefined });
       if (!more) break; // not worth another try here: on to the next option
