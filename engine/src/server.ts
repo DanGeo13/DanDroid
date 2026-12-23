@@ -100,6 +100,8 @@ import { describeWorkflow } from "./workflow/workflowEditor.ts";
 import { pendingItems, resolveItem } from "./workflow/approvalQueue.ts";
 import { llmStats } from "./workflow/llm.ts";
 import { setPronunciations } from "./speech-style.ts";
+import { PACE_VARIETIES } from "./pace.ts";
+import { lendMic, micBack } from "./mic.ts";
 import { stripCues } from "./speech-style.ts";
 import * as podcast from "./podcast-session.ts";
 import { saveToDownloads } from "./downloads.ts";
@@ -671,6 +673,7 @@ route("PUT", "/api/settings/voice", (req) => {
       if (["quick", "normal", "relaxed"].includes(b.speech.beat)) cur.beat = b.speech.beat;
       if (["brief", "adaptive", "detailed"].includes(b.speech.responseLength)) cur.responseLength = b.speech.responseLength;
       if (["subtle", "balanced", "expressive"].includes(b.speech.expressiveness)) cur.expressiveness = b.speech.expressiveness;
+      if ((PACE_VARIETIES as readonly unknown[]).includes(b.speech.paceVariety)) cur.paceVariety = b.speech.paceVariety;
       st.voice.speech = cur;
     }
   });
@@ -678,10 +681,17 @@ route("PUT", "/api/settings/voice", (req) => {
   emit("settings.changed");
   return json(publicSettings());
 });
+// About to talk outside a call: DanDroid goes quiet and lets go of the microphone for whoever is listening.
+route("POST", "/api/voice/hush", async (req) => {
+  const [ok] = await Promise.all([voice.hush(), lendMic(Math.min(60_000, Math.max(1000, Number(req.body?.micMs) || 45_000)))]);
+  return json({ ok });
+});
+route("POST", "/api/voice/mic-back", async () => (await micBack(), json({ ok: true })));
 route("POST", "/api/voice/listen", async (req) => {
+  await Promise.all([voice.hush(), lendMic(200_000)]);
   // Busy / disconnected / timed-out listens are retried twice; if it still fails, one plain message.
   const run = () => bridge("/voice/listen", { soft: Boolean(req.body?.soft), service: settings().voice.recognizer ?? "", listenEngine: settings().voice.listenEngine ?? "phone", words: dictation.hints() }, 60_000).catch((e) => ({ text: "", error: errorText(e) }));
-  const res = await (await import("./listen-retry.ts")).listenWithRetry([{ name: "phone speech service", run }]);
+  const res = await (await import("./listen-retry.ts")).listenWithRetry([{ name: "phone speech service", run }]).finally(() => void micBack());
   const reply = res.reply as typeof res.reply & dictation.HeardWords;
   return json({ ...reply, ...(reply.text ? { text: dictation.understand(reply) } : {}), ...(res.message ? { error: res.message } : {}) });
 });

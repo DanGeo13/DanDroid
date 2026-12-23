@@ -3,7 +3,27 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Waiting for Dan to merge: a warmer voice, a calmer pace, and prices said properly
+## Waiting for Dan to merge: a pace that moves, and being heard
+
+Engine 0.18.11, app 0.19.13. Dan asked for it on 23 Dec 2026. The voice itself is unchanged.
+
+- **Pace:** it speeds up and slows down inside each sentence, differently every time ([voice/warm-voice.md](voice/warm-voice.md)).
+  New setting **Changes of pace**: Even, Natural, Lively. The speed slider now moves in 5% steps.
+- **"It doesn't hear me at all":** Dan's words. **The cause isn't confirmed**, and Dan hasn't said on which screen. Found by
+  reading the code, and fixed:
+  - A call left on hold, or a podcast you stopped by talking, kept the microphone with no time limit. While DanDroid holds
+    it in phone-call mode, Android gives other listeners, such as Google's speech pop-up, only silence. DanDroid now lets go
+    whenever you tap the mic or Talk, and takes it back afterwards (`engine/src/mic.ts`). This fits hearing nothing best.
+  - Google's pop-up could close without a word. DanDroid now says "I didn't hear anything."
+  - The chat mic and the assistant's Talk button didn't stop a reply being read out, so the phone could hear that instead.
+  - On calls, a microphone that failed or gave only silence was never noticed, so the call sat there deaf. Now it's
+    opened again, and the phone's own speech service is used meanwhile.
+  - On calls, a soft voice might never count as "talking". The recognizer now checks for itself every 6 seconds.
+  - While a slow voice was still being made, you had to talk louder to be noticed. Now only while it can be heard.
+
+**Not verified:** none of this has been tried on a phone. Claude alone wrote it, and nobody else has reviewed it.
+
+## Released on 23 Dec 2026: a warmer voice, a calmer pace, and prices said properly
 
 Engine 0.18.10, app 0.19.12. Dan asked for it on 23 Dec 2026. Details: [voice/warm-voice.md](voice/warm-voice.md).
 

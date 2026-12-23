@@ -33,6 +33,20 @@ original: none copies a real person, including the actor in the film. Dan picked
 | Warm | 70% Heart, 30% Nicole | Relaxed and close |
 | Soft | 50% Heart, 50% Nicole | Quieter, breathier |
 
+### A pace that moves (engine 0.18.11, app 0.19.13)
+
+Dan asked for this on 23 Dec 2026: no single pace, with parts of a sentence faster than others, and not predictably.
+
+- The voice makes the whole sentence as before, so its sound and tune don't change and nothing is downloaded again.
+- `engine/src/pace.ts` then plans a speed for each word: bursts of one to five words, each at its own speed, partly by
+  chance and partly by what the words do. It's new every time. The app glides between those speeds (`applySonic`).
+- The speed in Settings stays the average. Prices, dates and times are never faster than it.
+- Settings → Voice & assistant → **Changes of pace**: Even, Natural (0.82 to 1.24 times) or Lively (0.74 to 1.38).
+- An older app ignores the plan and speaks at one steady speed. Podcasts don't use it yet.
+
+Tried on a desktop with the real voice files and three sentences: a speech recogniser heard every word and price correctly
+on Natural and Lively. Nobody has judged by ear yet how natural it sounds.
+
 ### Moods: said the way it's meant
 
 Each voice is two halves: how it sounds, and how it speaks. Keeping Bright's sound and swapping the other half gives the
