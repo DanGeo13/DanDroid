@@ -12,7 +12,11 @@ import { fakeModel } from "./_engine.mjs";
 process.env.MAUSDROID_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "md-repeat-"));
 const DAY = 86_400_000, MIN = 60_000;
 const RealDate = Date;
-let offset = 0;
+// The clock always starts at noon tomorrow. Started from the real time, the 60 days could end just before the 03:00 the
+// later tests use, so those jobs also ran by themselves (any test run between about 00:00 and 00:35 UTC failed).
+const noon = new RealDate();
+noon.setHours(36, 0, 0, 0);
+let offset = noon.getTime() - RealDate.now();
 globalThis.Date = class extends RealDate {
   constructor(...a) { super(...(a.length ? a : [RealDate.now() + offset])); }
   static now() { return RealDate.now() + offset; }

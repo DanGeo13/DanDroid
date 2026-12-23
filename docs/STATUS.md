@@ -3,7 +3,7 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Ready to merge: several requests at once, and spoken updates
+## Merged (#164): several requests at once, and spoken updates
 
 Engine 0.18.8, app 0.19.11. Dan asked for both on 23 Dec 2026. Details: [SIDE-BY-SIDE.md](SIDE-BY-SIDE.md).
 
@@ -17,6 +17,10 @@ Engine 0.18.8, app 0.19.11. Dan asked for both on 23 Dec 2026. Details: [SIDE-BY
 **Not verified:** nothing here has been tried on a phone. The new Android code (`PhoneAudio.kt`) couldn't be compiled
 here because the Maven download site was limiting this computer; the next release run compiles it. Claude alone wrote it,
 and nobody else has reviewed it.
+
+**Release:** the first try (23 Dec, 00:15 UTC) stopped safely in the tests. Three repeat-task tests failed only when
+started between about 00:00 and 00:35 UTC, because their pretend clock ended just before a 03:00 job. Tests only: they
+now start at a fixed time, and a quiet-hours test no longer fails at 23:59.
 
 **Known limit:** a voice call to a busy bot still waits for that bot's own current request.
 
