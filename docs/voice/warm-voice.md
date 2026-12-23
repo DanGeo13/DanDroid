@@ -41,11 +41,11 @@ Dan asked for this on 23 Dec 2026: no single pace, with parts of a sentence fast
 - `engine/src/pace.ts` then plans a speed for each word: bursts of one to five words, each at its own speed, partly by
   chance and partly by what the words do. It's new every time. The app glides between those speeds (`applySonic`).
 - The speed in Settings stays the average. Prices, dates and times are never faster than it.
-- Settings → Voice & assistant → **Changes of pace**: Even, Natural (0.82 to 1.24 times) or Lively (0.74 to 1.38).
+- Settings → Voice & assistant → **Changes of pace**: Even, Natural (0.82 to 1.24 times) or Lively (0.74 to 1.38). Dan heard samples of each and picked Lively, so it's the default.
 - An older app ignores the plan and speaks at one steady speed. Podcasts don't use it yet.
 
 Tried on a desktop with the real voice files and three sentences: a speech recogniser heard every word and price correctly
-on Natural and Lively. Nobody has judged by ear yet how natural it sounds.
+on Natural and Lively. Dan has heard the samples, but not yet on the phone.
 
 ### Moods: said the way it's meant
 

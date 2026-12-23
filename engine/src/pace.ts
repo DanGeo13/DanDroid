@@ -31,7 +31,7 @@ const lengthOf = (w: string) => (/\d/.test(w) ? w.replace(/\D/g, "").length * 1.
 const wobble = (rnd: () => number) => Math.sqrt(-2 * Math.log(1 - Math.min(0.9999, rnd()))) * Math.cos(2 * Math.PI * rnd());
 
 /** The plan for one phrase: a few points the app joins up smoothly. Empty = one steady speed. */
-export function paceCurve(text: string, variety: PaceVariety = "natural", rnd: () => number = Math.random): PacePoint[] {
+export function paceCurve(text: string, variety: PaceVariety = "lively", rnd: () => number = Math.random): PacePoint[] {
   if (variety === "even") return [];
   const o = SETTINGS[variety];
   const words = text.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).map((raw) => {

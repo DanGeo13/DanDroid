@@ -8,7 +8,7 @@ it describes.
 Engine 0.18.11, app 0.19.13. Dan asked for it on 23 Dec 2026. The voice itself is unchanged.
 
 - **Pace:** it speeds up and slows down inside each sentence, differently every time ([voice/warm-voice.md](voice/warm-voice.md)).
-  New setting **Changes of pace**: Even, Natural, Lively. The speed slider now moves in 5% steps.
+  New setting **Changes of pace**: Even, Natural, Lively (Dan's pick, and the default). The speed slider now moves in 5% steps.
 - **"It doesn't hear me at all":** Dan's words. **The cause isn't confirmed**, and Dan hasn't said on which screen. Found by
   reading the code, and fixed:
   - A call left on hold, or a podcast you stopped by talking, kept the microphone with no time limit. While DanDroid holds

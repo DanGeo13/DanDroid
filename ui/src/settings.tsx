@@ -2106,7 +2106,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
                 ["lively", "Lively"],
               ] as const
             ).map(([k, label]) => (
-              <button class={(s.voice?.speech?.paceVariety ?? "natural") === k ? "on" : ""} aria-pressed={(s.voice?.speech?.paceVariety ?? "natural") === k} onClick={save({ speech: { paceVariety: k } })}>
+              <button class={(s.voice?.speech?.paceVariety ?? "lively") === k ? "on" : ""} aria-pressed={(s.voice?.speech?.paceVariety ?? "lively") === k} onClick={save({ speech: { paceVariety: k } })}>
                 {label}
               </button>
             ))}

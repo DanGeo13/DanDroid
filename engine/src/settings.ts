@@ -110,7 +110,7 @@ export interface SpeechPrefs {
   /** How much the pace moves inside a sentence (pace.ts). Even = one speed throughout. */
   paceVariety: "even" | "natural" | "lively";
 }
-export const SPEECH_DEFAULTS: SpeechPrefs = { natural: true, reactions: true, smartWaiting: true, beat: "normal", interruptByVoice: true, holdByVoice: true, delegate: true, humanStyle: true, naturalConversation: false, responseLength: "adaptive", expressiveness: "balanced", emotionalDelivery: true, naturalPauses: true, paceVariety: "natural" };
+export const SPEECH_DEFAULTS: SpeechPrefs = { natural: true, reactions: true, smartWaiting: true, beat: "normal", interruptByVoice: true, holdByVoice: true, delegate: true, humanStyle: true, naturalConversation: false, responseLength: "adaptive", expressiveness: "balanced", emotionalDelivery: true, naturalPauses: true, paceVariety: "lively" };
 export const speechPrefs = (): SpeechPrefs => ({ ...SPEECH_DEFAULTS, ...(settings().voice.speech ?? {}) });
 
 const settingsFile = collection<Settings>("settings", {
