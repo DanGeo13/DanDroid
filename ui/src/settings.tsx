@@ -2032,6 +2032,7 @@ function VoiceTab({ bots }: { bots: Bot[] }) {
             ))}
           </div>
         </div>
+        <SpokenUpdates />
         <div class="field">
           <label>Speaking speed: {Math.round((s.voice?.rate ?? 1) * 100)}%</label>
           <input type="range" min="0.6" max="1.6" step="0.1" value={s.voice?.rate ?? 1} onChange={(e) => save({ rate: Number(val(e)) })()} />
@@ -2224,10 +2225,54 @@ const NEEDS_YOU = [
   { tab: "Phone", note: "Notifications, battery and autostart" },
 ];
 
+interface Spoken { on: boolean; supported: boolean; devices: { name: string; on: boolean; connected: boolean }[] }
+/** Updates said in your earbuds: on or off, which devices may speak, and a try-out. */
+function SpokenUpdates() {
+  const [d, setD] = useState<Spoken | null>(null);
+  const [trying, setTrying] = useState(false);
+  useEffect(() => void api<Spoken>("spoken-updates").then(setD).catch(() => {}), []);
+  if (!d) return null;
+  const save = (body: object) => void api<Spoken>("spoken-updates", { method: "PUT", body }).then(setD).catch((e) => toast(`⚠️ ${(e as Error).message}`));
+  const tryIt = async () => {
+    setTrying(true);
+    try {
+      const r = await api<{ spoke: boolean; why: string }>("spoken-updates/try", { body: {} });
+      if (!r.spoke) toast(r.why);
+    } catch (e) {
+      toast(`⚠️ ${(e as Error).message}`);
+    } finally {
+      setTrying(false);
+    }
+  };
+  return (
+    <div style={{ margin: "1rem 0" }}>
+      <label class="toggle">
+        <span>Tell me in my earbuds when something needs me</span>
+        <input type="checkbox" checked={d.on} onChange={(e) => save({ on: (e.target as HTMLInputElement).checked })} />
+      </label>
+      <p class="help">Approvals, questions, finished requests and reminders. Never on a call or in quiet hours.</p>
+      {d.on && !d.supported ? <p class="help">Install the newest DanDroid app to use this.</p> : null}
+      {d.on && d.devices.length ? (
+        <div>
+          <p class="help">Speak through:</p>
+          {d.devices.map((x) => (
+            <label class="toggle" key={x.name}>
+              <span style={{ overflowWrap: "anywhere", minWidth: 0 }}>{x.name}{x.connected ? " (connected)" : ""}</span>
+              <input type="checkbox" checked={x.on} onChange={(e) => save({ device: x.name, deviceOn: (e.target as HTMLInputElement).checked })} />
+            </label>
+          ))}
+        </div>
+      ) : null}
+      {d.on && d.supported ? <button class="btn secondary" disabled={trying} onClick={tryIt}>{trying ? "Speaking…" : "Try it"}</button> : null}
+    </div>
+  );
+}
+
 /** Short names for the overview (the full wording in self-settings.ts is written for the AI). */
 const SHORT: Record<string, string> = {
   quiet_hours: "Quiet hours", notify_updates: "Updates on the phone", read_replies: "Read replies aloud", speech_rate: "Speaking speed",
   natural_conversation: "Natural calls", reply_length: "Spoken reply length", checkin_minutes: "Check-ins", daily_action_limit: "Actions a day, at most",
+  spoken_updates: "Spoken updates", several_at_once: "Several requests at once",
   daily_ai_budget: "Daily AI budget", share_chats_across_bots: "Bots share chats",
 };
 const WORDS: Record<string, string> = { voice: "When you speak", always: "Always", never: "Never", auto: "Does it", ask: "Asks first", off: "Off", brief: "Brief", adaptive: "Fits what you said", detailed: "Detailed" };

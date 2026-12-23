@@ -23,6 +23,36 @@ export function Avatar({ bot, size = 3, live = false }: { bot: Pick<Bot, "name">
   );
 }
 
+/** Under one of your requests while others are being worked on too: what it's doing, and its own Stop. */
+function RunRow({ botId, m, task }: { botId: string; m: Msg; task?: Task }) {
+  const [stopping, setStopping] = useState(false);
+  if (m.run === "stopped") return <div class="run-row muted">Stopped</div>;
+  const step = task && [...task.steps].reverse().find((s) => !DONE.includes(s.status));
+  const words = m.run === "waiting" ? "Waiting its turn" : step?.summary ?? "Working on this";
+  const stop = async () => {
+    setStopping(true);
+    try {
+      await api(`bots/${botId}/messages/${m.id}/stop`, { body: {} });
+    } catch (e) {
+      setStopping(false);
+      toast(`⚠️ ${(e as Error).message}`);
+    }
+  };
+  return (
+    <div class="run-row">
+      {m.run === "working" && task?.steps.length ? (
+        <details>
+          <summary><span class="act-mark live" aria-hidden="true"><i /></span><span role="status">{words}</span></summary>
+          <LiveActivity task={task} />
+        </details>
+      ) : (
+        <span class="run-words" role="status">{words}</span>
+      )}
+      <button class="btn secondary small" disabled={stopping} onClick={stop} aria-label={`Stop: ${m.text.slice(0, 60)}`}>{stopping ? "Stopping…" : "Stop"}</button>
+    </div>
+  );
+}
+
 /** "I'll remember: …", with Undo. */
 function RememberedRow({ m }: { m: Msg }) {
   const [state, setState] = useState<"" | "busy" | "failed">("");
@@ -78,7 +108,7 @@ function dayLabel(iso: string) {
 
 const SUGGESTIONS = ["What can you do for me?", "Give me a morning briefing every weekday at 7am", "Summarise today's news in 5 points", "Find the best price for…"];
 
-export function CardView({ card, onDone, onError, showIcon = true }: { card: Card; onDone?: () => void; onError?: (error: unknown) => void; showIcon?: boolean }) {
+export function CardView({ card, onDone, onError, showIcon = true, about = false }: { card: Card; about?: boolean; onDone?: () => void; onError?: (error: unknown) => void; showIcon?: boolean }) {
   const [answer, setAnswer] = useState("");
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
@@ -101,6 +131,7 @@ export function CardView({ card, onDone, onError, showIcon = true }: { card: Car
     return (
       <div class="card">
         <h3>❓ {card.title}</h3>
+        {about && card.about ? <p class="help reply-to">About: {card.about}</p> : null}
         {card.options?.length ? (
           <div class="actions">
             {card.options.map((o) => (
@@ -121,6 +152,7 @@ export function CardView({ card, onDone, onError, showIcon = true }: { card: Car
   return (
     <div class="card">
       <h3>{showIcon ? "✋ " : ""}Needs your OK: {card.title}</h3>
+      {about && card.about ? <p class="help reply-to">About: {card.about}</p> : null}
       {card.detail ? <pre>{card.detail}</pre> : null}
       <div class="actions">
         <button class="btn small" disabled={sending} onClick={() => send({ allow: true })}>
@@ -305,7 +337,10 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
     setText(t);
   };
   // The task being worked on now, and finished tasks by the reply they produced.
-  const live = [...tasks].reverse().find((t) => !DONE.includes(t.status));
+  // Requests worked on next to it show their own progress under your message.
+  const beside = new Set(messages.filter((m) => m.run === "working").map((m) => m.id));
+  const live = [...tasks].reverse().find((t) => !DONE.includes(t.status) && !beside.has(t.requestId ?? ""));
+  const lastAsked = [...messages].reverse().find((m) => m.role === "user")?.id;
   const doneTasks = new Map(tasks.filter((t) => t.replyId && DONE.includes(t.status)).map((t) => [t.replyId!, t] as const));
   const spans = tasks.filter((t) => t.steps.length).map((t) => [t.at, t.endedAt ?? "\uffff"] as const);
   const covered = (at: string) => spans.some(([a, b]) => at >= a && at <= b);
@@ -326,7 +361,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
           <span class="sub">{busy ? "working…" : bot.model ? `${bot.providerId ?? "default AI"} · ${bot.model}` : bot.persona ? aboutBot(bot.persona, 60) : "bot"}</span>
         </h1>
         {busy ? (
-          <button class="icon-btn" aria-label="Stop" title="Stop" onClick={() => api(`bots/${bot.id}/stop`, { body: {} })}>
+          <button class="icon-btn" aria-label={beside.size ? "Stop everything" : "Stop"} title={beside.size ? "Stop everything" : "Stop"} onClick={() => api(`bots/${bot.id}/stop`, { body: {} })}>
             <IconStop />
           </button>
         ) : null}
@@ -391,6 +426,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
             sep,
             <div class={`msg ${m.role === "user" ? "mine" : ""}`} key={m.id}>
               <div class={`bubble ${m.status === "error" ? "error" : ""}`}>
+                {m.replyTo ? <div class="source reply-to">About: {m.replyTo.text}</div> : null}
                 {m.source && m.source !== "you" ? <div class="source">⏰ {m.source}</div> : null}
                 {m.attachments?.length ? (
                   <div class="files">
@@ -408,6 +444,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
                   </div>
                 ) : null}
               </div>
+              {m.role === "user" && m.run ? <RunRow botId={bot.id} m={m} task={tasks.find((t) => t.requestId === m.id && !DONE.includes(t.status))} /> : null}
               {m.role === "user" && m.noted && m.noted.status !== "dismissed" ? <NotedRow botId={bot.id} m={m} /> : null}
               {m.role === "assistant" && m.recipe && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
                 <summary style={{ minHeight: 48 }}>Answered without AI</summary>
@@ -428,8 +465,12 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
         })}
         {busy && !(messages[messages.length - 1]?.status === "streaming" && messages[messages.length - 1]?.text) ? (
           live?.steps.length ? (
-            <LiveActivity task={live} />
-          ) : (
+            <>
+              {/* You've asked something else since: say which request this is. */}
+              {live.requestId && beside.size && live.requestId !== lastAsked ? <div class="help reply-to">About: {live.title}</div> : null}
+              <LiveActivity task={live} />
+            </>
+          ) : beside.size ? null : (
             <div class="typing" role="status" aria-label="Working">
               <i />
               <i />
@@ -438,7 +479,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
           )
         ) : null}
         {cards.map((c) => (
-          <CardView card={c} key={c.id} onDone={refresh} />
+          <CardView card={c} key={c.id} onDone={refresh} about={beside.size > 0} />
         ))}
         </div>
         {away ? (

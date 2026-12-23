@@ -115,6 +115,12 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .msg.mine .bubble a { color: inherit; }
 .stamp { font-size: .68rem; color: var(--muted); margin: .15rem .5rem 0; }
 .noted { font-size: .78rem; margin: .3rem .5rem 0; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; justify-content: flex-end; }
+.run-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem .6rem; margin: .3rem .5rem 0; font-size: .85rem; }
+.run-row details { flex: 1 1 12rem; min-width: 0; }
+.run-row summary { display: flex; align-items: center; gap: .4rem; min-height: 3rem; cursor: pointer; overflow-wrap: anywhere; }
+.run-row .btn { min-height: 3rem; }
+.run-words { overflow-wrap: anywhere; }
+.reply-to { overflow-wrap: anywhere; font-weight: 600; }
 .source { font-size: .72rem; opacity: .8; margin-bottom: .15rem; }
 .note { align-self: center; color: var(--muted); font-size: .78rem; }
 .note.remembered { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: center; max-width: 86%; font-size: .9rem; overflow-wrap: anywhere; }

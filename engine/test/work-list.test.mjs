@@ -65,7 +65,8 @@ test("work list: separate tasks, stop one, duplicates, needs-you, restart", { ti
     // The stopped task only ever appears marked as cancelled, and never ran.
     for (const r of model.seen) {
       const s = JSON.stringify(r.messages);
-      if (/TASK-B/.test(s)) assert.match(s, /stopped before it was done/);
+      // …or, in the chat request sent while it was still waiting, named as something being done separately.
+      if (/TASK-B/.test(s)) assert.match(s, /stopped before it was done|Being worked on separately right now, so don't do these yourself: [^\]]*TASK-B/);
     }
     assert.ok(!JSON.stringify((await e.call(`/api/bots/${bot.id}/messages`)).data).includes("Done with TASK-B"), "task B never ran");
     const bMsg = (await task(b.id)).msgId;

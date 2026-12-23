@@ -3,7 +3,9 @@ import { escalation, type Answer } from "./routing/validate.ts";
 import { AUTO, markEffortUnsupported, pickModel } from "./model-router.ts";
 import { HUMAN_STYLE } from "./speech-style.ts";
 import { speechPrefs } from "./settings.ts";
-import { addMessage, getBot, history, messages, patchMessage, setHistory, updateBot, type Bot, type ChatMessage } from "./bots.ts";
+import fs from "node:fs";
+import { dataPath } from "./store.ts";
+import { addMessage, getBot, history, homeBot, listBots, messages, patchMessage, removeChatFiles, setHistory, updateBot, type Bot, type ChatMessage } from "./bots.ts";
 import { emit } from "./events.ts";
 import { checkMessage } from "./conversation-notes.ts";
 import { HOW_TO_REMEMBER } from "./remembered.ts";
@@ -44,21 +46,33 @@ import { countSaved, recordUsage } from "./usage-ledger.ts";
 import { cacheKey, cachedTurn, rememberTurn } from "./savings/response-cache.ts";
 import { compactToolResults } from "./savings/tool-compact.ts";
 import { randomBytes } from "node:crypto";
-import { beginChatTurn, catchUp, hasMark, otherChats } from "./shared-context.ts";
+import { beginChatTurn, catchUp, clearMarks, hasMark, otherChats } from "./shared-context.ts";
 import { coreBlock } from "./memory-layers/core.ts";
 import { runIntent } from "./quick/registry.ts";
+import { MAX_SIDE, carriesOn, closeSide, homeOf, isSide, openSide, runAs, sidesOf, workerFor } from "./side-work.ts";
 import { countUsage, describeTool, endTask, startTask, step as activityStep, update as activityUpdate, currentTask } from "./activity.ts";
 import { domainForSource, providerClass, type Domain } from "./policy.ts";
 
 const MAX_STEPS = 40;
 const running = new Map<string, AbortController>();
 type Queued = { text: string; source: string; attachments?: Attachment[]; tag?: string; /** What the person said, without added instructions. */ raw?: string; /** The chat message this is (left out of catch-ups: it's sent as itself). */ msgId?: string };
+/** Messages each bot is answering now (left out of what other requests are told was said). */
+const answering = new Map<string, { ids: string[]; at: string; source: string }>();
+/** New requests waiting for a free place, when a bot already works on as many as it can (side-work.ts). */
+const waitingSides = new Map<string, Queued[]>();
 const queues = new Map<string, Queued[]>();
 /** How a turn ended: which tagged requests it covered (e.g. routine runs), and whether it failed or was stopped. */
 export interface TurnInfo {
   tags: string[];
   failed: boolean;
   aborted: boolean;
+  /** The chat messages this turn answered, what they asked, where from, and how long it took. */
+  msgIds?: string[];
+  asked?: string;
+  source?: string;
+  tookMs?: number;
+  /** Worked on next to another request (side-work.ts). */
+  side?: boolean;
   /** Which AI answered (or failed last), each failed attempt and whether a backup AI was used. */
   provider?: ProviderReport;
 }
@@ -82,7 +96,7 @@ const lastReport = new Map<string, ProviderReport>();
 const completed = new Map<string, string[]>();
 /** Tags of the turn a bot is working on now (tools use this to know which routine run they serve). */
 const currentTags = new Map<string, string[]>();
-export const currentRunTags = (botId: string) => currentTags.get(botId) ?? [];
+export const currentRunTags = (botId: string) => currentTags.get(workerFor(botId)) ?? [];
 
 function announceEnd(botId: string, reply: string, info: TurnInfo) {
   for (const l of turnEndListeners) {
@@ -94,8 +108,10 @@ function announceEnd(botId: string, reply: string, info: TurnInfo) {
   }
 }
 
-export const isBusy = (botId: string) => running.has(botId);
-export const busyBots = () => [...running.keys()];
+export const isBusy = (botId: string) => running.has(botId) || sidesOf(botId).length > 0;
+export const busyBots = () => [...new Set([...running.keys()].map(homeOf))];
+/** Tells the screens whether this bot is working on anything. */
+const tellBusy = (botId: string) => emit("bot.busy", { botId: homeOf(botId), busy: isBusy(homeOf(botId)) });
 
 /** Lets the Android shell keep the CPU awake (screen off) only while a bot works. */
 function tellShellBusy() {
@@ -108,6 +124,42 @@ export function stopBot(botId: string) {
   const waiting = (queues.get(botId) ?? []).map((q) => q.tag).filter((t): t is string => Boolean(t));
   queues.delete(botId);
   if (waiting.length) announceEnd(botId, "", { tags: waiting, failed: true, aborted: true });
+}
+
+/** Stops everything a bot is doing, including requests worked on side by side. */
+export function stopAll(botId: string) {
+  for (const q of waitingSides.get(botId) ?? []) setRun(botId, q.msgId, "stopped");
+  waitingSides.delete(botId);
+  for (const q of queues.get(botId) ?? []) setRun(botId, q.msgId, "stopped");
+  for (const id of sidesOf(botId)) stopSide(id);
+  stopBot(botId);
+}
+
+function stopSide(id: string) {
+  for (const q of queues.get(id) ?? []) setRun(id, q.msgId, "stopped");
+  stopBot(id);
+}
+
+/** Stops one request in a chat (waiting or being worked on); the others carry on. False when it isn't there any more. */
+export function stopRequest(botId: string, msgId: string): boolean {
+  const lists: [string, Queued[] | undefined][] = [[botId, waitingSides.get(botId)], [botId, queues.get(botId)], ...sidesOf(botId).map((id): [string, Queued[] | undefined] => [id, queues.get(id)])];
+  for (const [id, list] of lists) {
+    const i = list?.findIndex((q) => q.msgId === msgId) ?? -1;
+    if (i < 0) continue;
+    const [q] = list!.splice(i, 1);
+    setRun(id, msgId, "stopped");
+    if (q.tag) announceEnd(botId, "", { tags: [q.tag], failed: true, aborted: true });
+    return true;
+  }
+  for (const id of [botId, ...sidesOf(botId)]) if (answering.get(id)?.ids.includes(msgId)) return stopCurrentTurn(id), true;
+  return false;
+}
+
+/** Shows on a request in the chat whether it's waiting, being worked on or stopped (undefined = nothing to show). */
+function setRun(botId: string, msgId: string | undefined, run: ChatMessage["run"]) {
+  const home = homeOf(botId);
+  if (!msgId || !patchMessage(home, msgId, { run })) return;
+  emit("message.updated", { botId: home, messageId: msgId });
 }
 
 /** Takes one waiting request (by its tag) off a bot's queue. True if it was still waiting. */
@@ -133,7 +185,22 @@ function nextBatch(q: Queued[]): Queued[] {
   return q.splice(0, n < 0 ? q.length : n);
 }
 /** Chat messages still waiting their turn: not shown to the AI as if they'd already been said. */
-const waitingIds = (botId: string) => (queues.get(botId) ?? []).map((x) => x.msgId).filter((x): x is string => Boolean(x));
+const waitingIds = (botId: string): string[] => {
+  const ids = (list?: Queued[]) => (list ?? []).map((x) => x.msgId).filter((x): x is string => Boolean(x));
+  // Requests being worked on side by side aren't answered yet either: nobody else should start on them.
+  return [...ids(queues.get(botId)), ...ids(waitingSides.get(botId)), ...sidesOf(botId).flatMap((id) => [...ids(queues.get(id)), ...(answering.get(id)?.ids ?? [])])];
+};
+
+/** A reply says what it answers when it isn't right under its own request (another one was sent meanwhile). */
+const startChat = (botId: string) => beginChatTurn(botId, (m) => (m.role === "assistant" ? replyLabel(botId) : {}));
+function replyLabel(botId: string, ids = answering.get(botId)?.ids ?? []): Pick<ChatMessage, "replyTo"> {
+  const home = homeOf(botId);
+  const recent = messages(home, undefined, 200);
+  const mine = recent.filter((m) => m.role === "user" && ids.includes(m.id)).at(-1);
+  // Nothing to say when it's right under it, or for a routine's own turn.
+  if (!mine || recent.filter((m) => m.role === "user").at(-1)?.id === mine.id) return {};
+  return { replyTo: { id: mine.id, text: clip(mine.text.replace(/\s+/g, " ").trim() || "your files", 80) } };
+}
 
 export function resolveProvider(bot: Bot): ProviderConfig {
   const s = settings();
@@ -159,7 +226,8 @@ function approvalContext(bot: Bot): string {
 
 const cliToolContext = "Use the mausdroid MCP server for the phone browser and connected apps such as Gmail, Calendar and Drive. Call the tool directly. DanDroid applies the bot's current approval settings and shows any approval card.";
 
-export function systemPrompt(bot: Bot, extra = ""): string {
+export function systemPrompt(asked: Bot, extra = ""): string {
+  const bot = homeBot(asked);
   const s = settings();
   const when = fmtLong(new Date());
   // Layered memory: the clock moves to the very end so everything before it stays the same between messages and
@@ -329,20 +397,115 @@ export function sendToBot(botId: string, text: string, source = "you", attachmen
   emit("message", { botId, message: msg });
   // Decision model (switch decisions.conversations, off by default): a loose end or worth remembering? Suggestion only.
   if (source === "you") void checkMessage(botId, msg).catch(() => {});
-  const q = queues.get(botId) ?? [];
   const full = instructions ? `${text}\n\n${instructions}` : text;
-  q.push({ text: source === "you" ? full : `[${source}] ${full}`, source, attachments, tag, raw: text, msgId: msg.id });
-  queues.set(botId, q);
-  if (!running.has(botId)) void drain(botId);
+  const item: Queued = { text: source === "you" ? full : `[${source}] ${full}`, source, attachments, tag, raw: text, msgId: msg.id };
+  const place = placeFor(bot, item);
+  if (place === "side") {
+    if (sidesOf(botId).length < MAX_SIDE) startSide(botId, item);
+    else {
+      waitingSides.set(botId, [...(waitingSides.get(botId) ?? []), item]);
+      setRun(botId, msg.id, "waiting");
+    }
+    return msg;
+  }
+  queues.set(place, [...(queues.get(place) ?? []), item]);
+  if (!running.has(place)) void drain(place);
+  else if (sideBySide(bot, item)) setRun(botId, msg.id, "waiting");
   return msg;
 }
 
-async function drain(botId: string) {
+/** Sources that are the person asking in a chat. Calls, routines and jobs keep their own order. */
+const ASKED = /^(you|voice|assistant|share)$/;
+const sideBySide = (bot: Bot, q: Queued) => settings().sideBySide !== false && !bot.helper && !q.tag && ASKED.test(q.source);
+
+/**
+ * Where a message goes: the bot itself when it's free, a new worker ("side") when it's busy, or behind the request it
+ * continues ("actually, make it Saturday"), which may be a worker's.
+ */
+function placeFor(bot: Bot, q: Queued): string {
+  if (!sideBySide(bot, q)) return bot.id;
+  const busy = [bot.id, ...sidesOf(bot.id)].filter((id) => running.has(id) && ASKED.test(answering.get(id)?.source ?? ""));
+  const latest = busy.sort((a, b) => answering.get(a)!.at.localeCompare(answering.get(b)!.at)).at(-1);
+  if (latest && carriesOn(q.raw ?? q.text)) return latest;
+  return running.has(bot.id) ? "side" : bot.id;
+}
+
+/** Starts a worker for one request. It gets the chat so far, without the requests still being worked on. */
+function startSide(botId: string, item: Queued) {
+  const id = openSide(botId, { accessSeen: LATEST_ACCESS_UPDATE });
+  addMessage(id, { id: item.msgId, role: "user", text: item.raw ?? item.text, source: item.source, status: "done", attachments: item.attachments });
+  const main = answering.get(botId);
+  const busy = new Set([...waitingIds(botId), ...(main?.ids ?? []), item.msgId!]);
+  const all = messages(botId, undefined, 400);
+  // Half-finished work of the bot's own turn isn't part of the conversation yet.
+  const skip = all.filter((m) => busy.has(m.id) || (main && m.role !== "user" && !m.replyTo && m.at >= main.at)).map((m) => m.id);
+  const others = all.filter((m) => busy.has(m.id) && m.id !== item.msgId && m.role === "user").map((m) => `"${clip(m.text.replace(/\s+/g, " "), 120)}"`);
+  const notes = [
+    catchUp(botId, "api", { fresh: true, exclude: skip, maxChars: 8000 }),
+    others.length ? `[Being worked on separately right now, so don't do these yourself: ${others.join("; ")}.]` : "",
+  ].filter(Boolean);
+  // A short follow-up to a quick answer ("Tomorrow?") still works.
+  const quick = lastQuick.get(botId);
+  if (quick) lastQuick.set(id, quick);
+  queues.set(id, [{ ...item, text: [...notes, item.text].join("\n\n") }]);
+  void drain(id);
+}
+
+/** Puts a worker's answer in the bot's chat, marked with what it answers. Returns the message people see. */
+function deliver(id: string, ids: string[], outcome: "completed" | "failed" | "blocked" | "cancelled", last?: ChatMessage): ChatMessage | undefined {
+  const home = homeOf(id);
+  for (const m of ids) setRun(id, m, outcome === "cancelled" ? "stopped" : undefined);
+  if (outcome === "cancelled" || !getBot(home)) return undefined;
+  const text = last?.text.trim() || (outcome === "failed" ? "⚠️ I couldn't finish this one." : "Done.");
+  const m = addMessage(home, { role: "assistant", text, status: outcome === "failed" ? "error" : "done", ...(last?.route ? { route: last.route } : {}), ...(last?.recipe ? { recipe: last.recipe } : {}), ...replyLabel(id, ids) });
+  emit("message", { botId: home, message: m });
+  updateBot(home, { unread: getBot(home)!.unread + 1, lastMessageAt: m.at });
+  return m;
+}
+
+/** A place came free: the next waiting request starts, or a finished worker is put away. */
+function afterDrain(id: string) {
+  const home = homeOf(id);
+  if (isSide(id)) {
+    const quick = lastQuick.get(id);
+    if (quick) lastQuick.set(home, quick);
+    for (const m of [lastQuick, lastReply, lastReport, completed, answering, queues]) (m as Map<string, unknown>).delete(id);
+    lastFailed.delete(id);
+    clearMarks(id);
+    closeSide(id);
+    // Learning a saved answer still reads these notes for a moment.
+    setTimeout(() => removeChatFiles(id), 60_000).unref?.();
+  }
+  const next = waitingSides.get(home);
+  if (next?.length && sidesOf(home).length < MAX_SIDE) startSide(home, next.shift()!);
+  tellBusy(home);
+}
+
+/** After a restart: requests that were still going didn't finish, and say so in the chat. Workers' notes are removed. */
+export function settleRequests() {
+  for (const b of listBots()) for (const m of messages(b.id, undefined, 400)) if (m.run === "working" || m.run === "waiting") patchMessage(b.id, m.id, { run: "stopped" });
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dataPath("chats"));
+  } catch {
+    /* no chats yet */
+  }
+  const left = names.map((f) => /^(?:messages|history|archives)-(.+)\.json$/.exec(f)?.[1]).filter((id): id is string => Boolean(id && isSide(id)));
+  for (const id of new Set(left)) {
+    removeChatFiles(id);
+    clearMarks(id);
+  }
+}
+
+const drain = (botId: string) => runAs(botId, () => work(botId));
+
+async function work(botId: string) {
   const ctl = new AbortController();
   running.set(botId, ctl);
-  emit("bot.busy", { botId, busy: true });
+  tellBusy(botId);
   tellShellBusy();
   let tags: string[] = [];
+  const side = isSide(botId);
   try {
     while ((queues.get(botId) ?? []).length && !ctl.signal.aborted) {
       const batch = nextBatch(queues.get(botId)!);
@@ -367,7 +530,11 @@ async function drain(botId: string) {
       // Live activity: one task per batch, ended below with what really happened (activity.ts).
       const domain = domainForSource(batch[0]?.source);
       turnDomain.set(botId, domain);
-      const task = startTask(botId, batch.map((b) => b.raw ?? b.text).join(" "), batch[0]?.source);
+      const ids = batch.map((b) => b.msgId).filter((x): x is string => Boolean(x));
+      const asked = batch.map((b) => b.raw ?? b.text).join(" ");
+      answering.set(botId, { ids, at: new Date().toISOString(), source: batch[0]?.source ?? "" });
+      for (const m of ids) if (side || messages(botId, undefined, 200).find((x) => x.id === m)?.run) setRun(botId, m, side ? "working" : undefined);
+      const task = startTask(botId, asked, batch[0]?.source, ids.at(-1));
       const taskStart = task.at;
       let outcome: "completed" | "failed" | "blocked" = "completed";
       for (const l of turnStartListeners) {
@@ -400,10 +567,10 @@ async function drain(botId: string) {
         }
         if (eligible && !quick) {
           try {
-            const hit = findRecipe(said, listRecipes(botId));
+            const hit = findRecipe(said, listRecipes(homeOf(botId)));
             if (hit) {
               const started = Date.now();
-              const tools = await toolsFor(bot, true);
+              const tools = await toolsFor(homeBot(bot), true);
               const text = await runRecipe(hit.recipe, hit.slots, {
                 signal: ctl.signal,
                 canUse: name => bot.approvalMode !== "ask-all" && !mayAct(tools, name),
@@ -411,7 +578,7 @@ async function drain(botId: string) {
               ctl.signal.throwIfAborted();
               if (text) {
                 const { id, title } = hit.recipe;
-                finishPlain(bot, beginChatTurn(botId), said, text, started, { id, title });
+                finishPlain(bot, startChat(botId), said, text, started, { id, title });
                 if (text.trim()) countSaved("saved");
                 usual = false;
               }
@@ -442,20 +609,28 @@ async function drain(botId: string) {
       }
       if (lastFailed.has(botId) && outcome === "completed") outcome = "failed";
       {
-        const last = messages(botId, undefined, 5).filter((m) => m.role === "assistant" && m.at >= taskStart).at(-1);
-        endTask(botId, ctl.signal.aborted ? "cancelled" : outcome, last?.id);
+        const last = messages(botId, undefined, side ? 50 : 5).filter((m) => m.role === "assistant" && m.at >= taskStart && (!side || m.text.trim())).at(-1);
+        const ended = ctl.signal.aborted ? "cancelled" : outcome;
+        endTask(botId, ended, (side ? deliver(botId, ids, ended, last) : last)?.id);
       }
       if (ctl.signal.aborted) break;
-      announceEnd(botId, lastReply.get(botId) ?? "", { tags, failed: lastFailed.has(botId), aborted: false, provider: lastReport.get(botId) });
+      announceEnd(homeOf(botId), lastReply.get(botId) ?? "", {
+        tags, failed: lastFailed.has(botId), aborted: false, provider: lastReport.get(botId),
+        msgIds: ids, asked, source: batch[0]?.source, tookMs: Date.now() - Date.parse(taskStart), side,
+      });
       tags = [];
     }
   } finally {
-    if (currentTask(botId)) endTask(botId, "cancelled");
+    if (currentTask(botId)) {
+      endTask(botId, "cancelled");
+      if (side) deliver(botId, answering.get(botId)?.ids ?? [], "cancelled");
+    }
+    answering.delete(botId);
     turnDomain.delete(botId);
     currentTags.delete(botId);
-    if (ctl.signal.aborted && tags.length) announceEnd(botId, lastReply.get(botId) ?? "", { tags, failed: true, aborted: true });
+    if (ctl.signal.aborted && tags.length) announceEnd(homeOf(botId), lastReply.get(botId) ?? "", { tags, failed: true, aborted: true });
     running.delete(botId);
-    emit("bot.busy", { botId, busy: false });
+    tellBusy(botId);
     tellShellBusy();
     if (ctl.signal.aborted) {
       const m = addMessage(botId, { role: "note", text: "Stopped.", status: "stopped" });
@@ -464,6 +639,7 @@ async function drain(botId: string) {
     // A message sent while this turn was being stopped (e.g. you interrupted a call reply with a new
     // question) is answered now instead of waiting forever.
     if ((queues.get(botId) ?? []).length) void drain(botId);
+    else afterDrain(botId);
   }
 }
 
@@ -543,16 +719,16 @@ function plainCodeRequest(bot: Bot, said: string, prev: Quick | null): Quick | n
   if (q) return q;
   // A routine of this bot that already runs by saved code, asked for by its exact name.
   if (!/^\s*(?:please\s+)?(?:run|start|do)\b/i.test(said)) return null;
-  const scripted = listRoutines().filter((r) => r.botId === bot.id && usesScript(r, "manual"));
+  const scripted = listRoutines().filter((r) => r.botId === homeOf(bot.id) && usesScript(r, "manual"));
   return scripted.length ? routineRequest(said, scripted) : null;
 }
 
 /** Answers a quick request with plain code through the bot's real tools (same approvals and log), no AI. */
 async function runQuick(bot: Bot, q: Quick, said: string, signal: AbortSignal) {
   let failed = false;
-  const chat = beginChatTurn(bot.id);
+  const chat = startChat(bot.id);
   const started = Date.now();
-  const tools = q.kind === "clock" ? [] : await toolsFor(bot, true);
+  const tools = q.kind === "clock" ? [] : await toolsFor(homeBot(bot), true);
   const use = async (name: string, input: Record<string, unknown>) => {
     if (!tools.some((t) => t.spec.name === name)) throw new Error(`This bot can't use ${name}.`);
     const r = await runTool(bot, tools, { type: "tool_use", id: newTurnId(), name, input }, signal, chat.add);
@@ -646,7 +822,7 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
     modelOf: () => st.model,
     canRetry: () => !st.visible,
     // A waiting approval belongs to the program that asked for it: don't walk away from it.
-    canSwitch: () => !pendingCards().some((c) => c.botId === bot.id),
+    canSwitch: () => !pendingCards().some((c) => (c.worker ?? c.botId) === bot.id),
     onSwitch: (from, to, f) => announceSwitch(bot, st, from, to, f),
     attempt: async (p, i) => {
       st.visible = false;
@@ -667,7 +843,7 @@ async function runWithBackups(bot: Bot, chain: ProviderConfig[], batch: Queued[]
   const report: ProviderReport = { provider: res.used.id, model: st.model, fallback: res.used.id !== chain[0].id, failed: res.failed };
   lastReport.set(bot.id, report);
   updateSettings((s) => {
-    s.lastProvider[bot.id] = { ...report, failed: report.failed.slice(-5), at: new Date().toISOString() };
+    s.lastProvider[homeOf(bot.id)] = { ...report, failed: report.failed.slice(-5), at: new Date().toISOString() };
   });
   if (res.ok || signal.aborted) return st.acted ? undefined : st.answer;
   for (const f of res.failed) void noteFailure(provider(f.provider), f.error).catch(() => {});
@@ -710,7 +886,7 @@ function showRetry(botId: string, add: typeof addMessage, text: string) {
 async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request: string, signal: AbortSignal, st: Attempt, primary: boolean, exclude: string[] = [], retry?: Retry): Promise<void> {
   const toolResults: Answer["toolResults"] = [];
   const h = history(bot.id);
-  const chat = st.apiChat ??= beginChatTurn(bot.id);
+  const chat = st.apiChat ??= startChat(bot.id);
   let stopNoted = false;
   const save = () => {
     // Stopped by the person: the history says so, so no AI later carries on with it by itself.
@@ -742,7 +918,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
     h[h.length - 1]?.content.push({ type: "text", text: note });
     st.needsNote = false;
   }
-  const allTools = await toolsFor(bot);
+  const allTools = await toolsFor(homeBot(bot));
   // Gateway "all": the AI sees one tool and reaches the rest through it (gateway.ts).
   const tools = gatewayMode() === "all" ? [gatewayToolFor(bot, allTools, signal, chat.add)] : allTools;
   const routineId = currentRunTags(bot.id).map((t) => getRun(t)?.routineId).find(Boolean);
@@ -867,7 +1043,7 @@ async function runApiTurn(bot: Bot, p: ProviderConfig, batch: Queued[], request:
 async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "tool_use" }>, signal: AbortSignal, add = addMessage): Promise<Block> {
   const tool = tools.find((t) => t.spec.name === call.name);
   if (tool && call.name === gw.GATEWAY_NAME) {
-    const out = await tool.run({ bot, signal }, call.input);
+    const out = await tool.run({ bot: homeBot(bot), signal }, call.input);
     const res = typeof out === "string" ? { text: out } : out;
     return { type: "tool_result", toolUseId: call.id, content: clip(res.text), isError: res.isError };
   }
@@ -885,7 +1061,7 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
   }
   let concern: string | undefined;
   {
-    const r = await gate(bot, tool, call.input, signal);
+    const r = await gate(homeBot(bot), tool, call.input, signal);
     if (!r.allow) {
       finish(r.reason ?? "You said no.", true, "denied");
       return { type: "tool_result", toolUseId: call.id, content: r.reason ?? "The person declined this action. Do not retry it; ask what they would like instead.", isError: true };
@@ -893,7 +1069,7 @@ async function runTool(bot: Bot, tools: Tool[], call: Extract<Block, { type: "to
     concern = r.concern;
   }
   try {
-    const out = await tool.run({ bot, signal }, call.input);
+    const out = await tool.run({ bot: homeBot(bot), signal }, call.input);
     const res = typeof out === "string" ? { text: out } : { ...out };
     if (concern && !res.isError) res.text += `\n(Done without asking. Mention briefly in your reply: ${concern}.)`;
     finish(res.text, Boolean(res.isError), "done");
@@ -913,7 +1089,7 @@ export function gatewayToolFor(bot: Bot, real: Tool[], signal: AbortSignal, add 
     const b = await runTool(bot, [t as Tool], { type: "tool_use", id: newId("gw"), name: t.spec.name, input }, signal, add);
     return b.type === "tool_result" ? { text: b.content, isError: b.isError } : { text: "" };
   };
-  return { group: "core", spec: gw.GATEWAY_SPEC, run: async (_c, input) => gw.handle({ botId: bot.id, tools: real as gw.GatewayTool[], run, signal }, input ?? {}) };
+  return { group: "core", spec: gw.GATEWAY_SPEC, run: async (_c, input) => gw.handle({ botId: homeOf(bot.id), tools: real as gw.GatewayTool[], run, signal }, input ?? {}) };
 }
 
 /** Live activity for a tool call: what it is, in plain words, with its real source (activity.ts describeTool). */
@@ -943,7 +1119,7 @@ function routingContext(bot: Bot, request: string, source: string | undefined, r
     : source === "assistant" ? "assistant-popup"
     : !source || source === "you" ? "chat" : "background";
   return {
-    botId: bot.id, routineId, surface, promptTokens,
+    botId: homeOf(bot.id), routineId, surface, promptTokens,
     // Estimate readable file content from metadata without reopening files on the routing path.
     requestTokens: estimateTokens(request) + attachments.reduce((sum, a) =>
       sum + (a.kind === "text" || a.kind === "document" ? Math.ceil(a.size / 4) : 0), 0),
@@ -996,7 +1172,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
   const resume = sessionFor(bot, p.subId!, primary);
   // One conversation whoever answers: what this program hasn't seen goes first (all of it when it has no
   // conversation for this chat yet, e.g. after switching from a key AI to ChatGPT).
-  let chat = beginChatTurn(bot.id);
+  let chat = startChat(bot.id);
   const withCatchUp = (fresh: boolean) => {
     const c = fresh ? catchUp(bot.id, consumer, { fresh: true, exclude: o.exclude }) : hasMark(bot.id, consumer) ? catchUp(bot.id, consumer, { fresh: false, exclude: o.exclude }) : "";
     return c ? `${c}\n\n${text}` : text;
@@ -1009,7 +1185,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
   let model = bot.model ?? p.defaultModel;
   let effort: string | undefined;
   let choice: ReturnType<typeof pickModel> = null;
-  const offered = await toolsFor(bot, false, true);
+  const offered = await toolsFor(homeBot(bot), false, true);
   let acted = !!o.st?.acted;
   let finalText = "";
   const toolResults: Answer["toolResults"] = [];
@@ -1114,7 +1290,7 @@ async function runCliTurnInner(bot: Bot, p: ProviderConfig, text: string, signal
       saveSession(bot.id, p.subId!, primary, undefined);
       run.resume = undefined;
       // The fresh conversation starts with the chat so far, so nothing is forgotten.
-      chat = beginChatTurn(bot.id);
+      chat = startChat(bot.id);
       run.prompt = withCatchUp(true);
       if (retry && o.request) run.prompt = o.request + "\n\n" + run.prompt;
       const note = addMessage(bot.id, { role: "note", text: "Started a fresh conversation — the earlier one couldn't be continued.", status: "done" });
@@ -1180,7 +1356,7 @@ export async function learnFromChat(bot: Bot, item: Queued, boundary: string, en
   if (index < 0 || start < index || last <= start) return;
   const turn = rows.slice(start + 1, last + 1);
   if (!turn.some(m => m.tool) || final.toolResults.some(t => t.isError)) return;
-  const tools = await toolsFor(bot, true);
+  const tools = await toolsFor(homeBot(bot), true);
   const cards = turn.flatMap(m => m.role === "tool" && m.tool ? [m.tool] : []);
   const direct = cards.filter(c => c.name !== gw.GATEWAY_NAME);
   const unmatched = [...direct];
@@ -1195,7 +1371,7 @@ export async function learnFromChat(bot: Bot, item: Queued, boundary: string, en
     else direct.push({ ...card, name, input: args });
   }
   const calls = direct.map(c => ({ ...c, mayAct: mayAct(tools, c.name, c.input) }));
-  await learnRecipe({ botId: bot.id, source: item.source, request: item.raw ?? item.text, attachments: item.attachments,
+  await learnRecipe({ botId: homeOf(bot.id), source: item.source, request: item.raw ?? item.text, attachments: item.attachments,
     answer: final.text, stopReason: final.stopReason, calls, earlier: rows.slice(0, index), at: Date.parse(rows[index].at),
     failed: turn.some(m => m.status === "error" || m.status === "stopped") }, draft);
 }

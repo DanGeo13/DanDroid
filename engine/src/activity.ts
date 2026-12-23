@@ -15,6 +15,7 @@ import { emit } from "./events.ts";
 import { collection } from "./store.ts";
 import { getBot } from "./bots.ts";
 import { logTask } from "./process-log.ts";
+import { homeOf, workerFor } from "./side-work.ts";
 
 export type ActivityStatus =
   | "queued" | "running" | "completed" | "waiting" | "verifying" | "retrying" | "repairing"
@@ -78,6 +79,8 @@ export interface Task {
   replyId?: string;
   /** Where the request came from ("you", "voice", "routine: …", "task"), for the "What I did" log. */
   source?: string;
+  /** The chat message that asked for it. */
+  requestId?: string;
   steps: Step[];
 }
 
@@ -90,7 +93,7 @@ const id = () => randomBytes(6).toString("hex");
 const now = () => new Date().toISOString();
 const DONE: ActivityStatus[] = ["completed", "failed", "cancelled", "blocked"];
 
-/** The task each bot is working on right now. */
+/** The task each bot (or a worker beside it, side-work.ts) is working on right now. */
 const current = new Map<string, string>();
 
 function find(taskId: string) {
@@ -121,8 +124,8 @@ export function usage(days = 7) {
   return total;
 }
 
-export function startTask(botId: string, title: string, source?: string): Task {
-  const task: Task = { id: id(), botId, title: title.replace(/\s+/g, " ").trim().slice(0, 120) || "Request", at: now(), status: "running", providers: [], ...(source ? { source } : {}), steps: [] };
+export function startTask(botId: string, title: string, source?: string, requestId?: string): Task {
+  const task: Task = { id: id(), botId: homeOf(botId), ...(requestId ? { requestId } : {}), title: title.replace(/\s+/g, " ").trim().slice(0, 120) || "Request", at: now(), status: "running", providers: [], ...(source ? { source } : {}), steps: [] };
   store.update((s) => {
     s.tasks.push(task);
     if (s.tasks.length > MAX_TASKS) s.tasks.splice(0, s.tasks.length - MAX_TASKS);
@@ -132,11 +135,11 @@ export function startTask(botId: string, title: string, source?: string): Task {
   return task;
 }
 
-export const currentTask = (botId: string) => current.get(botId);
+export const currentTask = (botId: string) => current.get(workerFor(botId));
 
 /** Starts a step in the bot's current task. Returns its id, or undefined when no task is running. */
 export function step(botId: string, s: Omit<Step, "taskId" | "id" | "at" | "type" | "retries" | "status"> & { status?: ActivityStatus; retries?: number }): string | undefined {
-  const taskId = current.get(botId);
+  const taskId = currentTask(botId);
   const task = taskId ? find(taskId) : undefined;
   if (!task) return undefined;
   const full: Step = { retries: 0, status: "running", ...s, taskId: task.id, id: id(), at: now(), type: "step" };
@@ -154,7 +157,7 @@ export function step(botId: string, s: Omit<Step, "taskId" | "id" | "at" | "type
 /** Changes a step (status, summary, progress...). Ignored once its task is gone. */
 export function update(botId: string, stepId: string | undefined, patch: Partial<Omit<Step, "taskId" | "id" | "at" | "type">>) {
   if (!stepId) return;
-  const task = store.get().tasks.find((t) => t.botId === botId && t.steps.some((x) => x.id === stepId));
+  const task = store.get().tasks.find((t) => t.botId === homeOf(botId) && t.steps.some((x) => x.id === stepId));
   const s = task?.steps.find((x) => x.id === stepId);
   if (!task || !s) return;
   store.update(() => {
@@ -185,7 +188,7 @@ export function endTask(botId: string, status: "completed" | "failed" | "cancell
   });
   publish(task);
   try {
-    const bot = getBot(botId);
+    const bot = getBot(task.botId);
     logTask({ title: task.title, source: task.source, botName: bot?.name ?? "A bot", helper: Boolean(bot?.helper), status, at: task.at, endedAt: at, steps: task.steps });
   } catch {
     /* the log never breaks a task */

@@ -8,9 +8,7 @@ take a screenshot and give it to Claude with the number of the step.
 
 ## 1. Get the update
 
-- [ ] On GitHub, open the old release run from 14 December and choose **Review deployments → Reject**. It is still
-      waiting, and a new release may queue behind it.
-- [ ] Follow [HOW-TO-RELEASE.md](HOW-TO-RELEASE.md). The preview should show engine **0.18.7** or later and app **0.19.10**.
+- [ ] Follow [HOW-TO-RELEASE.md](HOW-TO-RELEASE.md). The preview should show engine **0.18.7** or later and app **0.19.10** or later.
 - [ ] On the phone, tap the notification to install the new app. Android always asks for this one.
 - [ ] Settings → Phone shows the new versions.
 
@@ -56,6 +54,16 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Say "Turn on step-by-step offers from email", if you want that. It says what will be sent to the AI.
 - [ ] Settings → Voice & assistant → **Words I use**: add a few names. Dictate a message with one. The words go in the
       box for you to check before sending.
+
+## 7a. Several at once, and spoken updates (engine 0.18.8, app 0.19.11)
+
+- [ ] Ask Main for something long, then straight away "Write a birthday message for Sam". Both run, and the short one
+      answers first.
+- [ ] Tap **Stop** under one of them. The other carries on.
+- [ ] Settings → Voice & assistant: with your earbuds in, tap **Try it**. You hear DanDroid.
+- [ ] Ask for something long, then open another app. You hear "Hi Dan, DanDroid here…" when it's ready.
+- [ ] Do that again during a phone call. It stays quiet until the call ends.
+- [ ] Connect to your car or a speaker. It's in the list and switched off.
 
 ## 8. Connected apps
 

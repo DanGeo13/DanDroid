@@ -104,19 +104,20 @@ export async function say(text: string, flush = false): Promise<boolean> {
   return ok;
 }
 
-/** Bots that last heard you by voice answer out loud (setting: "voice" / "always" / "never"). */
+/** Messages you said aloud are answered out loud (setting: "voice" / "always" / "never"). */
 const spokenTo = new Set<string>();
 export function sendByVoice(botId: string, text: string) {
-  spokenTo.add(botId);
   // The answer will be heard: spoken style, with optional delivery cues (never shown in the chat).
   const p = speechPrefs();
   const hint = p.natural ? `(Said aloud; your reply is read out.\n${SPOKEN_STYLE}\n${CUE_GUIDE})` : undefined;
-  return sendToBot(botId, text, "voice", [], undefined, hint);
+  const msg = sendToBot(botId, text, "voice", [], undefined, hint);
+  spokenTo.add(msg.id);
+  return msg;
 }
 
-onTurnEnd((botId, reply) => {
+onTurnEnd((_botId, reply, info) => {
   const mode = settings().voice.readReplies;
-  const asked = spokenTo.delete(botId);
+  const asked = (info.msgIds ?? []).map((id) => spokenTo.delete(id)).some(Boolean);
   if (mode === "always" || (mode === "voice" && asked)) void speak(reply);
 });
 
@@ -141,8 +142,9 @@ export function askAssistant(text: string, attachments: Attachment[] = [], scree
   if (!bot) throw new Error("Create a bot first.");
   return new Promise((resolve) => {
     let done = false;
-    const off = onTurnEnd((botId, reply) => {
-      if (botId !== bot.id || done) return;
+    let asked = "";
+    const off = onTurnEnd((_botId, reply, info) => {
+      if (!info.msgIds?.includes(asked) || done) return;
       done = true;
       off();
       clearTimeout(t);
@@ -154,8 +156,8 @@ export function askAssistant(text: string, attachments: Attachment[] = [], scree
       off();
       resolve({ botId: bot.id, botName: bot.name, reply: null });
       // Still working: send the answer as a notification when it's ready.
-      const later = onTurnEnd((botId, reply) => {
-        if (botId !== bot.id) return;
+      const later = onTurnEnd((_botId, reply, info) => {
+        if (!info.msgIds?.includes(asked)) return;
         later();
         void notifyUser({ title: `${bot.emoji} ${bot.name}`, body: reply.slice(0, 400) || "Finished.", botId: bot.id, priority: "high" });
       });
@@ -168,6 +170,6 @@ export function askAssistant(text: string, attachments: Attachment[] = [], scree
       );
     }
     const sp = speechPrefs();
-    sendToBot(bot.id, parts.join("\n"), "assistant", attachments, undefined, settings().assistant.speak && sp.natural ? `(Your reply is read out.\n${SPOKEN_STYLE}\n${CUE_GUIDE})` : undefined);
+    asked = sendToBot(bot.id, parts.join("\n"), "assistant", attachments, undefined, settings().assistant.speak && sp.natural ? `(Your reply is read out.\n${SPOKEN_STYLE}\n${CUE_GUIDE})` : undefined).id;
   });
 }

@@ -69,8 +69,10 @@ export interface Settings {
   quietHours: { start: string; end: string } | null;
   /** Also put "updates" (Morning Brief ready, audio overview ready, routine results) on the phone, silently. Off: only what needs you. */
   notifyUpdates?: boolean;
+  /** A new request starts straight away while another is being worked on (side-work.ts). On unless switched off. */
+  sideBySide?: boolean;
   /** Voice: "phone" = the phone's own speech recognition and voice (API and local voices later). */
-  voice: { engine: "phone"; readReplies: "voice" | "always" | "never"; rate: number; ttsEngine?: string; voiceName?: string; pitch?: number; speech?: Partial<SpeechPrefs>; recognizer?: string; /** "local" = DanDroid's on-phone recognizer (sherpa-onnx); falls back to the phone's. Default phone. */ listenEngine?: "phone" | "local"; pronunciations?: { from: string; to: string }[] };
+  voice: { engine: "phone"; readReplies: "voice" | "always" | "never"; /** Say what needs you in your earbuds (spoken-updates.ts): on unless switched off, and which devices may speak. */ updates?: { on?: boolean; devices?: Record<string, boolean> }; rate: number; ttsEngine?: string; voiceName?: string; pitch?: number; speech?: Partial<SpeechPrefs>; recognizer?: string; /** "local" = DanDroid's on-phone recognizer (sherpa-onnx); falls back to the phone's. Default phone. */ listenEngine?: "phone" | "local"; pronunciations?: { from: string; to: string }[] };
   /** Digital assistant (long-press home/power): which bot answers. null = the pinned/first bot. */
   assistant: { botId: string | null; speak: boolean };
 }

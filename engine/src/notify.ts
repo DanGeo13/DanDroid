@@ -26,6 +26,8 @@ export interface Alert {
   link?: string;
   /** When it stops mattering (e.g. the trip has started). */
   until?: string;
+  /** Its words are being read aloud already (not announced again by spoken updates). */
+  heard?: boolean;
   /** How much it matters: "act" needs you, "info" is an update, "log" is a quiet record. */
   tier?: Tier;
 }
@@ -42,7 +44,7 @@ export type Tier = "act" | "info" | "log";
 const LOG_TYPES = new Set(["phone-notification", "share", "staff-update", "app-event"]);
 export function tierOf(a: Pick<Alert, "type" | "priority" | "cardId">): Tier {
   if (LOG_TYPES.has(a.type)) return "log";
-  if (a.cardId || a.type === "approval" || a.type === "reply-desk" || a.type === "payday-reminder" || a.type === "place-reminder" || a.type === "usage-limit" || a.priority === "high") return "act";
+  if (a.cardId || a.type === "approval" || a.type === "reply-desk" || a.type === "payday-reminder" || a.type === "place-reminder" || a.type === "usage-limit" || a.type === "request-done" || a.priority === "high") return "act";
   if (a.priority === "low") return "log";
   if (a.type === "call") return "act"; // a missed call from a bot
   return "info";
@@ -80,6 +82,7 @@ export interface AlertInput {
   eventId?: string;
   link?: string;
   until?: string;
+  heard?: boolean;
   /** Record and trigger routines, but don't show a phone notification. */
   silentRecord?: boolean;
   /** Recover the same alert after a scheduler restart, even if it was read. */
@@ -104,6 +107,7 @@ export async function notifyUser(a: AlertInput) {
     eventId: a.eventId,
     link: a.link,
     until: a.until,
+    ...(a.heard ? { heard: true } : {}),
   };
   alert.tier = tierOf(alert);
   if (a.durableEvent && alert.eventId) {
@@ -143,6 +147,11 @@ export const unreadImportant = () => alerts.get().filter((a) => !a.read && (a.ti
 export function markAlertsRead(ids?: string[]) {
   alerts.update((l) => l.forEach((x) => (!ids?.length || ids.includes(x.id)) && (x.read = true)));
   emit("alerts.read", { unread: unreadImportant() });
+}
+/** Opening a chat is reading its "your request is ready" alerts. */
+export function readRequestAlerts(botId: string) {
+  const ids = alerts.get().filter((a) => !a.read && a.type === "request-done" && a.botId === botId).map((a) => a.id);
+  if (ids.length) markAlertsRead(ids);
 }
 /** Clears the list (all, or one tier). */
 export function clearAlerts(tier?: Tier): number {

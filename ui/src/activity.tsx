@@ -20,7 +20,7 @@ export interface Step {
   status: ActivityStatus; summary: string; progress?: { done: number; total: number }; considerations?: { text: string; kind: "fact" | "inferred" }[];
   error?: string; retries: number; endedAt?: string;
 }
-export interface Task { id: string; botId: string; title: string; at: string; status: ActivityStatus; endedAt?: string; providers: string[]; replyId?: string; steps: Step[] }
+export interface Task { id: string; botId: string; title: string; at: string; status: ActivityStatus; endedAt?: string; providers: string[]; replyId?: string; requestId?: string; steps: Step[] }
 
 export const DONE: ActivityStatus[] = ["completed", "failed", "cancelled", "blocked"];
 

@@ -1,8 +1,9 @@
 import { emit } from "./events.ts";
-import { step as activityStep, update as activityUpdate } from "./activity.ts";
+import { currentTask, getTask, step as activityStep, update as activityUpdate } from "./activity.ts";
 import { id } from "./util.ts";
 import { getBot, updateBot } from "./bots.ts";
 import { notifyUser } from "./notify.ts";
+import { workerFor } from "./side-work.ts";
 
 /**
  * Approval and question cards. A bot that wants to do something risky
@@ -13,6 +14,10 @@ interface Pending {
   id: string;
   kind: "approval" | "question";
   botId: string;
+  /** The worker that asked, when it is one request of several (side-work.ts). */
+  worker?: string;
+  /** The request it's about (the chat shows it only when the bot is working on more than one). */
+  about?: string;
   title: string;
   detail: string;
   tool?: string;
@@ -70,7 +75,9 @@ const steps = new Map<string, string | undefined>();
 
 function open(p: Omit<Pending, "id" | "resolve" | "createdAt">, signal?: AbortSignal, userInitiated?: (card: Pending) => void, notifyAnyway = false, skipRoutineTriggers = false) {
   return new Promise<{ allow: boolean; answer?: string; always?: boolean }>((resolve) => {
-    const card: Pending = { ...p, id: id("card"), createdAt: new Date().toISOString(), resolve };
+    const worker = workerFor(p.botId);
+    const about = getTask(currentTask(p.botId) ?? "")?.title;
+    const card: Pending = { ...p, ...(about ? { about } : {}), ...(worker !== p.botId ? { worker } : {}), id: id("card"), createdAt: new Date().toISOString(), resolve };
     pending.set(card.id, card);
     // Live activity: the bot is now waiting on the person (only shows while that bot has a task running).
     steps.set(card.id, activityStep(p.botId, {

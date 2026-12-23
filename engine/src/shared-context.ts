@@ -48,11 +48,12 @@ export function lineFor(m: ChatMessage, botName: string, max = 1500): string | n
     case "user": {
       const via = m.source && m.source !== "you" ? ` (via ${m.source})` : "";
       // A request that was stopped: context only, never something to do now.
-      const cancelled = m.status === "stopped" ? " [stopped before it was done; don't act on it unless asked again]" : "";
+      const cancelled = m.status === "stopped" || m.run === "stopped" ? " [stopped before it was done; don't act on it unless asked again]" : "";
       return text || files ? `Person${via}${cancelled}: ${clip(text, max)}${files}` : null;
     }
     case "assistant":
       if (!text) return null;
+      if (m.replyTo && m.status !== "error") return `${botName} (answering "${clip(m.replyTo.text, 80)}"): ${clip(text, max)}${files}`;
       return m.status === "error" ? `[${botName} couldn't answer: ${clip(text.replace(/^⚠️\s*/, ""), 200)}]` : `${botName}: ${clip(text, max)}${files}`;
     case "note":
       if (m.card) return `[Shown in the chat: ${m.card.kind === "reply" ? "Reply Desk message" : m.card.kind} ${m.card.id}${text ? ` — ${clip(text, 200)}` : ""}]`;
@@ -117,10 +118,10 @@ export function catchUp(botId: string, consumer: Consumer, o: { fresh: boolean; 
 }
 
 /** Keep one snapshot across all saves of a turn. Only its own output joins the messages it started with. */
-export function beginChatTurn(botId: string) {
+export function beginChatTurn(botId: string, extra: (m: { role: string }) => Partial<ChatMessage> = () => ({})) {
   const seen = new Set(allMessages(botId).map(m => m.id));
   const add: typeof addMessage = (id, message) => {
-    const saved = addMessage(id, message);
+    const saved = addMessage(id, { ...message, ...extra(message) });
     seen.add(saved.id);
     return saved;
   };

@@ -17,10 +17,10 @@ import { config } from "./config.ts";
 import { oldModelFiles, deleteOldModelFiles } from "./old-models.ts";
 import * as bots from "./bots.ts";
 import { clearMarks } from "./shared-context.ts";
-import { busyBots, isBusy, sendToBot, stopBot } from "./agent.ts";
+import { busyBots, isBusy, sendToBot, stopAll, stopRequest } from "./agent.ts";
 import { currentSeq, subscribe, waitForEvents, emit } from "./events.ts";
 import { pendingCards, settle } from "./approvals.ts";
-import { clearAlerts, listAlerts, markAlertsRead, notifyUser, unreadImportant } from "./notify.ts";
+import { clearAlerts, listAlerts, markAlertsRead, readRequestAlerts, notifyUser, unreadImportant } from "./notify.ts";
 import { provider, publicSettings, updateSettings, settings } from "./settings.ts";
 import { setSecret } from "./secrets.ts";
 import { anthropicModels } from "./providers/anthropic.ts";
@@ -65,6 +65,7 @@ import { runRoutineNow } from "./scheduler.ts";
 import { describeSchedule, nextOccurrence, validateSchedule } from "./schedule.ts";
 import * as subs from "./subscriptions.ts";
 import * as voice from "./voice.ts";
+import * as spoken from "./spoken-updates.ts";
 import * as dictation from "./dictation/words.ts";
 import * as files from "./files.ts";
 import * as calendar from "./calendar.ts";
@@ -339,7 +340,7 @@ route("PATCH", "/api/bots/:id", (req, [id]) => {
   return json(b);
 });
 route("DELETE", "/api/bots/:id", (_r, [id]) => {
-  stopBot(id);
+  stopAll(id);
   bots.deleteBot(id);
   clearMarks(id);
   return json({ ok: true });
@@ -390,7 +391,9 @@ route("POST", "/api/bots/:id/messages/:mid/note", (req, [id, mid]) => {
     throw e;
   }
 });
-route("POST", "/api/bots/:id/stop", (_r, [id]) => (stopBot(id), json({ ok: true })));
+route("POST", "/api/bots/:id/stop", (_r, [id]) => (stopAll(id), json({ ok: true })));
+/** Stops one request in a chat; the others carry on. */
+route("POST", "/api/bots/:id/messages/:mid/stop", (_r, [id, mid]) => json({ stopped: stopRequest(id, mid) }));
 route("POST", "/api/bots/:id/archive", (_r, [id]) => {
   if (!bots.getBot(id)) throw new HttpError(404, "No such bot");
   if (isBusy(id) || callSession.anyLiveCall()) throw new HttpError(409, "Wait until the bot and calls have finished.");
@@ -420,7 +423,7 @@ route("DELETE", "/api/bots/:id/archives/:chat", (_r, [id, chat]) => {
   return json({ ok: true });
 });
 route("POST", "/api/bots/:id/clear", (_r, [id]) => (bots.clearChat(id), json({ ok: true })));
-route("POST", "/api/bots/:id/read", (_r, [id]) => json(bots.updateBot(id, { unread: 0 })));
+route("POST", "/api/bots/:id/read", (_r, [id]) => (readRequestAlerts(id), json(bots.updateBot(id, { unread: 0 }))));
 
 // Events (long poll; SSE is handled directly by the HTTP server)
 route("GET", "/api/events/poll", async (req) => json({ events: await waitForEvents(Number(req.query.get("since") ?? 0), 25_000), seq: currentSeq() }));
@@ -629,6 +632,13 @@ route("POST", "/api/subs/:id/uninstall", async (_r, [id]) => {
 });
 
 // Voice & digital assistant
+route("GET", "/api/spoken-updates", async () => json(await spoken.spokenView()));
+route("PUT", "/api/spoken-updates", async (req) => {
+  spoken.saveSpoken(req.body ?? {});
+  emit("settings.changed");
+  return json(await spoken.spokenView());
+});
+route("POST", "/api/spoken-updates/try", async () => json(await spoken.trySpoken()));
 route("PUT", "/api/settings/voice", (req) => {
   const b = req.body ?? {};
   updateSettings((st) => {
