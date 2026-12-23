@@ -9,7 +9,7 @@ import { deleteDownload, driveIdFrom, fetchForDownload, saveToDownloads, type Sa
 import { settings } from "./settings.ts";
 import { breath, join, readWav, seconds, writeWav, type Pcm } from "./wav.ts";
 import { clip, errorText, id as newId, now } from "./util.ts";
-import { CUE_GUIDE, SPOKEN_STYLE, planPhrase, stripCues } from "./speech-style.ts";
+import { CUE_GUIDE, SPOKEN_STYLE, atPace, planPhrase, stripCues } from "./speech-style.ts";
 import { localParts } from "./time.ts";
 
 /**
@@ -102,7 +102,7 @@ store.update((s) => (s.settings = { ...DEFAULTS, ...s.settings }));
 const speakable = (t: string) => t.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/[*_#>`|]/g, "").replace(/\s+/g, " ").trim();
 function voiceParams() {
   const v = settings().voice;
-  return { rate: v.rate, engine: v.ttsEngine ?? "", voice: v.voiceName ?? "", pitch: v.pitch ?? 1 };
+  return { rate: atPace(v.rate, v.ttsEngine), engine: v.ttsEngine ?? "", voice: v.voiceName ?? "", pitch: v.pitch ?? 1 };
 }
 
 export const AUDIO_SYSTEM = "audio-overview";
@@ -197,8 +197,9 @@ async function hostVoices(s: AudioSettings) {
         const mine = list.find((v) => v.name === a);
         const lang = (mine?.locale ?? "en").split("-")[0];
         const others = list.filter((v) => v.name !== a && v.locale.split("-")[0] === lang);
-        // Prefer the same accent.
-        b = (others.find((v) => v.locale === mine?.locale) ?? others[0])?.name ?? "";
+        // Prefer the same accent. DanDroid's own blends are close relatives, so the other host is a clearly different voice.
+        const contrast = base.engine === "dandroid-warm" ? others.find((v) => /^[ab]m_/.test(v.name) !== /^[ab]m_/.test(a)) : undefined;
+        b = (contrast ?? others.find((v) => v.locale === mine?.locale) ?? others[0])?.name ?? "";
       }
     } catch {
       /* the phone's default voice */

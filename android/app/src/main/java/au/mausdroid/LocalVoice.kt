@@ -39,6 +39,12 @@ import java.security.MessageDigest
 class LocalVoice(private val ctx: Context) {
     data class Model(val id: String, val kind: String, val label: String, val url: String, val sha256: String, val bytes: Long, val folder: String?)
 
+    /**
+     * Shares of the model's own voices. Each voice is two halves: how it sounds, and how it speaks (tune and timing).
+     * Mixing the second half on its own gives one voice several moods.
+     */
+    class Blend(val sound: Map<Int, Float>, val speaking: Map<Int, Float> = sound)
+
     companion object {
         const val TAG = "MausLocalVoice"
         private const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
@@ -53,15 +59,57 @@ class LocalVoice(private val ctx: Context) {
                 "c70f5284a09a7fd4ed203b39b2ff51cac1432b422b852eb647b481dade3cf639", 67_095_344, "vits-piper-en_US-amy-low"),
             Model("kitten-nano-en", "tts", "Voices: Kitten Nano (English, 8 voices, smallest)", "$BASE/tts-models/kitten-nano-en-v0_1-fp16.tar.bz2",
                 "f35dac93754fe2ac97c66e1f468311d0d2130f7f0f5a89bfa1197e09a0cbdec5", 26_855_312, "kitten-nano-en-v0_1-fp16"),
-            Model("kokoro-en", "tts", "Voices: Kokoro (English, 11 voices, most natural)", "$BASE/tts-models/kokoro-int8-en-v0_19.tar.bz2",
+            Model("kokoro-en", "tts", "Voices: Kokoro, the older one (English, 11 voices)", "$BASE/tts-models/kokoro-int8-en-v0_19.tar.bz2",
                 "c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd", 103_248_205, "kokoro-int8-en-v0_19"),
+            // The full-size files: clearer than the squeezed ones, and quicker where it was measured (docs/voice/warm-voice.md).
+            Model("kokoro-warm", "tts", "Voice: DanDroid Warm (English, best quality)", "$BASE/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
+                "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4", 349_886_476, "kokoro-multi-lang-v1_0"),
         )
         /** The voice "engine" names the rest of DanDroid uses for these voices. */
-        val ENGINES = mapOf("dandroid-piper" to "piper-amy", "dandroid-kitten" to "kitten-nano-en", "dandroid-kokoro" to "kokoro-en")
+        val ENGINES = mapOf("dandroid-piper" to "piper-amy", "dandroid-kitten" to "kitten-nano-en", "dandroid-kokoro" to "kokoro-en", "dandroid-warm" to "kokoro-warm")
+        /** The best-quality voices, by their place in the voice table. The first three are DanDroid's own blends (BLENDS). */
+        private val WARM = linkedMapOf("bright" to 27, "warm" to 19, "soft" to 24,
+            "af_heart" to 3, "af_bella" to 2, "af_aoede" to 1, "af_nicole" to 6, "bf_emma" to 21, "am_michael" to 16, "am_fenrir" to 14, "bm_george" to 26)
+        /** Ways of speaking, by mood (engine/src/delivery.ts chooses one for each sentence). */
+        private val MOODS = linkedMapOf(
+            "normal" to mapOf(3 to 0.5f, 1 to 0.25f, 9 to 0.25f),
+            "excited" to mapOf(4 to 0.9f, 9 to 0.5f, 6 to -0.4f),
+            "gentle" to mapOf(3 to 0.35f, 6 to 0.45f, 5 to 0.2f),
+            "serious" to mapOf(7 to 0.5f, 5 to 0.5f),
+            "curious" to mapOf(9 to 0.6f, 1 to 0.4f),
+        )
+        private val OWN = linkedMapOf("bright" to mapOf(3 to 0.8f, 6 to 0.2f), "warm" to mapOf(3 to 0.7f, 6 to 0.3f), "soft" to mapOf(3 to 0.5f, 6 to 0.5f))
+        /** The place of a voice in a mood ("steady", or no mood, is the voice itself). Places 28 to 42 are ones DanDroid doesn't offer. */
+        fun place(voice: String?, mood: String?): Int {
+            val v = if (voice in WARM.keys) voice!! else "bright"
+            val m = MOODS.keys.indexOf(mood)
+            return if (v in OWN.keys && m >= 0) 28 + OWN.keys.indexOf(v) * MOODS.size + m else WARM.getValue(v)
+        }
+        private val BLENDS: Map<Int, Blend> = OWN.entries.flatMap { (v, sound) ->
+            listOf(place(v, null) to Blend(sound)) + MOODS.map { (m, speaking) -> place(v, m) to Blend(sound, speaking) }
+        }.toMap()
+        const val VOICE_FLOATS = 510 * 256
+
+        /** Adds the blends to a table of voices (one block of floats per voice); everything else is unchanged. */
+        fun blend(table: ByteArray, blends: Map<Int, Blend> = BLENDS, floats: Int = VOICE_FLOATS, row: Int = 256): ByteArray {
+            val from = java.nio.ByteBuffer.wrap(table).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val out = table.copyOf()
+            val to = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            for ((place, b) in blends) for (i in 0 until floats) {
+                // In every row, the first half is the sound and the second half is the way of speaking.
+                val parts = if (i % row < row / 2) b.sound else b.speaking
+                var v = 0f
+                for ((voice, share) in parts) v += share * from.getFloat((voice * floats + i) * 4)
+                to.putFloat((place * floats + i) * 4, v)
+            }
+            return out
+        }
+
         private val VOICES = mapOf(
             "kokoro-en" to listOf("af", "af_bella", "af_nicole", "af_sarah", "af_sky", "am_adam", "am_michael", "bf_emma", "bf_isabella", "bm_george", "bm_lewis"),
             "kitten-nano-en" to listOf("expr-voice-2-m", "expr-voice-2-f", "expr-voice-3-m", "expr-voice-3-f", "expr-voice-4-m", "expr-voice-4-f", "expr-voice-5-m", "expr-voice-5-f"),
             "piper-amy" to listOf("amy"),
+            "kokoro-warm" to WARM.keys.toList(),
         )
         fun isLocalEngine(engine: String?) = engine != null && engine in ENGINES
     }
@@ -267,7 +315,9 @@ class LocalVoice(private val ctx: Context) {
             val append = code == 206
             dlTotal = expected
             dlDone = if (append) have else 0
-            if (expected - dlDone > dir.usableSpace - 300L * 1024 * 1024) throw IllegalStateException("Not enough free space.")
+            // Room for the download, the unpacked copy beside it, and a little to spare.
+            val need = expected - dlDone + maxOf(300L * 1024 * 1024, expected * 3 / 2)
+            if (need > dir.usableSpace) throw IllegalStateException("Not enough free space (needs about ${need / 1_000_000} MB, ${dir.usableSpace / 1_000_000} MB free).")
             RandomAccessFile(part, "rw").use { out ->
                 if (append) out.seek(have) else out.setLength(0)
                 c.inputStream.use { inp ->
@@ -432,7 +482,7 @@ class LocalVoice(private val ctx: Context) {
     fun voices(engine: String): JSONObject {
         val id = ENGINES[engine] ?: throw IllegalArgumentException("Not an on-phone voice: $engine")
         val list = JSONArray()
-        for (v in VOICES[id] ?: emptyList()) list.put(JSONObject().put("name", v).put("locale", if (v.startsWith("b")) "en-GB" else "en-US").put("network", false).put("quality", 400).put("notInstalled", !installed(id)))
+        for (v in VOICES[id] ?: emptyList()) list.put(JSONObject().put("name", v).put("locale", if (v.startsWith("bf_") || v.startsWith("bm_")) "en-GB" else "en-US").put("network", false).put("quality", 400).put("notInstalled", !installed(id)))
         return JSONObject().put("engine", engine).put("ready", libraryOk && installed(id)).put("voices", list)
     }
 
@@ -446,10 +496,25 @@ class LocalVoice(private val ctx: Context) {
         val mc = when (id) {
             "piper-amy" -> OfflineTtsModelConfig(vits = OfflineTtsVitsModelConfig(model = File(d, "en_US-amy-low.onnx").path, tokens = tokens, dataDir = espeak), numThreads = threads())
             "kitten-nano-en" -> OfflineTtsModelConfig(kitten = OfflineTtsKittenModelConfig(model = File(d, "model.fp16.onnx").path, voices = File(d, "voices.bin").path, tokens = tokens, dataDir = espeak), numThreads = threads())
+            "kokoro-warm" -> {
+                // It's big (about half a GB in memory): let go of any other voice first.
+                ttsCache.values.forEach { it.release() }; ttsCache.clear()
+                val blended = File(d, "voices-moods.bin")
+                if (!blended.exists()) {
+                    val part = File(d, "voices-moods.part")
+                    part.writeBytes(blend(File(d, "voices.bin").readBytes()))
+                    if (!part.renameTo(blended)) throw IllegalStateException("Couldn't prepare the voice.")
+                }
+                OfflineTtsModelConfig(kokoro = OfflineTtsKokoroModelConfig(model = File(d, "model.onnx").path, voices = blended.path, tokens = tokens, dataDir = espeak,
+                    lexicon = File(d, "lexicon-us-en.txt").path, lang = "en-us"), numThreads = threads())
+            }
             else -> OfflineTtsModelConfig(kokoro = OfflineTtsKokoroModelConfig(model = File(d, "model.int8.onnx").path, voices = File(d, "voices.bin").path, tokens = tokens, dataDir = espeak), numThreads = threads())
         }
-        return OfflineTts(null, OfflineTtsConfig(model = mc)).also { ttsCache[engine] = it }
+        return OfflineTts(null, OfflineTtsConfig(model = mc, silenceScale = 1f)).also { ttsCache[engine] = it }
     }
+
+    /** Loads the voice before it's needed, so the first words don't wait for it. */
+    fun warm(engine: String?) { if (libraryOk && isLocalEngine(engine) && installed(ENGINES.getValue(engine!!))) synchronized(ttsLock) { ttsFor(engine) } }
 
     /** Speaks text with an on-phone voice into 16-bit samples (throws on any problem, so callers can fall back). */
     fun synth(text: String, voice: SpeechPlayer.Voice): SpeechPlayer.Pcm {
@@ -458,8 +523,9 @@ class LocalVoice(private val ctx: Context) {
         try {
             val audio = synchronized(ttsLock) {
                 val tts = ttsFor(engine)
-                val names = VOICES[ENGINES[engine]] ?: emptyList()
-                val sid = names.indexOf(voice.name).coerceAtLeast(0).coerceAtMost(maxOf(0, tts.numSpeakers() - 1))
+                val id = ENGINES[engine]
+                val names = VOICES[id] ?: emptyList()
+                val sid = (if (id == "kokoro-warm") place(voice.name, voice.mood) else names.indexOf(voice.name).coerceAtLeast(0)).coerceAtMost(maxOf(0, tts.numSpeakers() - 1))
                 tts.generate(text, sid, voice.rate.coerceIn(0.5f, 2f))
             }
             val pcm = SpeechPlayer.Pcm(audio.sampleRate, ShortArray(audio.samples.size) { (audio.samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() })

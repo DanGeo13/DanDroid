@@ -1555,6 +1555,8 @@ function WebsiteTab() {
 // Kokoro voice names: first letter = accent, second = gender (e.g. "bf_emma" = British female).
 const KOKORO_ACCENT: Record<string, string> = { a: "American", b: "British", e: "Spanish", f: "French", h: "Hindi", i: "Italian", j: "Japanese", p: "Portuguese", z: "Mandarin" };
 export function voiceLabel(v: { name: string; locale?: string; network?: boolean }) {
+  const own: Record<string, string> = { warm: "Warm — female, relaxed and close", soft: "Soft — female, quieter and breathier", bright: "Bright — female, a little livelier" };
+  if (own[v.name]) return own[v.name];
   const k = v.name.match(/^([abefhijpz])([fm])_([a-z]+)$/i);
   if (k) return `${k[3][0].toUpperCase()}${k[3].slice(1)} — ${KOKORO_ACCENT[k[1].toLowerCase()] ?? ""} ${k[2].toLowerCase() === "f" ? "female" : "male"}`;
   return `${v.name}${v.locale ? ` (${v.locale})` : ""}${v.network ? " · needs internet" : ""}`;
@@ -1677,6 +1679,7 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
       ) : null}
       {row("humanStyle", "Human-sounding replies", "Every bot writes and speaks like a warm, direct person: no filler or fake empathy, matches your mood, has a view when you ask. Lists and steps only when they help. (Based on the Humanizer and behuman guides.)")}
       {row("natural", "Natural delivery", "Speaks phrase by phrase as replies arrive, with small changes in speed and pitch, and pauses where a person would pause. Calls, read-aloud replies and the assistant.")}
+      {s.voice?.ttsEngine === "dandroid-warm" ? row("emotionalDelivery", "Tone that fits", "Pleased about good news, gentle when you've had a hard day, serious about a warning. Off = an even tone.") : null}
       {row("reactions", "Expressive sounds", "Now and then, like a person: “mm-hmm”, a short laugh, a sigh or a breath, written by the AI where they fit and made in the same voice.")}
       {row("smartWaiting", "Wait when I pause mid-thought", "On calls, “the other thing is…” keeps listening instead of answering.")}
       <div class="field">
@@ -1735,7 +1738,7 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
           </div>
           <p class="help">How strong tones are. Tones are small changes in speed and pitch added afterwards (the voice itself has no emotion setting). Laughs only on Expressive.</p>
         </div>
-        {sp.naturalConversation ? row("emotionalDelivery", "Tones", "Warm, gentle, curious, reassuring and so on, where they fit. Off = an even delivery.") : null}
+        {sp.naturalConversation && s.voice?.ttsEngine !== "dandroid-warm" ? row("emotionalDelivery", "Tones", "Warm, gentle, curious, reassuring and so on, where they fit. Off = an even delivery.") : null}
         {sp.naturalConversation ? row("naturalPauses", "Natural pauses", "A short silence between phrases: a little after a sentence, less after a comma, more at a new topic. Follows “Pause before answering”.") : null}
       </details>
     </div>
@@ -1928,7 +1931,7 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
   const post = (path: string, body: object = {}, ok?: string) => run(async () => (await api(`local-voice/${path}`, { method: "POST", body }), reload(), reloadSettings()), ok)();
   const saveVoice = (body: object, ok?: string) => run(async () => (await api("settings/voice", { method: "PUT", body }), reload(), reloadSettings()), ok)();
   const model = (id: string) => (st.models ?? []).find((m: any) => m.id === id);
-  const engineOf: Record<string, string> = { "kokoro-en": "dandroid-kokoro", "kitten-nano-en": "dandroid-kitten", "piper-amy": "dandroid-piper" };
+  const engineOf: Record<string, string> = { "kokoro-warm": "dandroid-warm", "kokoro-en": "dandroid-kokoro", "kitten-nano-en": "dandroid-kitten", "piper-amy": "dandroid-piper" };
   const row = (id: string, extra: any) => {
     const m = model(id);
     if (!m) return null;
@@ -1979,11 +1982,29 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
           <p class="help">English only. It hears the whole sentence once you stop talking (no words appear while you talk).</p>
           <div class="ov-list" style={{ marginTop: ".6rem" }}><span>Speaking with</span><strong>{(st.engines ?? []).find((e: any) => e.name === s.voice?.ttsEngine)?.label ?? "Another voice (see Voice below)"}</strong></div>
           {st.lastSpeakError ? <p class="help">Last on-phone voice problem: {st.lastSpeakError}</p> : null}
-          {["kokoro-en", "kitten-nano-en", "piper-amy"].map((id) =>
+          {model("kokoro-warm") ? <p class="help">DanDroid Warm sounds the most natural. It's also the biggest: allow about 1 GB free while it downloads and unpacks (it then keeps about 400 MB), and use Wi-Fi.</p> : null}
+          {["kokoro-warm", "kokoro-en", "kitten-nano-en", "piper-amy"].map((id) =>
             row(
               id,
               s.voice?.ttsEngine === engineOf[id] ? (
-                <span class="muted">In use (pick the voice under Voice below)</span>
+                id === "kokoro-warm" ? (
+                  <div class="field">
+                    <span class="help">In use. Tap a voice to choose it and hear it.</span>
+                    <div class="seg">
+                      {[["bright", "Bright"], ["warm", "Warm"], ["soft", "Soft"]].map(([v, label]) => (
+                        <button class={(s.voice?.voiceName || "bright") === v ? "on" : ""} aria-pressed={(s.voice?.voiceName || "bright") === v} onClick={run(async () => {
+                          await api("settings/voice", { method: "PUT", body: { voiceName: v } });
+                          reloadSettings();
+                          await api("voice/sample", { body: { engine: "dandroid-warm", voice: v, text: "Oh, great news! The kettle you liked is $42.50 today, down from $59.95. Want me to put it on your list?" } });
+                        })}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <span class="muted">In use (pick the voice under Voice below)</span>
+                )
               ) : (
                 <button class="btn primary" onClick={() => saveVoice({ ttsEngine: engineOf[id], voiceName: "" }, "Voice changed")}>Use this voice</button>
               ),

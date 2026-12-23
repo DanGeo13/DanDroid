@@ -145,7 +145,26 @@ class SpeechPlayerTest {
         assertEquals(16_000, back.rate)
         assertEquals(16_000, back.samples.size)
         val t = SpeechPlayer.trimSilence(back)
-        assertEquals(8001 + 2 * 320, t.samples.size)
+        assertEquals(8001 + 320 + 960, t.samples.size)
+    }
+
+    @Test fun blendedVoiceIsAShareOfEachVoiceAndLeavesTheRestAlone() {
+        // Three pretend voices of two numbers each (sound, speaking). The third gets a mix's sound, and the second's way of speaking.
+        val bb = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        listOf(1f, 2f, 11f, 12f, 0f, 0f).forEach { bb.putFloat(it) }
+        val out = java.nio.ByteBuffer.wrap(LocalVoice.blend(bb.array(), mapOf(2 to LocalVoice.Blend(mapOf(0 to 0.7f, 1 to 0.3f), mapOf(1 to 1f))), 2, 2)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val got = List(6) { out.getFloat() }
+        listOf(1f, 2f, 11f, 12f, 4f, 12f).forEachIndexed { i, want -> assertEquals(want, got[i], 0.001f) }
+    }
+
+    @Test fun everyVoiceAndMoodHasItsOwnPlace() {
+        val moods = listOf(null, "normal", "excited", "gentle", "serious", "curious")
+        val places = listOf("bright", "warm", "soft").flatMap { v -> moods.map { LocalVoice.place(v, it) } }
+        assertEquals(18, places.toSet().size)
+        assertTrue(places.all { it in 0..53 })
+        assertEquals(LocalVoice.place("bright", null), LocalVoice.place("bright", "steady"))
+        assertEquals("a voice without moods stays itself", LocalVoice.place("af_heart", null), LocalVoice.place("af_heart", "excited"))
+        assertEquals(LocalVoice.place("bright", null), LocalVoice.place(null, null))
     }
 
     @Test fun recordedEpisodePausesAtItsPositionAndResumesThere() {

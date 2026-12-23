@@ -65,6 +65,15 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7c. A calmer, clearer voice (engine 0.18.10, app 0.19.12)
+
+- [ ] Ask "What does $12.50/kg for 2 kg come to?" and have it read aloud. Prices are said properly, with a breath between
+      sentences.
+- [ ] Settings → Voice & assistant → On-phone voice: on Wi-Fi, download **DanDroid Warm**, then tap **Use this voice**.
+- [ ] Listen to a long answer. If there are gaps between sentences, the phone can't keep up: go back to the older Kokoro.
+- [ ] Say "Guess what, I got the job!", then "I've had a really rough day". The tone should be different each time.
+- [ ] Tap **Bright**, **Warm** and **Soft** beside it to hear each one. Move the speed if it still feels fast or slow.
+
 ## 7b. Free AI first (engine 0.18.9)
 
 - [ ] Settings → AI: switch on Groq and OpenRouter and add each key there. **Free AI first** shows both as ready.

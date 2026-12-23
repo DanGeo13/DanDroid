@@ -68,7 +68,7 @@ test("live call: greets by name, streams speech early, can be interrupted, ends 
         chunks: ["Your next class", " is at 11, in room 4.", " After that", " you're free until lunch."],
         chunkDelay: 250,
         onChunk: (i) => {
-          if (i === 3) firstPieceSaidBeforeEnd = ph.st.says.some((s) => /next class is at 11/.test(s.text));
+          if (i === 3) firstPieceSaidBeforeEnd = ph.st.says.some((s) => /next class is at eleven/.test(s.text));
         },
       };
     // A long answer that gets interrupted after the first piece.

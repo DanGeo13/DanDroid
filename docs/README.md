@@ -44,6 +44,8 @@ how things work now. Where work stands is in [STATUS.md](STATUS.md).
 - [memory/MEMORY.md.schema.md](memory/MEMORY.md.schema.md): MEMORY.md schema
 - [memory/architecture.md](memory/architecture.md): Memory architecture (Phase 3)
 - [voice/local-voice.md](voice/local-voice.md): On-phone voice (Phase 8, steps C and D)
+- [voice/warm-voice.md](voice/warm-voice.md): DanDroid Warm, the pace of speech, how prices are said, and its moods
+- [voice/training-pipeline.md](voice/training-pipeline.md): Training a voice that stresses the right words (design)
 
 ## Plans
 

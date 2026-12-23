@@ -17,11 +17,11 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
 
     data class Pcm(val rate: Int, val samples: ShortArray)
     data class Tag(val turn: String, val seq: Int)
-    data class Voice(val engine: String?, val name: String?, val pitch: Float = 1f, val rate: Float = 1f)
+    data class Voice(val engine: String?, val name: String?, val pitch: Float = 1f, val rate: Float = 1f, val mood: String? = null)
 
     sealed class Item {
         abstract val tag: Tag?
-        data class Speech(val text: String, val rate: Float = 1f, val pitch: Float = 1f, override val tag: Tag? = null) : Item()
+        data class Speech(val text: String, val rate: Float = 1f, val pitch: Float = 1f, override val tag: Tag? = null, val mood: String? = null) : Item()
         data class Pause(val ms: Int, override val tag: Tag? = null) : Item()
         data class Clip(val name: String, override val tag: Tag? = null) : Item()
         /** A recorded file (e.g. a podcast episode) from [startMs]; its position is reported while it plays. */
@@ -141,9 +141,11 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
 
     private fun render(item: Item, voice: Voice): Pcm? = when (item) {
         is Item.Speech -> {
-            val p = trimSilence(synth.speech(item.text, voice))
+            // A mood is a way of speaking the voice itself has, so its speed is the voice's own too (clearer than stretching the sound).
+            val v = if (item.mood != null) voice.copy(rate = voice.rate * item.rate, mood = item.mood) else voice
+            val p = trimSilence(synth.speech(item.text, v))
             lastRate = p.rate
-            applySonic(p, item.rate, item.pitch)
+            if (item.mood != null) p else applySonic(p, item.rate, item.pitch)
         }
         is Item.Pause -> Pcm(lastRate, ShortArray((lastRate.toLong() * item.ms.coerceIn(0, 5000) / 1000).toInt()))
         // A reaction that can't be made naturally becomes a short beat instead.
@@ -234,16 +236,15 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
         }
 
         /** Drops near-silence at the start and end, so phrases join without gaps. */
-        fun trimSilence(p: Pcm, threshold: Int = 300): Pcm {
+        fun trimSilence(p: Pcm, threshold: Int = 160): Pcm {
             val s = p.samples
             var a = 0
             while (a < s.size && kotlin.math.abs(s[a].toInt()) < threshold) a++
             var b = s.size
             while (b > a && kotlin.math.abs(s[b - 1].toInt()) < threshold) b--
             if (a == 0 && b == s.size) return p
-            // Keep 20 ms either side so words aren't clipped.
-            val pad = p.rate / 50
-            return Pcm(p.rate, s.copyOfRange(maxOf(0, a - pad), minOf(s.size, b + pad)))
+            // Keep 20 ms before and 60 ms after: soft endings ("six", "yes", a breathy voice) fade out instead of being cut.
+            return Pcm(p.rate, s.copyOfRange(maxOf(0, a - p.rate / 50), minOf(s.size, b + p.rate * 60 / 1000)))
         }
 
         fun writeWav(p: Pcm): ByteArray {

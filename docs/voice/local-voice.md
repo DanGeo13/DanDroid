@@ -10,7 +10,8 @@ switch these on in **Settings → Voice → On-phone voice** (or ask any bot, e.
 |---|---|---|---|
 | Listening | Moonshine Tiny (English, int8) | 108 MB | Hears the whole sentence after you stop talking |
 | Voice detection | Silero VAD | 0.6 MB | Comes with Listening; decides when you've stopped |
-| Voice | Kokoro (int8, 11 voices) | 103 MB | Most natural |
+| Voice | DanDroid Warm (Kokoro v1.0, full size) | 350 MB | Most natural; see [warm-voice.md](warm-voice.md) |
+| Voice | Kokoro (int8, 11 voices) | 103 MB | The older one, smaller |
 | Voice | Kitten Nano (8 voices) | 27 MB | Smallest |
 | Voice | Piper Amy | 67 MB | Quickest |
 
@@ -27,7 +28,7 @@ model's folder.
 - **Listening:** `voice.listenEngine` = `"phone"` (default) or `"local"`. The engine passes it to the app's
   `/voice/listen`. On calls, DanDroid's recognizer is tried first when chosen. If it has a problem (other than
   "heard nothing"), the app uses the phone's speech service straight away, and the reply says `fallback`.
-- **Speaking:** the on-phone voices show up as voice engines `dandroid-kokoro`, `dandroid-kitten`,
+- **Speaking:** the on-phone voices show up as voice engines `dandroid-warm`, `dandroid-kokoro`, `dandroid-kitten`,
   `dandroid-piper`, so the usual Voice engine and Voice pickers choose them. They're used for replies read aloud,
   calls, reactions ("mm-hmm") and podcasts. If one fails, the phone's default voice says it instead.
 - **Any bot or the Improver:** the `local_voice` tool (status, download, use_listen, use_voice, use_phone_listen,

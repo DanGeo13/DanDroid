@@ -1838,24 +1838,24 @@ function adminTools(): Tool[] {
     {
       group: "core",
       admin: true,
-      risk: (i) => (i.action === "download" ? "Downloads a voice model of 25–110 MB (use Wi-Fi)" : i.action === "delete" ? `Deletes the on-phone voice model ${i.id}` : null),
+      risk: (i) => (i.action === "download" ? `Downloads a voice model of ${/warm/.test(String(i.id)) ? "350 MB, needing about 1 GB free" : "25–110 MB"} (use Wi-Fi)` : i.action === "delete" ? `Deletes the on-phone voice model ${i.id}` : null),
       spec: {
         name: "local_voice",
         description:
-          "DanDroid's on-phone voice (free, private, works offline): speech recognition (Moonshine) and voices (kokoro = most natural, kitten = smallest, piper = quick). status; download (id: listen, kokoro, kitten or piper); use_listen / use_phone_listen (switch listening to the on-phone recognizer or back to the phone's); use_voice (voice: dandroid-kokoro | dandroid-kitten | dandroid-piper, optional voice_name) / use_phone_voice; delete. If an on-phone part fails, the phone's own speech is used automatically.",
+          "DanDroid's on-phone voice (free, private, works offline): speech recognition (Moonshine) and voices (warm = DanDroid Warm, the most natural, a female voice whose tone follows what it says, 350 MB, needs app 0.19.12; kokoro = the older one, smaller; kitten = smallest, piper = quick). status; download (id: listen, warm, kokoro, kitten or piper); use_listen / use_phone_listen (switch listening to the on-phone recognizer or back to the phone's); use_voice (voice: dandroid-warm | dandroid-kokoro | dandroid-kitten | dandroid-piper, optional voice_name) / use_phone_voice; delete. If an on-phone part fails, the phone's own speech is used automatically.",
         inputSchema: obj(
           {
             action: { type: "string", enum: ["status", "download", "delete", "use_listen", "use_phone_listen", "use_voice", "use_phone_voice"] },
-            id: str("listen, kokoro, kitten or piper (or a model id from status)"),
-            voice: str("dandroid-kokoro, dandroid-kitten or dandroid-piper"),
-            voice_name: str("A voice of that engine, e.g. af_bella or bm_george for Kokoro (status lists them per engine)"),
+            id: str("listen, warm, kokoro, kitten or piper (or a model id from status)"),
+            voice: str("dandroid-warm, dandroid-kokoro, dandroid-kitten or dandroid-piper"),
+            voice_name: str("A voice of that engine, e.g. warm, soft or bright for dandroid-warm, af_bella for Kokoro (status lists them per engine)"),
           },
           ["action"],
         ),
       },
       run: async (_c, i) => {
         const lv = await import("../local-voice.ts");
-        const short: Record<string, string> = { kokoro: "dandroid-kokoro", kitten: "dandroid-kitten", piper: "dandroid-piper" };
+        const short: Record<string, string> = { warm: "dandroid-warm", kokoro: "dandroid-kokoro", kitten: "dandroid-kitten", piper: "dandroid-piper" };
         const id = String(i.id ?? "");
         if (i.action === "download") return `Downloading ${await lv.download(short[id] ?? id)} on the phone. Check progress with local_voice status, then switch it on (use_listen or use_voice).`;
         if (i.action === "delete") return `Deleted ${await lv.remove(short[id] ?? id)}. The phone's own speech is used where it was.`;
@@ -1880,7 +1880,7 @@ function adminTools(): Tool[] {
           `Voice: ${st.voiceEngine || "phone's own default"}`,
           st.download ? `Downloading ${st.download.id}: ${mb(st.download.done)} of ${mb(st.download.total)}` : "",
           `Models: ${st.models.map((m) => `${m.id} (${m.label}, ${mb(m.bytes)}): ${m.installed ? "downloaded" : "not downloaded"}${m.error ? ` — last download failed: ${m.error}` : ""}`).join("; ")}`,
-          "Voices per engine: dandroid-kokoro: af, af_bella, af_nicole, af_sarah, af_sky, am_adam, am_michael, bf_emma, bf_isabella, bm_george, bm_lewis; dandroid-kitten: expr-voice-2-m/-f … expr-voice-5-m/-f; dandroid-piper: amy",
+          "Voices per engine: dandroid-warm: bright (default), warm, soft, af_heart, af_bella, af_aoede, af_nicole, bf_emma, am_michael, am_fenrir, bm_george; dandroid-kokoro: af, af_bella, af_nicole, af_sarah, af_sky, am_adam, am_michael, bf_emma, bf_isabella, bm_george, bm_lewis; dandroid-kitten: expr-voice-2-m/-f … expr-voice-5-m/-f; dandroid-piper: amy",
           st.lastListenError ? `Last on-phone listening problem: ${st.lastListenError}` : "",
           st.lastSpeakError ? `Last on-phone voice problem: ${st.lastSpeakError}` : "",
         ].filter(Boolean).join("\n");
