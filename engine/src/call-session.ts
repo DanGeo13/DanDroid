@@ -559,7 +559,8 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     }
     // A reply that didn't stream (some AIs) is spoken in phrases.
     if (!turn.spoke) {
-      const whole = reply?.trim() || (info?.failed ? "Sorry, something went wrong there." : "Done.");
+      const whole = reply?.trim().replace(/\s*\(Forecast by Open-Meteo\.\)$/, "") || // (the credit is in the chat)
+        (info?.failed ? "Sorry, something went wrong there." : "Done.");
       if (nat) {
         const c = new NaturalChunker();
         for (const p of [...c.push(`${whole}\n`), ...c.flush()]) speakNatural(p);
