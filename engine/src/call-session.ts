@@ -118,7 +118,7 @@ interface Turn {
   /** It said "let me check" and is working in the background: talking doesn't cancel it. */
   working: boolean;
   /** Voice timing for the usage ledger (Phase 8.7). Times are Date.now() values. */
-  timing?: { stt?: string; silenceMs?: number; beatMs: number; firstTokenAt?: number; firstQueuedAt?: number; leadMs?: number; recorded?: boolean; player: boolean };
+  timing?: { stt?: string; silenceMs?: number; heardMs?: number; beatMs: number; firstTokenAt?: number; firstQueuedAt?: number; leadMs?: number; recorded?: boolean; player: boolean };
   /** The tool it's using now (for progress updates). */
   tool?: string;
 }
@@ -146,6 +146,10 @@ export interface Live {
   local: boolean;
   /** DanDroid hears by itself (its own microphone and recognizer), so a call needs none of the phone's speech service. */
   ears: boolean;
+  /** The phone can go quiet without losing the reply, so a sound only ends it once it turns out to be you. */
+  canHold: boolean;
+  /** Quiet right now, finding out who made that sound. */
+  held: boolean;
   /** You muted yourself. */
   muted: boolean;
   /** The phone gives no sound from the microphone at all. */
@@ -170,7 +174,7 @@ export interface Live {
   /** Per-attempt status of the last listens (never what was said). */
   listenLog: ListenAttempt[];
   /** How the last thing you said was heard: which recognizer and the silence window (for voice timing). */
-  lastHeard?: { stt: string; silenceMs: number };
+  lastHeard?: { stt: string; silenceMs: number; tookMs?: number };
 }
 
 const live = new Map<string, Live>();
@@ -197,7 +201,7 @@ export function runCall(callId: string) {
   if (existing?.active) return existing;
   const c = getCall(callId);
   if (!c || c.state !== "active") throw new Error("This call isn't active.");
-  const l: Live = { callId, phase: "connecting", lines: [], note: "", active: true, interruptions: 0, turn: null, holds: new Map(), player: false, local: false, ears: false, muted: false, blocked: false, beatUntil: 0, woke: null, resumeAsked: false, firstAudioMs: [], interruptMs: [], background: [], botId: c.botId, textReply: false, listenFailures: 0, listenLog: [] };
+  const l: Live = { callId, phase: "connecting", lines: [], note: "", active: true, interruptions: 0, turn: null, holds: new Map(), player: false, local: false, ears: false, canHold: false, held: false, muted: false, blocked: false, beatUntil: 0, woke: null, resumeAsked: false, firstAudioMs: [], interruptMs: [], background: [], botId: c.botId, textReply: false, listenFailures: 0, listenLog: [] };
   live.set(callId, l);
   void conversation(l, c.botId, c.direction === "incoming" ? c.openingLine || c.reason : "")
     .catch((e) => (l.note = (e as Error).message))
@@ -265,11 +269,27 @@ async function finish(l: Live) {
   setTimeout(() => live.delete(l.callId), 10 * 60_000);
 }
 
+/** How the last spoken reply went (Settings shows it): numbers and where the sound came out, never what was said. */
+let lastReply: { at: string; heardMs?: number; aiMs?: number; voiceMs?: number; played: boolean; through?: string; volume?: number } | null = null;
+export const lastVoiceReply = () => lastReply;
+async function noteReply(t: Turn, firstAudioMs?: number) {
+  const m = t.timing!;
+  lastReply = {
+    at: new Date().toISOString(), heardMs: m.heardMs, aiMs: m.firstQueuedAt ? m.firstQueuedAt - t.startedAt : undefined,
+    voiceMs: firstAudioMs !== undefined ? firstAudioMs + (m.leadMs ?? 0) : undefined, played: firstAudioMs !== undefined,
+  };
+  const mine = lastReply;
+  await sleep(700); // where the sound comes out is known once it has played a moment
+  const st = await bridge<{ out?: { through?: string; volume?: number } }>("/speech/state", {}).catch(() => null);
+  if (st?.out) Object.assign(mine, { through: st.out.through || undefined, volume: st.out.volume });
+}
+
 /** Writes this reply's voice timing to the usage ledger, once. Numbers only. */
 function recordTurnTiming(t: Turn, firstAudioMs?: number) {
   const m = t.timing;
   if (!m || m.recorded) return;
   m.recorded = true;
+  if (m.player) void noteReply(t, firstAudioMs);
   const v = voiceParams();
   const heardToToken = m.firstTokenAt ? m.firstTokenAt - t.startedAt : undefined;
   const audioAt = m.firstQueuedAt !== undefined && firstAudioMs !== undefined ? m.firstQueuedAt + firstAudioMs + (m.leadMs ?? 0) : undefined;
@@ -308,6 +328,7 @@ function cancelTurn(l: Live) {
     if (l.lines[t.line]) l.lines[t.line].interrupted = true;
   }
   l.turn = null;
+  l.held = false; // (stopping ends that too)
   // Nothing stale keeps playing: what's queued for that reply is cleared.
   if (l.player) void bridge("/speech/stop", {}).catch(() => {});
 }
@@ -384,13 +405,36 @@ async function speakLine(l: Live, text: string, flush = false) {
   await play(l, newId("line"), [makePhrase(0, text, false)], { flush });
 }
 
+/** Ends the quiet: carry on where it was, or (`stop`) drop what was being said. */
+async function letGo(l: Live, how: "carry on" | "false alarm" | "stop" = "carry on") {
+  if (!l.held) return;
+  l.held = false;
+  await (how === "stop" ? bridge("/speech/stop", {}) : bridge("/speech/release", { falseAlarm: how === "false alarm" })).catch(() => {});
+}
+
+const plainWords = (t: string) => t.toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9' ]/g, " ").split(/\s+/).filter(Boolean);
+/** DanDroid's own voice, picked up by the microphone: nearly all of it is in what it was just saying. */
+export function isEcho(heard: string, said: string): boolean {
+  const h = plainWords(heard);
+  if (h.length < 3) return false;
+  const s = ` ${plainWords(said).join(" ")} `;
+  // In runs of three, so a few shared words ("are you", "speaking") don't count.
+  let same = 0;
+  for (let i = 0; i + 3 <= h.length; i++) if (s.includes(` ${h.slice(i, i + 3).join(" ")} `)) same++;
+  return same / (h.length - 2) >= 0.7;
+}
+
+const NUDGE = /^(?:(?:ok(?:ay)?|hey|hi|hello|um+|so|well)[,. ]+)?(?:hello|hey|hi|you there|are you (?:still )?(?:there|speaking|talking|listening|working|thinking|here)|can you hear me|do you hear me|did you hear (?:me|that)|i (?:can't|cannot|can not|don't) hear (?:you|anything)|(?:is )?(?:anyone|anybody) there|what's (?:taking so long|happening)|come on)(?: (?:now|yet|today|maus|dandroid))?[.!?, ]*$/i;
+/** "Hello? Are you there?" while waiting for an answer: not a new question, so the answer isn't started again. */
+export const isNudge = (t: string) => NUDGE.test(t.trim().replace(/’/g, "'"));
+
 /** Waits while Maus thinks or talks; returns "speech" the moment you start talking. */
 async function waitWhileBusy(l: Live): Promise<"speech" | "idle"> {
   let errors = 0;
   while (l.active) {
     const busy = Boolean(l.turn && !l.turn.done);
     const bargeIn = speechPrefs().interruptByVoice;
-    const st = await bridge<{ speech?: boolean; speaking?: boolean; error?: string }>("/voice/await-speech", { maxMs: 250, bargeIn }, 5000).catch((e) => ({ error: (e as Error).message, speech: false, speaking: false }));
+    const st = await bridge<{ speech?: boolean; speaking?: boolean; error?: string }>("/voice/await-speech", { maxMs: 250, bargeIn, hold: l.ears && l.canHold }, 5000).catch((e) => ({ error: (e as Error).message, speech: false, speaking: false }));
     if (st.speech && (bargeIn || (!busy && !st.speaking))) return "speech";
     if (st.error) {
       // No interrupting without the microphone: just wait for Maus to finish.
@@ -417,7 +461,7 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
   const nChunker = new NaturalChunker();
   let lastBreak: "sentence" | "clause" | "topic" | "none" = "none";
   const turn: Turn = { id, botId, done: false, cancelled: false, spoke: false, line: -1, off: () => {}, phrases: [], muted: false, asked: text, startedAt: Date.now(), working: false };
-  turn.timing = { stt: l.lastHeard?.stt, silenceMs: l.lastHeard?.silenceMs, beatMs: Math.max(0, l.beatUntil - turn.startedAt), player: l.player };
+  turn.timing = { heardMs: l.lastHeard?.tookMs, stt: l.lastHeard?.stt, silenceMs: l.lastHeard?.silenceMs, beatMs: Math.max(0, l.beatUntil - turn.startedAt), player: l.player };
   l.turn = turn;
   setPhase(l, "thinking");
   const speakPiece = (piece: string, pauseMs = 0) => {
@@ -556,7 +600,7 @@ async function sayAside(l: Live, text: string) {
 
 /** How long from queuing the first phrase until it was heard (shown on the call screen). */
 async function trackFirstAudio(l: Live, turnId: string, turn?: Turn) {
-  for (let i = 0; i < 40 && l.active; i++) {
+  for (let i = 0; i < 100 && l.active && !turn?.cancelled; i++) {
     await sleep(150);
     const st = await bridge<{ current?: { turn: string } | null; firstAudioMs?: number }>("/speech/state", {}).catch(() => null);
     if (st?.current?.turn === turnId && (st.firstAudioMs ?? -1) >= 0) {
@@ -577,7 +621,7 @@ export function sentenceStart(phrases: { seq: number; text: string }[], seq: num
   return phrases[i].seq;
 }
 
-type Heard = { blocked?: boolean; text?: string; guesses?: string[]; scores?: number[]; missed?: boolean; error?: string; nods?: number; code?: number; message?: string };
+type Heard = { tookMs?: number; blocked?: boolean; text?: string; guesses?: string[]; scores?: number[]; missed?: boolean; error?: string; nods?: number; code?: number; message?: string };
 /**
  * One listen: after an interruption, on-device with a pre-roll so the first word is kept. A recoverable
  * failure (codes 8, 11, 13 or a timeout) is retried twice with a short wait, then the phone's other
@@ -623,7 +667,7 @@ export async function listen(l: Pick<Live, "local"> & Partial<Pick<Live, "listen
   });
   const res = await listenWithRetry(opts.once ? options.slice(0, 1) : options, { ...(opts.once ? { retries: 0 } : {}), stop: () => l.active === false || micLent() });
   const okAttempt = [...res.attempts].reverse().find((a) => a.status === "ok");
-  if (okAttempt && l.listenLog) l.lastHeard = { stt: okAttempt.option, silenceMs };
+  if (okAttempt && l.listenLog) l.lastHeard = { stt: okAttempt.option, silenceMs, tookMs: (res.reply as Heard).tookMs };
   if (l.listenLog) {
     l.listenLog.push(...res.attempts);
     if (l.listenLog.length > 30) l.listenLog.splice(0, l.listenLog.length - 30);
@@ -658,7 +702,7 @@ async function finishThought(l: Live, text: string): Promise<string> {
       nodded = true;
       void enqueueSpeech({ items: [{ kind: "clip", name: "mm-hmm", seq: 0 }], turn: "nod", ...voiceParams() }).catch(() => {});
     }
-    const more = await listen(l, { preroll: 300, silenceMs: 1200, timeoutSec: 8 });
+    const more = await listen(l, { preroll: 300, silenceMs: 1200, timeoutSec: l.ears ? 2 : 8 });
     const t = (more.text ?? "").trim();
     if (!t) break;
     full = `${full} ${t}`;
@@ -756,7 +800,9 @@ async function conversation(l: Live, botId: string, reason: string) {
   await bridge("/voice/call-mode", { on: true }).catch(() => {});
   // Newer app: phrase player and on-device listening.
   const prefs = speechPrefs();
-  l.player = prefs.natural && Boolean(await bridge("/speech/state", {}).then(() => true).catch(() => false));
+  const can = await bridge<{ canHold?: boolean }>("/speech/state", {}).catch(() => null);
+  l.player = prefs.natural && Boolean(can);
+  l.canHold = Boolean(can?.canHold);
   l.local = l.player && Boolean(await bridge<{ onDevice?: boolean }>("/voice/local-available", {}).then((r) => r.onDevice).catch(() => false));
   l.ears = l.player && (await ownEars().catch(() => false));
   if (l.ears) {
@@ -778,6 +824,7 @@ async function conversation(l: Live, botId: string, reason: string) {
   let failures = 0;
   while (l.active) {
     const waitStart = Date.now();
+    await letGo(l); // nothing below asked for quiet any more
     if (micLent() || l.muted) {
       await sleep(200); // you're dictating something else, or muted: the call waits
       quietSince = Date.now();
@@ -789,7 +836,17 @@ async function conversation(l: Live, botId: string, reason: string) {
     if (Date.now() - waitStart > 400) quietSince = Date.now(); // Maus was talking: quiet counts from now
     let interrupted: Turn | null = null;
     let stoppedAt: { seq: number; fraction: number } | null = null;
+    // It goes quiet while it finds out what the sound was, and loses nothing: the answer is still being got ready.
+    const gentle = l.ears && l.canHold;
+    let begun = false; // it had started saying the reply
+    let overIt = false; // its voice was coming out at the time
     if (w === "speech") {
+      if (gentle) {
+        l.held = true;
+        const st = await bridge<{ stopped?: { turn: string; seq: number } | null; fraction?: number }>("/speech/hold", {}).catch(() => null);
+        overIt = Boolean(st?.stopped);
+        if (st?.stopped && l.turn && st.stopped.turn === l.turn.id) stoppedAt = { seq: st.stopped.seq, fraction: Number(st.fraction ?? 0) };
+      }
       // A background job that's now speaking its answer counts as the reply being interrupted.
       const speakingJob = [...l.background].reverse().find((b) => b.spoke && !b.cancelled);
       if (!(l.turn && !l.turn.cancelled) && speakingJob) {
@@ -803,9 +860,13 @@ async function conversation(l: Live, botId: string, reason: string) {
         l.turn = null;
       } else if (t) {
         // Stop and keep quiet, but keep the reply until we know what you said.
-        (interrupted = t).muted = true;
-        stoppedAt = await stopInfo(l, t);
-      } else if (l.lines.at(-1)?.who === "maus") l.lines[l.lines.length - 1].interrupted = true;
+        interrupted = t;
+        begun = t.spoke;
+        if (!gentle) {
+          t.muted = true;
+          stoppedAt = await stopInfo(l, t);
+        }
+      } else if (!gentle && l.lines.at(-1)?.who === "maus") l.lines[l.lines.length - 1].interrupted = true;
       l.interruptions++;
       void bridge<{ interruptMs?: number }>("/speech/state", {})
         .then((st) => {
@@ -817,13 +878,13 @@ async function conversation(l: Live, botId: string, reason: string) {
         })
         .catch(() => {});
     }
-    setPhase(l, "listening");
+    if (!gentle || w !== "speech") setPhase(l, "listening");
     let heardVoice = w === "speech";
     let r: Heard;
     if (l.ears) {
       // Its own voice detector listens all the time, however softly you talk: nothing to wait for first. Short goes, so
       // a job that finishes in the background can speak up. After a cut-in, a few seconds decide if it was really you.
-      r = await listen(l, { preroll: w === "speech" ? 1000 : 300, timeoutSec: w === "speech" ? 3 : 8 });
+      r = await listen(l, { preroll: w === "speech" ? 1000 : 300, timeoutSec: w === "speech" ? (gentle ? 1 : 3) : 8 });
       l.blocked = Boolean(r.blocked);
       if (l.blocked && l.active && !micLentSince(waitStart)) {
         l.note = r.error ?? "";
@@ -873,11 +934,25 @@ async function conversation(l: Live, botId: string, reason: string) {
     l.listenFailures = 0;
     failures = 0;
     let text = (r.text ?? "").trim();
+    if (gentle && w === "speech") {
+      const t = interrupted ?? l.background.find((b) => !b.done && !b.cancelled) ?? null;
+      const saying = l.lines.filter((x) => x.who === "maus").slice(-2).map((x) => x.text).join(" ");
+      if (!text || (overIt && isEcho(text, saying))) {
+        // A noise, or its own voice in the microphone: carry on as if nothing happened.
+        await letGo(l, overIt ? "false alarm" : "carry on");
+        continue;
+      }
+      if (t && !t.done && !t.spoke && isNudge(text)) {
+        l.lines.push({ at: Date.now(), who: "you", text });
+        changed(l);
+        continue; // the answer is on its way; asking again would only start it from the beginning
+      }
+    } else if (text && l.ears && Date.now() - waitStart < 4000 && isEcho(text, l.lines.at(-1)?.who === "maus" ? l.lines.at(-1)!.text : "")) continue; // the tail of its own last words
     if (!text && l.ears) {
       // A cough or a door, not you: pick the reply up again where it stopped.
       if (interrupted && !interrupted.cancelled) {
         // Nothing was cut off when it had just finished what it had to say: then there's nothing to repeat.
-        const from = stoppedAt ? sentenceStart(interrupted.phrases, stoppedAt.seq) : interrupted.spoke ? Infinity : 0;
+        const from = stoppedAt ? sentenceStart(interrupted.phrases, stoppedAt.seq) : begun ? Infinity : 0; // (written meanwhile, but not heard: all of it)
         if (from < Infinity || !interrupted.done) await resume(l, { botId, name: botName, turn: interrupted, resumeSeq: from }, "continue");
         else cancelTurn(l);
       } else if (Date.now() - quietSince > EARS_QUIET_MS) break; // nobody there: ends without a fuss
@@ -919,6 +994,8 @@ async function conversation(l: Live, botId: string, reason: string) {
     if (speechPrefs().holdByVoice && isHoldRequest(text)) {
       l.lines.push({ at: Date.now(), who: "you", text });
       changed(l);
+      if (!l.turn) await letGo(l, "stop");
+      l.held = false; // (holding on stops the voice itself)
       await holdOn(l, botId, botName);
       continue;
     }
@@ -927,8 +1004,14 @@ async function conversation(l: Live, botId: string, reason: string) {
     const working = l.background.filter((t) => !t.done && !t.cancelled);
     const kind = interrupted || working.length ? interruptionKind(text) : "content";
     if (kind === "backchannel") {
-      if (interrupted && !interrupted.cancelled) await resume(l, { botId, name: botName, turn: interrupted, resumeSeq: stoppedAt ? sentenceStart(interrupted.phrases, stoppedAt.seq) : 0 }, "continue");
+      if (l.held) await letGo(l);
+      else if (interrupted && !interrupted.cancelled) await resume(l, { botId, name: botName, turn: interrupted, resumeSeq: stoppedAt ? sentenceStart(interrupted.phrases, stoppedAt.seq) : 0 }, "continue");
       continue; // no new request to the AI
+    }
+    // Really you, with something to say: now what it was saying ends.
+    if (l.held) {
+      if (!interrupted && l.lines.at(-1)?.who === "maus") l.lines[l.lines.length - 1].interrupted = true;
+      await letGo(l, "stop");
     }
     let note = "";
     if (interrupted) {

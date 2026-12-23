@@ -1,5 +1,5 @@
 /**
- * DanDroid's on-phone voice (Phase 8): speech recognition (Moonshine + Silero voice detection) and voices
+ * DanDroid's on-phone voice (Phase 8): speech recognition (Parakeet or Moonshine, + Silero voice detection) and voices
  * (Piper, Kitten, Kokoro) that run inside the Android app with sherpa-onnx — free, private, offline.
  * Off by default: the phone's own recognizer and voices are used until the person switches these on.
  * If an on-phone part fails, the app falls back to the phone's own speech by itself.
@@ -8,13 +8,22 @@ import { bridge, bridgeAvailable } from "./bridge.ts";
 import { settings, updateSettings } from "./settings.ts";
 
 export const VOICE_ENGINES: Record<string, string> = { "dandroid-warm": "kokoro-warm", "dandroid-kokoro": "kokoro-en", "dandroid-kitten": "kitten-nano-en", "dandroid-piper": "piper-amy" };
-export const VOICE_MODELS = ["moonshine-tiny-en", "silero-vad", ...Object.values(VOICE_ENGINES)];
+/** What it hears with: the accurate one, and the small one it managed with before. */
+export const BIG_EARS = "parakeet-en";
+const SMALL_EARS = "moonshine-tiny-en";
+export const EARS = [BIG_EARS, SMALL_EARS];
+export const VOICE_MODELS = [...EARS, "silero-vad", ...Object.values(VOICE_ENGINES)];
 
 export type VoiceModelState = { id: string; kind: "stt" | "vad" | "tts"; label: string; bytes: number; installed: boolean; downloading: boolean; error?: string };
 export type LocalVoiceStatus = {
   available: boolean;
   library: boolean;
   listenReady: boolean;
+  /** The recognizer in use, and whether this phone has the memory for the accurate one (newer app). */
+  listenModel?: string | null;
+  bigEarsFit?: boolean;
+  lastListenMs?: number;
+  lastSpeakMs?: number;
   models: VoiceModelState[];
   engines: { name: string; label: string }[];
   download: { id: string; done: number; total: number } | null;
@@ -50,14 +59,17 @@ export async function ownEars(): Promise<boolean> {
   return Boolean(st.listenReady);
 }
 
-function modelId(id: string) {
-  const m = VOICE_ENGINES[id] ?? (id === "listen" || id === "recognition" ? "moonshine-tiny-en" : id);
+/** The recognizer this phone should have. */
+export const bestEars = (st: LocalVoiceStatus) => (st.bigEarsFit && st.models.some((m) => m.id === BIG_EARS) ? BIG_EARS : SMALL_EARS);
+
+async function modelId(id: string) {
+  const m = VOICE_ENGINES[id] ?? (id === "listen" || id === "recognition" ? bestEars(await status()) : id);
   if (!VOICE_MODELS.includes(m)) throw new Error(`Unknown voice model "${id}". Choose one of: ${VOICE_MODELS.join(", ")}.`);
   return m;
 }
 
 export async function download(id: string) {
-  const m = modelId(id);
+  const m = await modelId(id);
   await bridge("/local-voice/download", { id: m });
   return m;
 }
@@ -70,11 +82,12 @@ export async function importFiles(uris: string[]) {
 }
 
 export async function remove(id: string) {
-  const m = modelId(id);
+  const m = await modelId(id);
   await bridge("/local-voice/delete", { id: m });
+  const other = EARS.includes(m) && (await status()).listenReady; // the other recognizer carries on
   // Stop using what was deleted (the phone's own speech takes over).
   updateSettings((s) => {
-    if ((m === "moonshine-tiny-en" || m === "silero-vad") && s.voice.listenEngine === "local") s.voice.listenEngine = "phone";
+    if (((EARS.includes(m) && !other) || m === "silero-vad") && s.voice.listenEngine === "local") s.voice.listenEngine = "phone";
     if (s.voice.ttsEngine && VOICE_ENGINES[s.voice.ttsEngine] === m) { s.voice.ttsEngine = undefined; s.voice.voiceName = undefined; }
   });
   return m;

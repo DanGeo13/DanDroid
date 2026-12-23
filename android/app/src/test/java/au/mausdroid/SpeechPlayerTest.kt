@@ -264,4 +264,39 @@ class SpeechPlayerTest {
         val t = TextForSpeech.plain("How did Odette\u2019s show go? I\u2019d say \u201cyes\u201d \u2014 pages 3\u20135\u2026")
         assertEquals("How did Odette's show go? I'd say \"yes\", pages 3 to 5...", t)
     }
+
+    @Test fun holdGoesQuietAndLosesNothing() {
+        val synth = FakeSynth({ tone(0.4) })
+        val sink = FakeSink(realTime = true)
+        val p = SpeechPlayer(synth, sink)
+        val items = listOf(SpeechPlayer.Item.Speech("one"), SpeechPlayer.Item.Speech("two"))
+        p.enqueue(items, v)
+        while (sink.written.get() < rate / 10) Thread.sleep(2)
+        p.hold()
+        Thread.sleep(60)
+        val at = sink.written.get()
+        Thread.sleep(400)
+        assertEquals("silent while held", at, sink.written.get())
+        assertEquals("still being made meanwhile", 2, synth.asked.size)
+        assertTrue(p.isSpeaking())
+        p.release()
+        waitIdle(p)
+        assertEquals(items, p.played.toList())
+        assertEquals("every sample is heard once", 2 * (rate * 0.4).toInt().toLong(), sink.written.get())
+        assertEquals("nothing is made twice", 2, synth.asked.size)
+    }
+
+    @Test fun stopEndsAHold() {
+        val sink = FakeSink()
+        val p = SpeechPlayer(FakeSynth({ tone(0.1) }), sink)
+        p.hold()
+        p.enqueue(listOf(SpeechPlayer.Item.Speech("old")), v)
+        Thread.sleep(80)
+        assertEquals(0, sink.written.get())
+        p.stop()
+        val next = SpeechPlayer.Item.Speech("new")
+        p.enqueue(listOf(next), v)
+        waitIdle(p)
+        assertEquals(listOf(next), p.played.toList())
+    }
 }

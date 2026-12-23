@@ -80,8 +80,10 @@ async function newPhone() {
           return send({ queued: body.items.length });
         }
         case "/speech/stop": { st.stops++; const was = speaking() ? st.current : st.lastStopped ?? null; st.speakingUntil = 0; if (was) st.lastStopped = was; return send({ stopped: st.lastStopped ?? null, fraction: st.fraction ?? 1 }); }
+        case "/speech/hold": { st.holds = (st.holds ?? 0) + 1; if (speaking()) { st.left = st.speakingUntil - Date.now(); st.speakingUntil = 0; } return send({ stopped: st.left ? st.current : null, fraction: 0.5 }); }
+        case "/speech/release": (st.releases ??= []).push(Boolean(body.falseAlarm)); if (st.left) st.speakingUntil = Date.now() + st.left; st.left = 0; return send({});
         case "/speech/clear-stopped": st.lastStopped = null; return send({});
-        case "/speech/state": return send({ speaking: speaking(), current: speaking() ? st.current : null, lastStopped: st.lastStopped ?? null, firstAudioMs: 140 });
+        case "/speech/state": return send({ speaking: speaking(), current: speaking() ? st.current : null, lastStopped: st.lastStopped ?? null, firstAudioMs: 140, ...(st.canHold ? { canHold: true, out: { through: "loudspeaker", volume: 70 } } : {}) });
         case "/speech/warm": return send({});
         case "/voice/say": st.sayCalls++; return send({});
         case "/voice/speak": (st.plainSpeak ??= []).push(body); return send({});
@@ -89,6 +91,7 @@ async function newPhone() {
         case "/voice/local-available": return send({ onDevice: !st.noLocal });
         case "/voice/await-speech": {
           await wait(30);
+          if (st.sound?.(speaking())) { st.sound = null; return send({ speech: true, speaking: speaking() }); }
           if (st.interruptAt && st.interruptAt() && speaking()) {
             st.interruptAt = null;
             st.interrupted++;
@@ -747,6 +750,105 @@ test("own ears: a cough doesn't lose the reply; it carries on", async () => {
   } finally {
     await done();
   }
+});
+
+/** A phone that can go quiet without losing the reply. `sound` says when something is heard. */
+async function holdingCall(script) {
+  const t = await callWith(script);
+  t.ph.st.ears = t.ph.st.canHold = true;
+  t.start = async () => {
+    const c = (await t.e.call("/api/calls/start", "POST", {})).data;
+    await t.e.call(`/api/calls/${c.id}/run`, "POST", {});
+    return c;
+  };
+  t.replies = () => t.ph.st.enq.filter((q) => q.turn?.startsWith("callturn"));
+  return t;
+}
+const THREE = { chunks: ["The first thing is the kettle.", " The second thing is the toaster.", " And the third thing is the fridge."], chunkDelay: 30 };
+
+test("a noise before the voice has started, or during it, never costs the reply: it isn't stopped or made again", async () => {
+  for (const during of [false, true]) {
+    const t = await holdingCall(() => THREE);
+    const { ph, e, asked } = t;
+    try {
+      ph.st.heard.push("What should I buy?");
+      ph.st.sound = (speaking) => (during ? speaking : asked.length > 0);
+      const c = await t.start();
+      await e.until(async () => ph.st.releases?.length, "it carries on");
+      await e.until(async () => /fridge/.test((await live(e, c.id)).lines.at(-1).text), "the whole reply");
+      await wait(400);
+      assert.equal(ph.st.stops, 0, "never stopped");
+      const said = t.replies().flatMap((q) => q.items.filter((i) => i.kind === "speech").map((i) => i.text));
+      assert.equal(said.filter((x) => /kettle/.test(x)).length, 1, "made once");
+      assert.equal(asked.length, 1, "the AI is asked once");
+      assert.ok(!(await live(e, c.id)).lines.some((x) => x.interrupted));
+    } finally {
+      await t.done();
+    }
+  }
+});
+
+test("an app that can't go quiet: a noise while it thinks still doesn't cost the reply", async () => {
+  const { ph, e, asked, done } = await callWith(() => THREE);
+  try {
+    ph.st.ears = true;
+    ph.st.heard.push("What should I buy?");
+    ph.st.sound = () => asked.length > 0;
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => ph.st.enq.some((q) => q.items.some((i) => /kettle/.test(i.text ?? ""))), "said out loud, not only shown");
+  } finally {
+    await done();
+  }
+});
+
+test("its own voice in the microphone isn't you; you talking over it is", async () => {
+  const t = await holdingCall((last) => (/Never mind the fridge/.test(last) ? { text: "Okay, no fridge." } : THREE));
+  const { ph, e, asked } = t;
+  try {
+    ph.st.heard.push("What should I buy?");
+    ph.st.sound = (speaking) => speaking && ph.st.heard.push("first thing is the kettle");
+    const c = await t.start();
+    await e.until(async () => ph.st.releases?.includes(true), "a false alarm");
+    assert.equal(asked.length, 1);
+    assert.equal((await live(e, c.id)).lines.filter((x) => x.who === "you").length, 1);
+    ph.st.speakingUntil = Date.now() + 5000;
+    ph.st.sound = (speaking) => speaking && ph.st.heard.push("Never mind the fridge, what about lamps?");
+    await e.until(async () => asked.length === 2, "your question gets through");
+    assert.ok(ph.st.stops >= 1, "and the old reply ends");
+    await e.until(async () => (await live(e, c.id)).lines.some((x) => /no fridge/.test(x.text)), "answered");
+  } finally {
+    await t.done();
+  }
+});
+
+test("'Are you speaking?' while it thinks doesn't start the answer again; Settings can show how the reply went", async () => {
+  const t = await holdingCall(async () => (await wait(1500), { text: "Tuesday is library day." }));
+  const { ph, e, asked } = t;
+  try {
+    ph.st.heard.push("What's on Tuesday?");
+    ph.st.sound = () => asked.length > 0 && ph.st.heard.push("Are you speaking?");
+    const c = await t.start();
+    await e.until(async () => (await live(e, c.id)).lines.some((x) => x.text === "Are you speaking?"), "shown");
+    await e.until(async () => (await live(e, c.id)).lines.some((x) => /library/.test(x.text)), "the first answer arrives");
+    assert.equal(asked.length, 1);
+    const r = await e.until(async () => { const x = (await e.call("/api/voice/last-reply")).data.reply; return x?.through && x; }, "how it went");
+    assert.equal(r.played, true);
+    assert.equal(r.through, "loudspeaker");
+    assert.equal(r.volume, 70);
+    assert.ok(r.aiMs >= 1000, String(r.aiMs));
+  } finally {
+    await t.done();
+  }
+});
+
+test("echoes and nudges are told from real requests", async () => {
+  const cs = await load("src/call-session.ts");
+  const said = "Yes, Dan, I'm speaking now. I've sent you a notification in case you still can't hear me.";
+  for (const x of ["I'm speaking now I've sent you a notification", "in case you still can't hear me"]) assert.ok(cs.isEcho(x, said), x);
+  for (const x of ["Are you speaking?", "I can't hear you", "yes", "what notification have you sent me", "send you a photo"]) assert.ok(!cs.isEcho(x, said), x);
+  for (const x of ["Are you speaking?", "Hello?", "Hey, are you there?", "I can’t hear you.", "I cannot hear you", "hello, can you hear me?"]) assert.ok(cs.isNudge(x), x);
+  for (const x of ["Hello, what's on Friday?", "I can't hear you, call Sam instead", "Are you speaking at assembly?", "stop", "no"]) assert.ok(!cs.isNudge(x), x);
 });
 
 test("own ears: a blocked microphone is shown, not spoken, and the call recovers", async () => {

@@ -1970,7 +1970,9 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
             </p>
           ) : null}
           <div class="ov-list"><span>Listening with</span><strong>{listening ? "On-phone recognizer" : "The phone's speech service"}</strong></div>
+          <LastReply />
           {st.lastListenError ? <p class="help">Last on-phone listening problem: {st.lastListenError}</p> : null}
+          {model("parakeet-en") && st.bigEarsFit !== false ? row("parakeet-en", <span class="muted">{listening ? "In use" : "Ready"}</span>) : null}
           {row(
             "moonshine-tiny-en",
             listening ? (
@@ -2013,6 +2015,19 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
         </>
       )}
     </div>
+  );
+}
+
+/** Where the time went in the last spoken reply, and where it came out: the first thing to look at when a call seems quiet or slow. */
+function LastReply() {
+  const [d] = useLoad<any>("voice/last-reply");
+  const r = d?.reply;
+  if (!r) return null;
+  const s = (ms?: number) => (ms === undefined || ms < 0 ? "?" : `${(ms / 1000).toFixed(1)} s`);
+  return (
+    <p class="help">
+      Last spoken reply: understood you in {s(r.heardMs)}, AI {s(r.aiMs)}, voice {s(r.voiceMs)}. {r.played ? `Played through the ${r.through ?? "phone"}${r.volume !== undefined ? ` at ${r.volume}% volume` : ""}.` : "No sound was played."}
+    </p>
   );
 }
 

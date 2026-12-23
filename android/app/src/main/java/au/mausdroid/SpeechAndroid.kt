@@ -69,14 +69,17 @@ class TtsPhraseSynth(private val ctx: Context, private val recorder: VoiceRecord
     }
 }
 
-class AudioTrackSink(private val callMode: () -> Boolean) : SpeechPlayer.AudioSink {
+class AudioTrackSink(private val ctx: Context, private val callMode: () -> Boolean) : SpeechPlayer.AudioSink {
     private var track: AudioTrack? = null
     private var trackRate = 0
     private var trackCall = false
     private val lock = Object()
 
+    private var checkAt = 0L
+
     private fun trackFor(rate: Int): AudioTrack {
-        val call = callMode()
+        val inCall = callMode()
+        val call = inCall && !CallAudio.plainSound
         track?.let { if (trackRate == rate && trackCall == call) return it }
         track?.run { runCatching { stop() }; release() }
         val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -90,7 +93,9 @@ class AudioTrackSink(private val callMode: () -> Boolean) : SpeechPlayer.AudioSi
             .setBufferSizeInBytes(maxOf(min, rate / 5 * 2)) // ~100 ms: small, so stopping is quick
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
+        if (inCall) runCatching { t.setPreferredDevice(CallAudio.wanted(ctx)) }
         track = t
+        checkAt = 0
         trackRate = rate
         trackCall = call
         return t
@@ -98,8 +103,16 @@ class AudioTrackSink(private val callMode: () -> Boolean) : SpeechPlayer.AudioSi
 
     override fun write(rate: Int, buf: ShortArray, off: Int, len: Int): Int {
         val t = synchronized(lock) { trackFor(rate).also { if (it.playState != AudioTrack.PLAYSTATE_PLAYING) it.play() } }
-        return t.write(buf, off, len)
+        val n = t.write(buf, off, len)
+        // Where the sound really goes is only known once it's playing.
+        val now = System.currentTimeMillis()
+        if (checkAt == 0L) checkAt = now + 250
+        else if (now >= checkAt && callMode()) { checkAt = now + 500; runCatching { CallAudio.check(ctx, t) } }
+        return n
     }
+
+    override fun pause() { synchronized(lock) { track?.run { runCatching { pause() } } } }
+    override fun resume() { synchronized(lock) { track?.run { runCatching { play() } } } }
 
     override fun stopNow() {
         synchronized(lock) { track?.run { runCatching { pause(); flush() } } }

@@ -1,7 +1,7 @@
 import { IconCaptions, IconMic, IconMicOff, IconX } from "./icons.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
-import { EarsSetup, getEars, type Ears } from "./ears.tsx";
+import { EarsSetup, getEars, offerBetter, type Ears } from "./ears.tsx";
 
 type Phase = "connecting" | "listening" | "thinking" | "speaking" | "on-hold" | "ended";
 
@@ -14,7 +14,7 @@ export function CallScreen({ callId, botId, onEnd }: { callId?: string; botId?: 
   const [go, setGo] = useState(Boolean(callId)); // a call from the bot is answered straight away
   useEffect(() => {
     if (go) return;
-    void getEars().then((e) => (e.ready || !e.canGet ? setGo(true) : setEars(e)));
+    void getEars().then((e) => ((e.ready ? !offerBetter(e) : !e.canGet) ? setGo(true) : setEars(e)));
   }, []);
   if (!go)
     return (
@@ -92,7 +92,8 @@ function VoiceMode({ callId, botId, onEnd }: { callId?: string; botId?: string; 
       if (gone) return;
       const db = Number(r?.level ?? -90);
       if (db > -89) quietest = db < quietest ? db : quietest + 0.05;
-      want = r?.speaking || db < -89 ? 0 : Math.min(1, Math.max(0, (db - quietest - 6) / 28));
+      // Only a voice moves it, not the room.
+      want = r?.speaking || r?.voice === false || db < -89 ? 0 : Math.min(1, Math.max(0, (db - quietest - 6) / 28));
       setTimeout(ask, 90);
     };
     const draw = () => {

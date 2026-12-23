@@ -712,9 +712,9 @@ route("POST", "/api/voice/listen", async (req) => {
 });
 /** You tapped the mic again: use what was said so far. */
 /** Yes to DanDroid's own listener: use it, and fetch it if it isn't here yet. */
-route("POST", "/api/voice/ears", async () => {
+route("POST", "/api/voice/ears", async (req) => {
   localVoice.setListen("local");
-  if (!(await localVoice.ownEars())) await localVoice.download("listen");
+  if (req.body?.better || !(await localVoice.ownEars())) await localVoice.download("listen");
   return json({ ok: true });
 });
 route("POST", "/api/voice/listen-done", async () => json(await bridge("/voice/listen-done", {}).catch(() => ({}))));
@@ -722,12 +722,14 @@ route("GET", "/api/voice/level", async () => json(await bridge("/voice/level", {
 /** Can DanDroid hear by itself, and if not, could it (a one-time download)? */
 route("GET", "/api/voice/ears", async () => {
   const st = await localVoice.status();
-  const parts = st.models.filter((m) => m.id === "moonshine-tiny-en" || m.id === "silero-vad");
+  const best = localVoice.bestEars(st);
+  const parts = st.models.filter((m) => m.id === best || m.id === "silero-vad");
   const wanted = parts.filter((m) => !m.installed);
   const ready = await localVoice.ownEars();
   const downloading = Boolean(st.download && parts.some((m) => m.id === st.download!.id));
   return json({
-    ready, canGet: !ready && st.available && st.library, // (also when the phone's listener was chosen once: then it only needs switching on)
+    // It hears already, but this phone could hear much better.
+    ready, better: ready && wanted.some((m) => m.id === best), canGet: !ready && st.available && st.library, // (also when the phone's listener was chosen once: then it only needs switching on)
     bytes: wanted.reduce((n, m) => n + m.bytes, 0), downloading,
     progress: downloading && st.download!.total > 0 ? st.download!.done / st.download!.total : null, error: wanted.find((m) => m.error)?.error ?? null,
   });
@@ -746,6 +748,8 @@ route("DELETE", "/api/dictation/words/:word", (_r, [word]) => (dictation.removeW
 route("POST", "/api/dictation/tidy", (req) => json({ text: dictation.understand(req.body ?? {}) }));
 route("POST", "/api/dictation/compare", (req) => json({ offer: dictation.fixedWord(String(req.body?.before ?? "").slice(0, 10_000), String(req.body?.after ?? "").slice(0, 10_000)) }));
 route("POST", "/api/dictation/decline", (req) => (dictation.decline(String(req.body?.word ?? "").slice(0, 60)), json({ ok: true })));
+/** How the last spoken reply went: how long each part took, and where the sound came out. */
+route("GET", "/api/voice/last-reply", async () => json({ reply: (await import("./call-session.ts")).lastVoiceReply() }));
 route("GET", "/api/voice/recognizers", async () => json(await bridge("/voice/recognizers", {})));
 route("GET", "/api/voice/engines", async () => json(await bridge("/voice/engines", {})));
 route("POST", "/api/voice/voices", async (req) => json(await bridge("/voice/voices", { engine: String(req.body?.engine ?? "") }, 20_000)));

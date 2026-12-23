@@ -39,6 +39,9 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
         fun write(rate: Int, buf: ShortArray, off: Int, len: Int): Int
         /** Stops sound at once and drops what the device had buffered. */
         fun stopNow()
+        /** Silence for now, keeping what's buffered; [resume] carries on from the same place. */
+        fun pause() {}
+        fun resume() {}
     }
 
     private class Job(val gen: Int, val item: Item, val voice: Voice)
@@ -67,6 +70,27 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
     /** Items in the order they were actually played (for tests and diagnostics). */
     val played = java.util.Collections.synchronizedList(mutableListOf<Item>())
 
+    @Volatile private var heldUntil = 0L
+    private fun held() = System.currentTimeMillis() < heldUntil
+
+    /**
+     * Goes quiet without losing anything: phrases are still made, and [release] carries on where it was. Used while
+     * finding out if a sound was really you talking. Returns the item that was playing.
+     */
+    fun hold(): Tag? {
+        val was = playing
+        heldUntil = System.currentTimeMillis() + 200_000 // (never for good, whatever happens to the call)
+        if (was != null) stoppedFraction = if (posTotal > 0) (posSamples.toDouble() / posTotal).coerceIn(0.0, 1.0) else 0.0
+        sink.pause()
+        return was
+    }
+
+    fun release() {
+        if (heldUntil == 0L) return
+        heldUntil = 0
+        sink.resume()
+    }
+
     private val preparer = Thread({
         while (true) {
             val job = try { waiting.take() } catch (_: InterruptedException) { return@Thread }
@@ -83,6 +107,7 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
         while (true) {
             val r = try { ready.take() } catch (_: InterruptedException) { return@Thread }
             try {
+                while (held() && r.gen == gen.get()) Thread.sleep(10)
                 if (r.gen != gen.get() || r.pcm == null) continue
                 playing = r.item.tag
                 if (firstPending) { lastFirstAudioMs = System.currentTimeMillis() - enqueuedAt; firstPending = false }
@@ -94,6 +119,7 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
                 posSamples = 0
                 posTotal = if (r.item is Item.Speech) s.size.toLong() else 0L
                 while (off < s.size && r.gen == gen.get()) {
+                    if (held()) { Thread.sleep(10); continue }
                     val n = sink.write(r.pcm.rate, s, off, minOf(slice, s.size - off))
                     if (n <= 0) break
                     if (r.item !is Item.Pause) lastSoundAt = System.currentTimeMillis()
@@ -128,6 +154,7 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
         if (was != null) stoppedFraction = if (posTotal > 0) (posSamples.toDouble() / posTotal).coerceIn(0.0, 1.0) else 0.0
         posItem = null
         gen.incrementAndGet()
+        heldUntil = 0
         waiting.clear()
         ready.clear()
         busy.set(0)

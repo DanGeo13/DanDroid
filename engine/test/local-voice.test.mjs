@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { fakeModel, startEngine } from "./_engine.mjs";
 
-const LABELS = { "silero-vad": "vad", "moonshine-tiny-en": "stt", "piper-amy": "tts", "kitten-nano-en": "tts", "kokoro-en": "tts", "kokoro-warm": "tts" };
+const LABELS = { "silero-vad": "vad", "moonshine-tiny-en": "stt", "parakeet-en": "stt", "piper-amy": "tts", "kitten-nano-en": "tts", "kokoro-en": "tts", "kokoro-warm": "tts" };
 const ENGINE = { "kokoro-warm": "dandroid-warm", "kokoro-en": "dandroid-kokoro", "kitten-nano-en": "dandroid-kitten", "piper-amy": "dandroid-piper" };
 
 /** A stand-in phone: the local-voice and voice bridge endpoints, recording what it was asked. */
@@ -23,7 +23,8 @@ async function fakePhone() {
       if (req.url === "/local-voice/status")
         return send({
           library: true,
-          listenReady: st.installed.has("moonshine-tiny-en") && st.installed.has("silero-vad"),
+          bigEarsFit: Boolean(st.big),
+          listenReady: (st.installed.has("moonshine-tiny-en") || st.installed.has("parakeet-en")) && st.installed.has("silero-vad"),
           models: Object.entries(LABELS).map(([id, kind]) => ({ id, kind, label: id, bytes: 1e8, installed: st.installed.has(id), downloading: false })),
           engines: Object.entries(ENGINE).filter(([id]) => st.installed.has(id)).map(([, name]) => ({ name, label: name })),
           download: null,
@@ -160,6 +161,29 @@ test("own ears: offered until they're here, one yes fetches and uses them, even 
     assert.deepEqual(ph.st.calls.filter(([u]) => u === "/local-voice/download").map(([, b]) => b.id), ["moonshine-tiny-en"]);
     const after = (await e.call("/api/voice/ears")).data;
     assert.deepEqual([after.ready, after.canGet], [true, false]);
+  } finally {
+    await e.stop();
+    ph.close();
+  }
+});
+
+test("a phone with the memory for it is offered the accurate listener; the small one keeps working meanwhile", { timeout: 60000 }, async () => {
+  const ph = await fakePhone();
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  try {
+    for (const id of ["moonshine-tiny-en", "silero-vad"]) ph.st.installed.add(id);
+    assert.equal((await e.call("/api/voice/ears")).data.better, false, "not on a phone too small for it");
+    ph.st.big = true;
+    const ears = (await e.call("/api/voice/ears")).data;
+    assert.deepEqual([ears.ready, ears.better, ears.bytes], [true, true, 1e8]);
+    const asked = () => ph.st.calls.filter(([u]) => u === "/local-voice/download").map(([, b]) => b.id);
+    await e.call("/api/voice/ears", "POST", {});
+    assert.deepEqual(asked(), [], "never fetched without a yes to it");
+    await e.call("/api/voice/ears", "POST", { better: true });
+    assert.deepEqual(asked(), ["parakeet-en"]);
+    assert.equal((await e.call("/api/voice/ears")).data.better, false);
+    await e.call("/api/local-voice/delete", "POST", { id: "moonshine-tiny-en" });
+    assert.equal((await e.call("/api/local-voice")).data.listenEngine, "local", "the other one carries on");
   } finally {
     await e.stop();
     ph.close();

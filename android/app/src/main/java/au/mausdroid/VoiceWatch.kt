@@ -31,6 +31,15 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
     /** Other speech that counts as DanDroid talking (the phrase player), and how to stop it. */
     @Volatile var otherSpeaking: () -> Boolean = { false }
     @Volatile var stopOther: () -> Unit = {}
+    /** Quietens it without losing its place, for calls that first find out whether the sound was really you. */
+    @Volatile var holdOther: () -> Unit = {}
+    @Volatile private var gentle = false
+    /** Tells a voice from other sounds (DanDroid's own voice detector, once it's on the phone). */
+    interface VoiceTest { fun isVoice(buf: ShortArray, n: Int): Boolean; fun release() }
+    @Volatile var voiceTest: () -> VoiceTest? = { null }
+    /** Extra loudness needed to interrupt, after sounds that turned out to be nothing. Fades once it's quiet. */
+    @Volatile private var extra = 0.0
+    fun falseAlarm() { extra = (extra + 5).coerceAtMost(15.0) }
     /** Its sound is in the room now (not just being made): only then does your voice need to be louder to count. */
     @Volatile var otherAudible: () -> Boolean = { false }
     private fun anyAudible() = voice.isSpeaking() || otherAudible()
@@ -118,7 +127,8 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
     }
 
     /** Waits up to maxMs for you to start talking. Returns (speech heard, Maus still speaking, error). */
-    fun awaitSpeech(maxMs: Long, interrupt: Boolean): Triple<Boolean, Boolean, String?> {
+    fun awaitSpeech(maxMs: Long, interrupt: Boolean, hold: Boolean = false): Triple<Boolean, Boolean, String?> {
+        gentle = hold
         bargeIn = interrupt
         val err = start()
         if (err != null) return Triple(false, anySpeaking(), err)
@@ -131,6 +141,9 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
     }
 
     fun level() = if (running) level else -90.0
+    /** Someone is talking right now; null when there's no voice detector to tell. */
+    fun voiceNow(): Boolean? = if (running) human else null
+    @Volatile private var human: Boolean? = null
     /** Why there's no sound, when the microphone has just failed. */
     fun problem() = problem
 
@@ -181,6 +194,7 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
             var zeros = 0
             var anySound = false
             var fault: String? = null
+            val test = runCatching { voiceTest() }.getOrNull()
             fun next(why: String) {
                 Diag.log(ctx, "microphone $source: $why")
                 if (source == CALL) callMicDead = true
@@ -219,15 +233,21 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
                     val speaking = anySpeaking()
                     // Louder and longer while Maus is talking, so its own voice doesn't count.
                     val audible = speaking && anyAudible()
-                    val margin = if (audible) 18.0 else 11.0
-                    val need = if (audible) 9 else 7 // frames of 20 ms
-                    if (db > floor + margin && db > -62) { if (loud == 0) onset = System.currentTimeMillis(); loud++ } else {
+                    if (!speaking) extra = max(0.0, extra - 0.01)
+                    val margin = if (audible) 18.0 + extra else 11.0
+                    val louder = db > floor + margin && db > -62
+                    // With the voice detector, a knock or a hum isn't you, and a soft voice is.
+                    val said = test?.isVoice(buf, n)
+                    human = said
+                    val hit = if (said == null) louder else said && (louder || !audible)
+                    val need = if (said != null && !audible) 3 else if (audible) 9 else 7 // frames of 20 ms
+                    if (hit) { if (loud == 0) onset = System.currentTimeMillis(); loud++ } else {
                         loud = max(0, loud - 1)
                         floor = if (db < floor) db else floor * 0.98 + db * 0.02 // follow the room's noise
                     }
                     if (loud >= need) {
                         loud = 0
-                        if (speaking && bargeIn) { voice.stopSpeaking(); stopOther(); lastInterruptMs = System.currentTimeMillis() - onset }
+                        if (speaking && bargeIn) { voice.stopSpeaking(); if (gentle) holdOther() else stopOther(); lastInterruptMs = System.currentTimeMillis() - onset }
                         synchronized(lock) { speech = true; lock.notifyAll() }
                     }
                 }
@@ -237,6 +257,7 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
                 runCatching { rec.stop() }
                 rec.release()
                 aec?.release()
+                runCatching { test?.release() }
                 // Say so (the call then uses the phone's own speech service), and open it afresh soon.
                 val f = fault
                 if (f != null && Thread.currentThread() === thread) {
