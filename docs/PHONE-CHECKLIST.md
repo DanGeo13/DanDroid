@@ -65,6 +65,16 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7f. Replies you can hear, and better hearing (engine 0.18.13, app 0.19.15)
+
+- [ ] Tap **Speak**. Tap **Download** (482 MB, on Wi-Fi). Voice mode starts straight away.
+- [ ] Ask "What day is it today?" You hear the answer from the loudspeaker.
+- [ ] Ask something else, and tap the table once while it's thinking. You still hear the whole answer.
+- [ ] While it's talking, say "Stop, what about tomorrow?" It stops and answers that.
+- [ ] When the download has finished, talk quickly and naturally. With captions on, your words are right.
+- [ ] Settings → Voice & assistant → On-phone voice: read **Last spoken reply**. If anything was slow or silent, take a
+      screenshot of it.
+
 ## 7e. Voice mode that hears you (engine 0.18.12, app 0.19.14)
 
 - [ ] Open a chat and tap **Speak**. Tap **Download**, and wait for the glowing shape.

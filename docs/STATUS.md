@@ -3,7 +3,30 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Waiting for Dan to merge: DanDroid hears by itself, and a simple voice mode
+## Waiting for Dan to merge: replies you can hear, sooner, and far better hearing
+
+Engine 0.18.13, app 0.19.15. On 0.19.14 Dan's words do arrive (screenshots, 23 Dec 2026), so the deafness is fixed. But no
+reply was heard, replies took about 20 seconds or never came, and only very clear speech was understood.
+
+- **Replies that were written but never spoken: reproduced and fixed.** Any small noise while DanDroid was thinking stopped
+  the reply. By the time it had decided the noise was nothing, the reply had been written, so it was taken as already said
+  and thrown away. Now a noise only pauses the voice, the reply keeps being made, and only real words end it. DanDroid's
+  own voice coming back through the microphone, and "Are you speaking?" while it thinks, don't end it either.
+- **Loudspeaker.** Call sound could also end up in the earpiece, because Android can drop the loudspeaker choice partway
+  through. It's now checked while playing and put right (`CallAudio.kt`), and call volume is at least 70% during a call.
+  Whether this happened on Dan's phone isn't known.
+- **Sooner.** Calls were always barred from the free, quick AI by a check meant for something else. They can now use it, and
+  the time, date and weather are answered without AI. Waiting for an unfinished sentence takes 2 s, not 8.
+- **Hearing.** New listener: Parakeet, 482 MB, offered in voice mode and in Settings, on phones with 8 GB of memory or more.
+  On ten real recordings, also with added noise and echo, it got nearly everything right. The old one (Moonshine Tiny)
+  returned nothing at all for some clear recordings and garbled others.
+- **Settings → Voice & assistant → On-phone voice** shows how long each part of the last spoken reply took, and where the
+  sound came out.
+
+**Not verified:** not tried on a phone. How fast Parakeet and the voice are on Dan's phone isn't known. The free AI only
+helps if Groq or OpenRouter is set up. Claude alone wrote it, and nobody else has reviewed it.
+
+## Released on 23 Dec 2026: DanDroid hears by itself, and a simple voice mode
 
 Engine 0.18.12, app 0.19.14. After 0.19.13, Dan said on 23 Dec 2026 that voice mode and the chat mic still pick up no words
 at all, and asked for something as seamless as ChatGPT: no beep, no mechanics on show.
@@ -20,8 +43,8 @@ at all, and asked for something as seamless as ChatGPT: no beep, no mechanics on
 - **Voice mode:** one shape that moves with your voice, and captions, mute and end. No greeting, "still there?" or spoken
   error messages. A cough no longer loses the reply: it carries on. Leaving the screen ends the call.
 
-**Not verified:** none of this has been tried on a phone, so the cause on Dan's phone still isn't confirmed. Claude alone
-wrote it, and nobody else has reviewed it.
+**On Dan's phone:** it hears Dan, but see above for what was still wrong. Claude alone wrote it, and nobody else has
+reviewed it.
 
 ## Released on 23 Dec 2026, but Dan still wasn't heard: a pace that moves, and letting go of the microphone
 

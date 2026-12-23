@@ -44,6 +44,30 @@ test("a follow-up stays with the AI that gave the answer; asking again gets Chat
   assert.ok(suits("write a limerick about magpies", { previous: { ...prev, ago: 3600_000 } }));
 });
 
+test("small talk on a call gets a quick free answer, unless it's in the middle of something with ChatGPT", () => {
+  const call = (t, previous) => suits(t, { surface: "voice-call", previous });
+  assert.deepEqual(call("Good morning to you")?.tools, []);
+  assert.equal(suits("Good morning to you"), null, "typed: as before");
+  assert.equal(call("Yes please", { free: false, ago: 20_000, asked: "Can you find a plumber?" }), null);
+  assert.equal(call("Yes please", { free: true, ago: 20_000, asked: "Tell me a joke" })?.followUp, true, "it's told what was said before");
+  for (const q of ["Send Sam the address", "Summarise my unread emails", "Book a table for two"]) assert.equal(call(q), null, q);
+});
+
+test("a question on a call is answered by the free AI, not ChatGPT", { timeout: 60000 }, async () => {
+  const t = await setup(() => ({ text: "Tides are the sea following the moon." }));
+  try {
+    const c = (await t.e.call("/api/calls/start", "POST", { botId: t.bot.id })).data;
+    await t.e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await t.e.call(`/api/calls/${c.id}/typed`, "POST", { text: "Explain how tides work" });
+    await t.e.until(async () => t.groq.seen.length, "asked Groq");
+    const reply = await t.e.until(async () => ((x) => x.messages ?? x)((await t.e.call(`/api/bots/${t.bot.id}/messages`)).data).filter((x) => x.role === "assistant" && x.text).at(-1), "answered");
+    assert.match(reply.text, /following the moon/);
+    assert.equal(reply.route.free, "Groq");
+  } finally {
+    await t.end();
+  }
+});
+
 test("the lists: only free chat models, bigger first; times and answers are read properly", () => {
   const groq = m.readCatalogue("groq", [{ id: "small-20b", active: true, context_window: 131072 }, { id: "maker/big-120b", active: true, context_window: 131072 }, { id: "whisper-large-v3", active: true, context_window: 448 }, { id: "gone-70b", active: false, context_window: 8192 }, { id: "tiny-8b", context_window: 131072 }, { id: "maker/safeguard-20b", context_window: 131072 }, { id: "~maker/big-latest-120b", context_window: 131072 }]);
   assert.deepEqual(groq.map((x) => x.id), ["maker/big-120b", "small-20b"]);

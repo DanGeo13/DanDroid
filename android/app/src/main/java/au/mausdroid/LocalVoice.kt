@@ -11,6 +11,7 @@ import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKittenModelConfig
@@ -48,6 +49,8 @@ class LocalVoice(private val ctx: Context) {
     companion object {
         const val MAX_TALK_SEC = 180L // the longest single thing you can say
         const val TAG = "MausLocalVoice"
+        const val SMALL_EARS = "moonshine-tiny-en"
+        const val BIG_EARS = "parakeet-en"
         private const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
         // Same hosts as the on-phone AI model (GitHub release downloads redirect to these).
         private val ALLOWED_HOSTS = Regex("""^(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)$""")
@@ -56,6 +59,9 @@ class LocalVoice(private val ctx: Context) {
                 "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6", 643_854, null),
             Model("moonshine-tiny-en", "stt", "Speech recognition: Moonshine Tiny (English)", "$BASE/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2",
                 "d5fe6ec4334fef36255b2a4010412cad4c007e33103fec62fb5d17cad88086f2", 107_600_538, "sherpa-onnx-moonshine-tiny-en-int8"),
+            // NVIDIA's Parakeet (CC BY 4.0): far more accurate than the small one, above all with noise or a quick, natural voice.
+            Model(BIG_EARS, "stt", "Speech recognition: Parakeet (English, most accurate)", "$BASE/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+                "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714", 482_440_461, "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"),
             Model("piper-amy", "tts", "Voice: Piper Amy (US English, small)", "$BASE/tts-models/vits-piper-en_US-amy-low.tar.bz2",
                 "c70f5284a09a7fd4ed203b39b2ff51cac1432b422b852eb647b481dade3cf639", 67_095_344, "vits-piper-en_US-amy-low"),
             Model("kitten-nano-en", "tts", "Voices: Kitten Nano (English, 8 voices, smallest)", "$BASE/tts-models/kitten-nano-en-v0_1-fp16.tar.bz2",
@@ -125,6 +131,10 @@ class LocalVoice(private val ctx: Context) {
     private val errors = mutableMapOf<String, String>()
     @Volatile private var lastListenError: String? = null
     @Volatile private var lastSpeakError: String? = null
+    /** How long the last recognition and the last phrase of voice took to make. */
+    @Volatile var lastListenMs = -1L
+        private set
+    @Volatile private var lastSpeakMs = -1L
 
     private val libraryOk: Boolean by lazy {
         try { System.loadLibrary("sherpa-onnx-jni"); true } catch (t: Throwable) { Log.w(TAG, "speech library missing", t); false }
@@ -145,6 +155,10 @@ class LocalVoice(private val ctx: Context) {
             .put("library", libraryOk)
             .put("models", models)
             .put("listenReady", listenReady())
+            .put("listenModel", ears() ?: JSONObject.NULL)
+            .put("bigEarsFit", bigEarsFit)
+            .put("lastListenMs", lastListenMs)
+            .put("lastSpeakMs", lastSpeakMs)
             .put("engines", engines())
             .put("download", dlId?.let { JSONObject().put("id", it).put("done", dlDone).put("total", dlTotal) } ?: JSONObject.NULL)
             .put("freeBytes", dir.usableSpace)
@@ -165,7 +179,10 @@ class LocalVoice(private val ctx: Context) {
                 for (m in todo) {
                     dlId = m.id
                     synchronized(errors) { errors.remove(m.id) }
-                    try { install(m) } catch (e: Exception) {
+                    try {
+                        install(m)
+                        if (m.kind == "stt" && recognizer != null) warmEars() // better ears are ready: use them from the next thing you say
+                    } catch (e: Exception) {
                         Log.w(TAG, "download ${m.id} failed", e)
                         synchronized(errors) { errors[m.id] = e.message ?: e.toString() }
                         break
@@ -341,14 +358,40 @@ class LocalVoice(private val ctx: Context) {
     private val sttLock = Any()
     private val ttsLock = Any()
     private var recognizer: OfflineRecognizer? = null
+    private var recognizerId = ""
+
+    /** The accurate recognizer needs most of a GB while it's in use, on top of the voice. */
+    private val bigEarsFit: Boolean by lazy {
+        val m = android.app.ActivityManager.MemoryInfo()
+        ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(m)
+        m.totalMem >= 7_000_000_000L
+    }
+    /** The best recognizer on the phone now, or null. */
+    private fun ears(): String? = when {
+        bigEarsFit && installed(BIG_EARS) -> BIG_EARS
+        installed(SMALL_EARS) -> SMALL_EARS
+        else -> null
+    }
     @Volatile private var stopRequested = false
 
     private fun threads() = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
 
     private fun recognizerFor(): OfflineRecognizer {
-        recognizer?.let { return it }
-        val d = target(model("moonshine-tiny-en"))
-        val cfg = OfflineRecognizerConfig(
+        val id = ears() ?: throw IllegalStateException("Download the on-phone speech recognition first.")
+        recognizer?.let { if (recognizerId == id) return it; it.release(); recognizer = null }
+        val d = target(model(id))
+        val cfg = if (id == BIG_EARS) OfflineRecognizerConfig(
+            modelConfig = OfflineModelConfig(
+                transducer = OfflineTransducerModelConfig(
+                    encoder = File(d, "encoder.int8.onnx").path,
+                    decoder = File(d, "decoder.int8.onnx").path,
+                    joiner = File(d, "joiner.int8.onnx").path,
+                ),
+                modelType = "nemo_transducer",
+                tokens = File(d, "tokens.txt").path,
+                numThreads = threads(),
+            ),
+        ) else OfflineRecognizerConfig(
             modelConfig = OfflineModelConfig(
                 moonshine = OfflineMoonshineModelConfig(
                     preprocessor = File(d, "preprocess.onnx").path,
@@ -360,13 +403,28 @@ class LocalVoice(private val ctx: Context) {
                 numThreads = threads(),
             ),
         )
-        return OfflineRecognizer(null, cfg).also { recognizer = it }
+        return OfflineRecognizer(null, cfg).also { recognizer = it; recognizerId = id }
     }
 
     private fun newVad() = Vad(null, VadModelConfig(
         sileroVadModelConfig = SileroVadModelConfig(model = target(model("silero-vad")).path, minSilenceDuration = 0.3f, minSpeechDuration = 0.2f, maxSpeechDuration = 30f),
         sampleRate = 16000, numThreads = 1,
     ))
+
+    /** For calls: is this sound a voice? Null until the voice detector is on the phone. */
+    fun voiceTest(): VoiceWatch.VoiceTest? {
+        if (!listenReady()) return null
+        val vad = newVad()
+        val gain = AutoGain()
+        return object : VoiceWatch.VoiceTest {
+            override fun isVoice(buf: ShortArray, n: Int): Boolean {
+                vad.acceptWaveform(gain.boost(FloatArray(n) { buf[it] / 32768f }))
+                while (!vad.empty()) vad.pop() // (the finished stretches aren't needed here)
+                return vad.isSpeechDetected()
+            }
+            override fun release() = vad.release()
+        }
+    }
 
     fun stopListening() { stopRequested = true }
 
@@ -377,7 +435,7 @@ class LocalVoice(private val ctx: Context) {
     @SuppressLint("MissingPermission")
     fun listen(timeoutSec: Long, silenceMs: Long): Triple<String?, String?, Int> {
         if (!libraryOk) return Triple(null, "This app version has no on-phone speech library.", -100)
-        if (!installed("silero-vad") || !installed("moonshine-tiny-en")) return Triple(null, "Download the on-phone speech recognition first.", -101)
+        if (!listenReady()) return Triple(null, "Download the on-phone speech recognition first.", -101)
         if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             return Triple(null, "DanDroid needs microphone permission.", SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
         val rate = 16000
@@ -400,7 +458,7 @@ class LocalVoice(private val ctx: Context) {
      */
     fun listenFeed(audio: android.os.ParcelFileDescriptor, timeoutSec: Long, silenceMs: Long): Triple<String?, String?, Int> {
         if (!libraryOk) return Triple(null, "This app version has no on-phone speech library.", -100)
-        if (!installed("silero-vad") || !installed("moonshine-tiny-en")) return Triple(null, "Download the on-phone speech recognition first.", -101)
+        if (!listenReady()) return Triple(null, "Download the on-phone speech recognition first.", -101)
         val input = java.io.DataInputStream(java.io.BufferedInputStream(android.os.ParcelFileDescriptor.AutoCloseInputStream(audio)))
         val bytes = ByteArray(1024)
         return try {
@@ -417,15 +475,16 @@ class LocalVoice(private val ctx: Context) {
 
     /** Loads the recognizer before it's needed, so your first words don't wait for it. */
     fun warmEars() { if (listenReady()) runCatching { synchronized(sttLock) { recognizerFor() } } }
-    fun listenReady() = libraryOk && installed("silero-vad") && installed("moonshine-tiny-en")
+    fun listenReady() = libraryOk && installed("silero-vad") && ears() != null
 
     /** The words in one stretch of sound (up to 30 s, which is all the model takes at once). */
     private fun words(pieces: List<FloatArray>): String {
         val audio = FloatArray(pieces.sumOf { it.size }).also { out -> var i = 0; for (a in pieces) { a.copyInto(out, i); i += a.size } }
+        val from = System.currentTimeMillis()
         return synchronized(sttLock) {
             val r = recognizerFor()
             val s = r.createStream()
-            try { s.acceptWaveform(AutoGain.level(audio), 16000); r.decode(s); r.getResult(s).text.trim() } finally { s.release() }
+            try { s.acceptWaveform(AutoGain.level(audio), 16000); r.decode(s); r.getResult(s).text.trim() } finally { s.release(); lastListenMs = System.currentTimeMillis() - from }
         }
     }
 
@@ -536,6 +595,7 @@ class LocalVoice(private val ctx: Context) {
     fun synth(text: String, voice: SpeechPlayer.Voice): SpeechPlayer.Pcm {
         val engine = voice.engine ?: throw IllegalArgumentException("No on-phone voice chosen")
         if (!libraryOk) throw IllegalStateException("This app version has no on-phone speech library.")
+        val from = System.currentTimeMillis()
         try {
             val audio = synchronized(ttsLock) {
                 val tts = ttsFor(engine)
@@ -546,6 +606,7 @@ class LocalVoice(private val ctx: Context) {
             }
             val pcm = SpeechPlayer.Pcm(audio.sampleRate, ShortArray(audio.samples.size) { (audio.samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() })
             lastSpeakError = null
+            lastSpeakMs = System.currentTimeMillis() - from
             return if (voice.pitch != 1f) SpeechPlayer.applySonic(pcm, 1f, voice.pitch) else pcm
         } catch (t: Throwable) {
             lastSpeakError = t.message ?: t.toString()

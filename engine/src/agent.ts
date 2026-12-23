@@ -562,10 +562,12 @@ async function work(botId: string) {
         const repeat = current?.id === batch[0]?.msgId && answer?.recipe && Date.now() - Date.parse(answer.at) < 120_000
           && question.role === "user" && question.text.trim().toLowerCase() === said.toLowerCase();
         const eligible = said && !repeat && !batch[0].attachments?.length;
-        const quick = eligible ? plainCodeRequest(bot, said, prevQuick) : null;
+        // On a call, only what sounds right spoken: the time, the date and the weather.
+        const spoken = batch.length === 1 && batch[0].source === "call" ? plainCodeRequest(bot, (batch[0].raw ?? "").trim(), prevQuick) : null;
+        const quick = eligible ? plainCodeRequest(bot, said, prevQuick) : spoken?.kind === "clock" || spoken?.kind === "weather" ? spoken : null;
         if (quick) {
           try {
-            await runQuick(bot, quick, said, ctl.signal);
+            await runQuick(bot, quick, said || (batch[0].raw ?? "").trim(), ctl.signal);
             usual = false;
           } catch (e) {
             if (ctl.signal.aborted) throw e;
@@ -1064,7 +1066,7 @@ async function inSmallSteps(bot: Bot, batch: Queued[], why: string, signal: Abor
  */
 async function tryFree(bot: Bot, primary: ProviderConfig, batch: Queued[], signal: AbortSignal): Promise<Answer | undefined> {
   const item = batch[0];
-  if (batch.length !== 1 || item.tag || !freeAllowed(bot, primary)) return;
+  if (batch.length !== 1 || (item.tag && item.source !== "call") || !freeAllowed(bot, primary)) return;
   const said = (item.raw ?? item.text).trim();
   const surface = surfaceOf(item.source);
   const earlier = [...(homeOf(bot.id) === bot.id ? [] : messages(homeOf(bot.id), undefined, 20)), ...messages(bot.id, undefined, 20)]

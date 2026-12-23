@@ -34,10 +34,12 @@ class BridgeServer(
     @Volatile private var lastStopped: SpeechPlayer.Tag? = null
     /** Live replies and podcasts: phrases, pauses and reactions in one cancellable queue. */
     private val player by lazy {
-        SpeechPlayer(phraseSynth, AudioTrackSink { voice.inCallMode() }).also { p ->
+        SpeechPlayer(phraseSynth, AudioTrackSink(ctx) { voice.inCallMode() }).also { p ->
             watch.otherSpeaking = { p.isSpeaking() }
             watch.otherAudible = { p.isAudible() }
             watch.stopOther = { p.stop()?.let { lastStopped = it } }
+            watch.holdOther = { p.hold() }
+            watch.voiceTest = { localVoice.voiceTest() }
         }
     }
     private fun speechVoice(b: JSONObject) = SpeechPlayer.Voice(b.optString("engine").ifBlank { null }, b.optString("voice").ifBlank { null }, b.optDouble("pitch", 1.0).toFloat(), b.optDouble("rate", 1.0).toFloat())
@@ -152,16 +154,16 @@ class BridgeServer(
                 "/audio/focus" -> ok(JSONObject().put("granted", if (body.optBoolean("on")) PhoneAudio.take(ctx) else { PhoneAudio.release(ctx); true }))
                 "/voice/state" -> ok(JSONObject().put("speaking", voice.isSpeaking() || player.isSpeaking()))
                 "/voice/await-speech" -> {
-                    val (heard, speaking, problem) = watch.awaitSpeech(body.optLong("maxMs", 300), body.optBoolean("bargeIn", true))
+                    val (heard, speaking, problem) = watch.awaitSpeech(body.optLong("maxMs", 300), body.optBoolean("bargeIn", true), body.optBoolean("hold"))
                     ok(JSONObject().put("speech", heard).put("speaking", speaking).put("level", watch.level()).apply { if (problem != null) put("error", problem) })
                 }
                 "/voice/lend-mic" -> { watch.lend(body.optLong("ms", 0).coerceIn(0, 3_600_000)); ok() }
                 // For the moving orb: how loud you are, and whether DanDroid is talking.
-                "/voice/level" -> ok(JSONObject().put("level", watch.level()).put("speaking", voice.isSpeaking() || player.isAudible()))
+                "/voice/level" -> ok(JSONObject().apply { watch.voiceNow()?.let { put("voice", it) } }.put("level", watch.level()).put("speaking", voice.isSpeaking() || player.isAudible()))
                 "/voice/listen-done" -> { localVoice.stopListening(); ok() }
                 "/voice/warm-ears" -> { Thread { localVoice.warmEars() }.start(); ok() }
                 "/voice/watch-stop" -> { watch.stop(); ok() }
-                "/voice/call-mode" -> { voice.setCallMode(body.optBoolean("on")); if (!body.optBoolean("on")) watch.stop(); ok() }
+                "/voice/call-mode" -> { voice.setCallMode(body.optBoolean("on")); if (!body.optBoolean("on")) { watch.stop(); player.release() }; ok() }
                 "/voice/synthesize" -> {
                     val out = java.io.File(body.getString("out"))
                     // Only into DanDroid's own storage.
@@ -192,7 +194,10 @@ class BridgeServer(
                     ok(JSONObject().put("queued", list.size))
                 }
                 "/speech/stop" -> { player.stop()?.let { lastStopped = it }; ok(JSONObject().put("stopped", tagJson(lastStopped)).put("fraction", player.stoppedFraction)) }
-                "/speech/state" -> ok(JSONObject().put("speaking", player.isSpeaking()).put("current", tagJson(player.current())).put("lastStopped", tagJson(lastStopped)).put("firstAudioMs", player.lastFirstAudioMs).put("positionMs", player.positionMs()).put("stoppedAtMs", player.stoppedAtMs).put("stoppedFraction", player.stoppedFraction).put("interruptMs", watch.lastInterruptMs))
+                // Quiet while a call finds out if a sound was you: nothing is lost, and release carries on.
+                "/speech/hold" -> { val t = player.hold(); if (t != null) lastStopped = t; ok(JSONObject().put("stopped", tagJson(t)).put("fraction", player.stoppedFraction)) }
+                "/speech/release" -> { if (body.optBoolean("falseAlarm")) watch.falseAlarm(); player.release(); ok() }
+                "/speech/state" -> ok(JSONObject().put("canHold", true).put("out", CallAudio.state(ctx)).put("speaking", player.isSpeaking()).put("current", tagJson(player.current())).put("lastStopped", tagJson(lastStopped)).put("firstAudioMs", player.lastFirstAudioMs).put("positionMs", player.positionMs()).put("stoppedAtMs", player.stoppedAtMs).put("stoppedFraction", player.stoppedFraction).put("interruptMs", watch.lastInterruptMs))
                 "/speech/clear-stopped" -> { lastStopped = null; ok() }
                 "/speech/warm" -> { val v = speechVoice(body); Thread { runCatching { phraseSynth.warmClips(v) { player.isSpeaking() } } }.start(); ok() }
                 "/voice/local-available" -> ok(JSONObject().put("onDevice", voice.onDeviceAvailable()))
@@ -212,7 +217,7 @@ class BridgeServer(
                         // engine "moonshine": DanDroid's own recognizer, fed the same way (asked for when it's the chosen listener).
                         if (body.optString("engine") == "moonshine") {
                             val (t, e, c) = localVoice.listenFeed(pfd, body.optLong("timeoutSec", 30), body.optLong("silenceMs", 700))
-                            return if (t != null) ok(JSONObject().put("text", t).put("by", "local").put("code", c))
+                            return if (t != null) ok(JSONObject().put("text", t).put("by", "local").put("code", c).put("tookMs", localVoice.lastListenMs))
                             else if (c == android.speech.SpeechRecognizer.ERROR_NO_MATCH || c == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ok(JSONObject().put("text", "").put("missed", c == android.speech.SpeechRecognizer.ERROR_NO_MATCH).put("code", c))
                             // The microphone itself gave out: say why, and that no other recognizer would do better.
                             else if (c == android.speech.SpeechRecognizer.ERROR_AUDIO && watch.problem() != null) ok(JSONObject().put("text", "").put("error", watch.problem()).put("blocked", true))

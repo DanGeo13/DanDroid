@@ -82,6 +82,11 @@ export function suitsFree(a: Ask): Suits | null {
   // Something of yours that isn't covered above needs the full set of tools.
   if (MINE.test(t)) return null;
   if (follows || LOOKUP.test(t)) return has(["web_search", "web_fetch"], "an everyday question");
+  // Small talk in a voice conversation: a reply in a second matters more than a clever one.
+  // Not in the middle of something with ChatGPT ("Yes please" means whatever it had just offered).
+  const lately = a.previous && a.previous.ago < 10 * 60_000 ? a.previous : undefined;
+  if (a.surface === "voice-call" && t.split(" ").length <= 12 && lately?.free !== false)
+    return { tier, tools: [], followUp: Boolean(lately), why: "a quick spoken chat", standsAlone: !lately && nothingPersonal(t) };
   return null;
 }
 

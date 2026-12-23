@@ -8,7 +8,8 @@ used until you switch these on in **Settings → Voice → On-phone voice** (or 
 
 | Part | Model | Download | Notes |
 |---|---|---|---|
-| Listening | Moonshine Tiny (English, int8) | 108 MB | Hears the whole sentence after you stop talking |
+| Listening | Parakeet TDT 0.6B v2 (English, int8), by NVIDIA, CC BY 4.0 | 482 MB | Used when it's downloaded and the phone has 8 GB of memory or more |
+| Listening | Moonshine Tiny (English, int8) | 108 MB | The small one, for other phones and until Parakeet is here |
 | Voice detection | Silero VAD | 0.6 MB | Comes with Listening; decides when you've stopped |
 | Voice | DanDroid Warm (Kokoro v1.0, full size) | 350 MB | Most natural; see [warm-voice.md](warm-voice.md) |
 | Voice | Kokoro (int8, 11 voices) | 103 MB | The older one, smaller |
@@ -48,6 +49,9 @@ model's folder.
 - The exact model files and settings used by the app were run with sherpa-onnx 1.12.30 on Linux. Each voice said
   "Remind me to call the dentist tomorrow at nine." Silero heard speech, and Moonshine wrote it back word for word
   for all three voices (Piper 0.2 s, Kitten 0.9 s, Kokoro 2.3 s to speak it on the test computer).
+- Both listeners were compared (23 Dec 2026) on ten real recordings, clean and with added noise and echo. Parakeet got nearly
+  every word right and took about 0.05 s per second of speech on 4 desktop threads. Moonshine Tiny returned nothing for three
+  of the ten clean ones. Moonshine Base (251 MB) and a 110M Parakeet (104 MB) were better than Tiny but clearly behind.
 - The APK builds with the libraries. `engine/test/local-voice.test.mjs` covers the engine side with a pretend phone.
 - **Not yet tried on a real phone.** The first time, check: download Listening, switch it on, say something to a bot.
 
@@ -58,5 +62,6 @@ Settings → Voice → On-phone voice tap **Load voice files from this phone** a
 Keep them exactly as downloaded; don't unzip. Each file is recognised by its size and SHA-256 fingerprint,
 so the name doesn't matter, and anything else is refused.
 
+- Better speech recognition: `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2` **and** `silero_vad.onnx`
 - Speech recognition: `sherpa-onnx-moonshine-tiny-en-int8.tar.bz2` **and** `silero_vad.onnx` (from the sherpa-onnx `asr-models` release)
 - Voices: `kokoro-int8-en-v0_19.tar.bz2`, `kitten-nano-en-v0_1-fp16.tar.bz2` or `vits-piper-en_US-amy-low.tar.bz2` (from the `tts-models` release)

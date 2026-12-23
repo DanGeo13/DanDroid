@@ -135,12 +135,7 @@ class Voice(private val ctx: Context) {
     /** Calls: route audio like a phone call so the echo canceller hears Maus's voice and ignores it. */
     fun setCallMode(on: Boolean) {
         callMode = on
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        runCatching {
-            am.mode = if (on) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = on
-        }
+        runCatching { if (on) CallAudio.begin(ctx) else CallAudio.end(ctx) }
         main.post { applyVoice() }
     }
 
