@@ -38,6 +38,19 @@ const sent = collection<Record<string, number>>("usage-limit-alerts", {});
 const nearUntil = new Map<string, number>();
 export const nearLimit = (providerId: string) => (nearUntil.get(providerId) ?? 0) > Date.now();
 
+/** AIs that said their allowance is used up, and until when (half an hour at a time when they don't say). */
+const usedUp = collection<Record<string, { until: number; known: boolean }>>("usage-used-up", {});
+const TRY_AGAIN_MS = 30 * 60_000;
+/** When this AI can be used again, if it said it has run out; undefined when it hasn't. */
+export function outUntil(providerId: string, nowMs = Date.now()): { until: number; known: boolean } | undefined {
+  const x = usedUp.get()[providerId];
+  return x && x.until > nowMs ? x : undefined;
+}
+/** It answered, so it isn't used up. */
+export function noteWorks(providerId: string) {
+  if (usedUp.get()[providerId]) usedUp.update((m) => void delete m[providerId]);
+}
+
 /** Makes a number of seconds or milliseconds since 1970 into milliseconds. */
 const toMs = (n: number) => (n < 1e11 ? n * 1000 : n);
 
@@ -114,6 +127,8 @@ export async function noteUsage(p: ProviderConfig, r: UsageReport, nowMs = Date.
 /** An AI refused because the limit is used up: one alert with the reset time and what to do next. */
 export async function noteLimitHit(p: ProviderConfig, r: { resetsAt?: number; window?: string } = {}, nowMs = Date.now()) {
   nearUntil.set(p.id, r.resetsAt ?? nowMs + UNKNOWN_RESET_MS);
+  const known = r.resetsAt !== undefined && r.resetsAt > nowMs;
+  usedUp.update((m) => void (m[p.id] = { until: known ? r.resetsAt! : nowMs + TRY_AGAIN_MS, known }));
   const until = r.resetsAt && r.resetsAt > nowMs ? r.resetsAt : nowMs + UNKNOWN_RESET_MS;
   if (!claim(`${p.id}|hit|${r.window ?? ""}`, until, nowMs)) return;
   const next = nextOption(p);

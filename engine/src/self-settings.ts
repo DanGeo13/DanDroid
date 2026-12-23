@@ -78,6 +78,12 @@ export const SELF_SETTINGS: Record<string, SettingDef> = {
     get: () => Boolean(settings().notifyUpdates),
     set: (v) => updateSettings((s) => void (s.notifyUpdates = onOff(v))),
   },
+  free_ai_first: {
+    label: "Use Groq's and OpenRouter's free models for everyday requests, to save the ChatGPT allowance",
+    values: "on / off",
+    get: () => settings().freeFirst !== false,
+    set: (v) => updateSettings((s) => void (s.freeFirst = onOff(v))),
+  },
   several_at_once: {
     label: "Start a new request straight away while another is still being worked on",
     values: "on / off",

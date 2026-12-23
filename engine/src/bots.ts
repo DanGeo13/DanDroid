@@ -56,7 +56,7 @@ export interface HelperInfo {
 
 export interface ChatMessage {
   recipe?: { id: string; title: string };
-  route?: Pick<import("./model-router.ts").ModelChoice, "tier" | "effort" | "reason" | "escalatedFrom" | "model"> & { why?: string };
+  route?: Pick<import("./model-router.ts").ModelChoice, "tier" | "effort" | "reason" | "escalatedFrom" | "model"> & { why?: string; /** The free service that answered (free-ai.ts). */ free?: string };
   id: string;
   role: "user" | "assistant" | "tool" | "note";
   text: string;

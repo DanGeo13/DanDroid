@@ -3,6 +3,17 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
+## Waiting for Dan to merge: free AI first, and small checked steps when ChatGPT is out
+
+Engine 0.18.9, no new app. Dan asked for both on 23 Dec 2026. Details: [AI-PROVIDERS.md](AI-PROVIDERS.md).
+
+- Everyday requests go to Groq's and OpenRouter's free models, in small packets that fit their limits. ChatGPT keeps the
+  hard, private and acting ones, and takes over when a free model is slow or unsure.
+- When ChatGPT's allowance runs out, free models work in small steps. Each step shows whether a second AI checked it.
+
+**Not verified:** never tried with the real Groq or OpenRouter, or on a phone; the tests use stand-ins. Claude alone
+wrote it, and nobody else has reviewed it.
+
 ## Merged (#164): several requests at once, and spoken updates
 
 Engine 0.18.8, app 0.19.11. Dan asked for both on 23 Dec 2026. Details: [SIDE-BY-SIDE.md](SIDE-BY-SIDE.md).
@@ -15,10 +26,10 @@ Engine 0.18.8, app 0.19.11. Dan asked for both on 23 Dec 2026. Details: [SIDE-BY
   Cars and speakers start switched off. Settings → Voice & assistant has the switch, the devices and **Try it**.
 
 **Not verified:** nothing here has been tried on a phone. The new Android code (`PhoneAudio.kt`) couldn't be compiled
-here because the Maven download site was limiting this computer; the next release run compiles it. Claude alone wrote it,
+here because the Maven download site was limiting this computer; the release run compiled it on 23 Dec. Claude alone wrote it,
 and nobody else has reviewed it.
 
-**Release:** the first try (23 Dec, 00:15 UTC) stopped safely in the tests. Three repeat-task tests failed only when
+**Release:** the second try (run 51209924011) passed its tests and is waiting for Dan's two approvals. The first try (23 Dec, 00:15 UTC) stopped safely in the tests. Three repeat-task tests failed only when
 started between about 00:00 and 00:35 UTC, because their pretend clock ended just before a 03:00 job. Tests only: they
 now start at a fixed time, and a quiet-hours test no longer fails at 23:59.
 

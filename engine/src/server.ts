@@ -66,6 +66,7 @@ import { describeSchedule, nextOccurrence, validateSchedule } from "./schedule.t
 import * as subs from "./subscriptions.ts";
 import * as voice from "./voice.ts";
 import * as spoken from "./spoken-updates.ts";
+import { freeKeyChanged, freeView, startFreeAi } from "./free-ai.ts";
 import * as dictation from "./dictation/words.ts";
 import * as files from "./files.ts";
 import * as calendar from "./calendar.ts";
@@ -473,6 +474,7 @@ route("PUT", "/api/settings/providers/:id", async (req, [id]) => {
     for (const k of ["enabled", "baseUrl", "defaultModel", "models", "runOn", "computerUrl", "label", "needsKey"] as const) if (k in b) (p as any)[k] = b[k];
     if (p.enabled && !s.defaultProvider) s.defaultProvider = p.id;
   });
+  if (typeof b.key === "string" || "enabled" in b || "baseUrl" in b) freeKeyChanged(id);
   emit("settings.changed");
   return json(publicSettings());
 });
@@ -632,6 +634,12 @@ route("POST", "/api/subs/:id/uninstall", async (_r, [id]) => {
 });
 
 // Voice & digital assistant
+route("GET", "/api/free-ai", () => json({ ...freeView(), answered: ledgerSummary(7).freeAnswers }));
+route("PUT", "/api/free-ai", (req) => {
+  if (typeof req.body?.on === "boolean") updateSettings((s) => void (s.freeFirst = req.body.on));
+  startFreeAi();
+  return json({ ...freeView(), answered: ledgerSummary(7).freeAnswers });
+});
 route("GET", "/api/spoken-updates", async () => json(await spoken.spokenView()));
 route("PUT", "/api/spoken-updates", async (req) => {
   spoken.saveSpoken(req.body ?? {});

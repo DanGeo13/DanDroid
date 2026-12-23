@@ -52,7 +52,7 @@ export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: str
       body: JSON.stringify({
         model: req.model,
         stream: true,
-        ...(openRouter && maxTokens ? { max_tokens: maxTokens } : {}),
+        ...(req.free ? { max_tokens: req.free.maxTokens, ...req.free.body } : openRouter && maxTokens ? { max_tokens: maxTokens } : {}),
         messages: toOpenAI(req.system, req.messages),
         tools: req.tools.length
           ? req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }))
@@ -60,9 +60,10 @@ export async function openaiTurn(req: ModelRequest, baseUrl: string, apiKey: str
       }),
     });
   let res = await send(req.maxTokens);
+  req.free?.onHeaders(res.headers, res.status);
   if (!res.ok) {
     const body = await res.text();
-    if (!openRouter) throw withStatus(`Model endpoint: HTTP ${res.status} ${body.slice(0, 400)}`, res.status);
+    if (!openRouter || req.free) throw withStatus(`Model endpoint: HTTP ${res.status} ${body.slice(0, 400)}`, res.status);
     // One retry of this same request (nothing else is re-run) when OpenRouter says how much it can afford.
     const err = readCapError(res.status, body);
     const lower = err?.kind === "affordable" && req.maxTokens ? retryCap(req.maxTokens, err.tokens) : null;

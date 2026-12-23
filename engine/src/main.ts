@@ -96,6 +96,7 @@ async function main() {
   await step("prowlarr", async () => (await import("./prowlarr-builtin.ts")).resumeBuiltin());
   const { ensureImprover, startImprover } = await import("./improve.ts");
   await step("improver", () => ensureImprover());
+  await step("free AI first", async () => (await import("./free-ai.ts")).startFreeAi());
   await step("scheduler", () => startScheduler());
   await step("work list", async () => (await import("./work-list.ts")).startWorkList());
   await step("request updates", async () => (await import("./request-updates.ts")).startRequestUpdates());

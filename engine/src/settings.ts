@@ -71,6 +71,8 @@ export interface Settings {
   notifyUpdates?: boolean;
   /** A new request starts straight away while another is being worked on (side-work.ts). On unless switched off. */
   sideBySide?: boolean;
+  /** Everyday requests use Groq's and OpenRouter's free models before ChatGPT (free-ai.ts). On unless switched off. */
+  freeFirst?: boolean;
   /** Voice: "phone" = the phone's own speech recognition and voice (API and local voices later). */
   voice: { engine: "phone"; readReplies: "voice" | "always" | "never"; /** Say what needs you in your earbuds (spoken-updates.ts): on unless switched off, and which devices may speak. */ updates?: { on?: boolean; devices?: Record<string, boolean> }; rate: number; ttsEngine?: string; voiceName?: string; pitch?: number; speech?: Partial<SpeechPrefs>; recognizer?: string; /** "local" = DanDroid's on-phone recognizer (sherpa-onnx); falls back to the phone's. Default phone. */ listenEngine?: "phone" | "local"; pronunciations?: { from: string; to: string }[] };
   /** Digital assistant (long-press home/power): which bot answers. null = the pinned/first bot. */

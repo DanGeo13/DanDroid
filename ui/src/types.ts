@@ -7,7 +7,7 @@ export interface Bot {
 }
 export interface Msg {
   recipe?: { id: string; title: string };
-  route?: { tier: string; effort?: string; reason: string; escalatedFrom?: string; why?: string };
+  route?: { tier: string; effort?: string; reason: string; escalatedFrom?: string; why?: string; model?: string; free?: string };
   id: string; role: "user" | "assistant" | "tool" | "note"; text: string; at: string; source?: string;
   status?: string; attachments?: import("./files.ts").Attachment[]; tool?: { name: string; input?: unknown; result?: string; isError?: boolean; status: string };
   card?: { kind: "reply"; id: string };

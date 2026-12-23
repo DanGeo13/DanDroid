@@ -454,7 +454,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
               </details>}
               {m.role === "assistant" && m.route && m.status !== "streaming" && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
                 <summary>Why this model?</summary>
-                {m.route.tier[0].toUpperCase() + m.route.tier.slice(1)} · {m.route.effort || "automatic"} effort · {m.route.reason}
+                {m.route.free ? `${m.route.free}, free · ${m.route.model} · ${m.route.reason}` : `${m.route.tier[0].toUpperCase() + m.route.tier.slice(1)} · ${m.route.effort || "automatic"} effort · ${m.route.reason}`}
                 {m.route.escalatedFrom && <div>Checked again with a stronger model{m.route.why && ": " + m.route.why}</div>}
               </details>}
               {m.role === "assistant" && m.status !== "streaming" && m.status !== "error" ? <ResponseActions id={m.id} text={m.text} title={bot.name} openBot={openBot} /> : null}
