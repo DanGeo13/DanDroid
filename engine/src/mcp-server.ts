@@ -2,7 +2,8 @@ import { blocked } from "./never.ts";
 import { cleanForAI } from "./ai-guard.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { getBot } from "./bots.ts";
+import { getBot, homeBot } from "./bots.ts";
+import { runAs } from "./side-work.ts";
 import { getSecret, setSecret } from "./secrets.ts";
 import { gate, toolsFor } from "./tools/index.ts";
 import { requestApproval } from "./approvals.ts";
@@ -40,15 +41,19 @@ const approvalTool = {
   inputSchema: { type: "object", properties: { tool_name: { type: "string" }, input: { type: "object" } }, required: ["tool_name"] },
 };
 
-export async function handleMcp(botId: string, req: IncomingMessage, res: ServerResponse, body: any) {
+/** Tool calls belong to the request that made them, also when a bot works on several at once. */
+export const handleMcp = (botId: string, req: IncomingMessage, res: ServerResponse, body: any) => runAs(botId, () => serveMcp(botId, req, res, body));
+
+async function serveMcp(botId: string, req: IncomingMessage, res: ServerResponse, body: any) {
   const send = (status: number, obj: unknown) => {
     if (res.destroyed) return;
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(obj));
   };
   if (!validToken(botId, req.headers.authorization)) return send(401, { error: "bad token" });
-  const bot = getBot(botId);
-  if (!bot) return send(404, { error: "no bot" });
+  const worker = getBot(botId);
+  if (!worker) return send(404, { error: "no bot" });
+  const bot = homeBot(worker);
   if (req.method !== "POST") return send(405, { error: "POST only" });
   const reply = (result: unknown) => send(200, { jsonrpc: "2.0", id: body.id, result });
   const fail = (message: string) => send(200, { jsonrpc: "2.0", id: body.id, error: { code: -32000, message } });
@@ -106,8 +111,8 @@ export async function handleMcp(botId: string, req: IncomingMessage, res: Server
         });
       } catch (e) {
         if (signal.aborted) return reply({ content: [{ type: "text", text: "Tool call cancelled or timed out." }], isError: true });
-        const m = addMessage(bot.id, { role: "tool", text: "", tool: { name, input: args, result: errorText(e), isError: true, status: "done" } });
-        emit("message", { botId: bot.id, message: m });
+        const m = addMessage(botId, { role: "tool", text: "", tool: { name, input: args, result: errorText(e), isError: true, status: "done" } });
+        emit("message", { botId, message: m });
         return reply({ content: [{ type: "text", text: cleanForAI(errorText(e)) }], isError: true });
       }
     }

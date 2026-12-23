@@ -206,7 +206,10 @@ function Home({ poll }: { poll: boolean }) {
   };
   const activeId = showingChat(view, mainId.current);
   const visibleChat = () => showingChat(viewRef.current, mainId.current);
-  const loadMsgs = (botId: string) => api<Msg[]>(`bots/${botId}/messages`).then((items) => { if (visibleChat() === botId) setMsgs(items); });
+  // A reply still being written is saved only when it's finished: keep the words already on screen, so another
+  // request's answer arriving meanwhile doesn't blank it.
+  const keepWriting = (now: Msg[], items: Msg[]) => items.map((x) => (x.status === "streaming" && !x.text ? { ...x, text: now.find((y) => y.id === x.id)?.text ?? "" } : x));
+  const loadMsgs = (botId: string) => api<Msg[]>(`bots/${botId}/messages`).then((items) => { if (visibleChat() === botId) setMsgs((now) => keepWriting(now, items)); });
 
   useEffect(() => {
     let off = () => {};
@@ -231,7 +234,9 @@ function Home({ poll }: { poll: boolean }) {
         if (e.type === "bot.busy") setBots((b) => b.map((x) => (x.id === e.botId ? { ...x, busy: e.busy } : x)));
         if (e.type === "alert" && e.alert.tier === "act") {
           setUnreadAlerts((n) => n + 1);
-          if (document.visibilityState === "visible" && !e.alert.cardId) toast(`${e.alert.title}: ${e.alert.body}`.slice(0, 140));
+          // You're looking at the answer already.
+          if (e.alert.type === "request-done" && e.alert.botId === visibleChat() && document.visibilityState === "visible") void api("alerts/read", { body: { ids: [e.alert.id] } }).catch(() => {});
+          else if (document.visibilityState === "visible" && !e.alert.cardId) toast(`${e.alert.title}: ${e.alert.body}`.slice(0, 140));
         }
         if (e.type === "voice.notice" && document.visibilityState === "visible") toast(String(e.message ?? "").slice(0, 140));
         if (e.type === "alerts.read") setUnreadAlerts(e.unread ?? 0);

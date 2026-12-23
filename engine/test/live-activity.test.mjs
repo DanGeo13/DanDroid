@@ -225,6 +225,10 @@ test("chat scrolling: activity in view after sending, reading back respected, Ba
     });
     assert.ok(start.top >= start.listTop - 1 && start.top < start.listBottom, `the reply's first line is on screen (${JSON.stringify(start)})`);
 
+    // The request before it was still being written: its words stay, and it finishes in its own place.
+    const written = () => page.$$eval(".msg-list > .msg:not(.mine)", (all) => all.map((x) => x.textContent).filter((x) => /Here is the/.test(x)).length);
+    assert.equal(await written(), 1, "the half-written answer didn't disappear when the other one arrived");
+
     // At the end, new content is followed; one touch stops all automatic scrolling.
     await page.$eval(".messages", (el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForTimeout(150);

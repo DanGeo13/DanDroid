@@ -78,11 +78,23 @@ export const SELF_SETTINGS: Record<string, SettingDef> = {
     get: () => Boolean(settings().notifyUpdates),
     set: (v) => updateSettings((s) => void (s.notifyUpdates = onOff(v))),
   },
+  several_at_once: {
+    label: "Start a new request straight away while another is still being worked on",
+    values: "on / off",
+    get: () => settings().sideBySide !== false,
+    set: (v) => updateSettings((s) => void (s.sideBySide = onOff(v))),
+  },
   read_replies: {
     label: "Read replies aloud",
     values: "voice (only when you spoke) / always / never",
     get: () => settings().voice.readReplies,
     set: (v) => updateSettings((s) => void (s.voice.readReplies = pick(v, ["voice", "always", "never"] as const))),
+  },
+  spoken_updates: {
+    label: "Say what needs the person in their earbuds (approvals, questions, finished requests, reminders), when they're not on a call",
+    values: "on / off",
+    get: () => settings().voice.updates?.on !== false,
+    set: (v) => updateSettings((s) => void (s.voice.updates = { ...s.voice.updates, on: onOff(v) })),
   },
   speech_rate: {
     label: "Speaking speed",

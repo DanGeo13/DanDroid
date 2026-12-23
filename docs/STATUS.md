@@ -3,26 +3,39 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Finished in code, not released: the OpenAI pass (six stages)
+## Ready to merge: several requests at once, and spoken updates
 
-Everything below is merged, but **none of it is on the phone yet**. The published version is engine 0.17.86 with app
-0.19.8 (14 Dec 2026). A release takes the phone to engine 0.18.7 and app 0.19.10 in one go.
+Engine 0.18.8, app 0.19.11. Dan asked for both on 23 Dec 2026. Details: [SIDE-BY-SIDE.md](SIDE-BY-SIDE.md).
+
+- A new request to a busy bot starts straight away (four at once; more wait). Each shows its own progress and Stop. A
+  message that continues the one before ("actually, make it Saturday") waits for it.
+- When a request that took over 30 seconds, or ran beside another, is ready, a notification says so if DanDroid isn't
+  on the screen.
+- With earbuds connected and no call on, DanDroid says what needs Dan. Off screen it starts "Hi Dan, DanDroid here…".
+  Cars and speakers start switched off. Settings → Voice & assistant has the switch, the devices and **Try it**.
+
+**Not verified:** nothing here has been tried on a phone. The new Android code (`PhoneAudio.kt`) couldn't be compiled
+here because the Maven download site was limiting this computer; the next release run compiles it. Claude alone wrote it,
+and nobody else has reviewed it.
+
+**Known limit:** a voice call to a busy bot still waits for that bot's own current request.
+
+## Released on 22 Dec 2026: the OpenAI pass (six stages)
+
+Engine 0.18.7 and app 0.19.10 are published (from engine 0.17.86, app 0.19.8). The first try stopped safely in the
+tests (two tests' pretend ChatGPT program, fixed in #163).
 
 **What isn't verified**
 
-- Nothing in this pass has been tried on the phone, or with Dan's real accounts.
-- The app (APK) has not been built since the on-phone AI was removed and dictation changed. No Android tools here. The
-  release run builds it for the first time, so it could stop there.
+- Whether it's installed, and how it works on the phone and with Dan's real accounts.
 - How good the AI's own suggestions are (goal plans, step-by-step offers, details it chooses to remember).
-- Claude alone wrote #152 to #161, and nobody else has reviewed that code.
+- Claude alone wrote #152 to #163, and nobody else has reviewed that code.
 
 **Next, in order**
 
-1. Release 0.18.7. The first try (22 Dec) stopped safely in the tests, before anything was built or signed: two tests' pretend
-   ChatGPT program gave Node an empty C++ library file, which only breaks a Node that loads that library, as GitHub's
-   does. Fixed in the tests only. Start a new release run from `main` once that fix is merged.
-2. [PHONE-CHECKLIST.md](PHONE-CHECKLIST.md) on the phone.
-3. Fix what that finds before adding anything new.
+1. [PHONE-CHECKLIST.md](PHONE-CHECKLIST.md) on the phone.
+2. Merge and release 0.18.8 with app 0.19.11.
+3. Fix what those find before adding anything new.
 
 Small things noted and left alone: Playbook rules and pinned memory have no Undo line; "Always use AI" sits oddly on the
 Routines page; first-run text still mentions a Gemini key.

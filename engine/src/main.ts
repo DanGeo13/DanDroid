@@ -55,6 +55,7 @@ async function main() {
 
   // A task left "running" when DanDroid last stopped can't still be running (live activity history).
   await step("activity", async () => (await import("./activity.ts")).settleInterrupted());
+  await step("requests", async () => (await import("./agent.ts")).settleRequests());
   await step("server", () => startServer());
   await step("secrets", () => initSecrets());
   await step("bots", () => ensureDefaultBots());
@@ -77,9 +78,9 @@ async function main() {
   const res = await import("./resources.ts");
   const { messages } = await import("./bots.ts");
   await step("resources", () =>
-    onTurnEnd((botId, reply) => {
+    onTurnEnd((botId, reply, info) => {
       if (!reply) return;
-      const asked = messages(botId, undefined, 20).filter((m) => m.role === "user").at(-1)?.text ?? "";
+      const asked = info.asked ?? messages(botId, undefined, 20).filter((m) => m.role === "user").at(-1)?.text ?? "";
       try {
         res.captureLinks(reply, asked, botId);
       } catch {
@@ -97,6 +98,8 @@ async function main() {
   await step("improver", () => ensureImprover());
   await step("scheduler", () => startScheduler());
   await step("work list", async () => (await import("./work-list.ts")).startWorkList());
+  await step("request updates", async () => (await import("./request-updates.ts")).startRequestUpdates());
+  await step("spoken updates", async () => (await import("./spoken-updates.ts")).startSpokenUpdates());
   await step("helpers", async () => (await import("./helpers.ts")).startHelpers());
   await step("tasks", async () => (await import("./todos.ts")).startTodos());
   await step("tool gateway", async () => (await import("./gateway.ts")).markInterrupted());

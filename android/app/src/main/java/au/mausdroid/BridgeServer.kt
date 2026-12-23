@@ -140,6 +140,8 @@ class BridgeServer(
                     voice.say(body.optString("text"), body.optDouble("rate", 1.0).toFloat())
                     ok()
                 }
+                "/audio/state" -> ok(PhoneAudio.state(ctx, voice.isSpeaking() || player.isSpeaking()))
+                "/audio/focus" -> ok(JSONObject().put("granted", if (body.optBoolean("on")) PhoneAudio.take(ctx) else { PhoneAudio.release(ctx); true }))
                 "/voice/state" -> ok(JSONObject().put("speaking", voice.isSpeaking() || player.isSpeaking()))
                 "/voice/await-speech" -> {
                     val (heard, speaking, problem) = watch.awaitSpeech(body.optLong("maxMs", 300), body.optBoolean("bargeIn", true))

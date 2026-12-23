@@ -130,7 +130,7 @@ export function ForYou({ ctx, cards, bots, open, go, refresh, onCounts }: {
         {cardError && <p role="alert">Couldn't save your answer. Try again.</p>}
         {cards.map((card) => <div key={card.id}>
           <strong>{bots.find((b) => b.id === card.botId)?.name}</strong>
-          <CardView card={card} onError={() => setCardError(true)} onDone={() => { setCardError(false); refresh(); }} />
+          <CardView card={card} about onError={() => setCardError(true)} onDone={() => { setCardError(false); refresh(); }} />
         </div>)}
       </section>}
       {error ? <Problem name="your updates" retry={retry} /> : !data && <p role="status">Loading updates…</p>}

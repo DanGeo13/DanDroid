@@ -14,6 +14,7 @@ how things work now. Where work stands is in [STATUS.md](STATUS.md).
 - [INDEXERS.md](INDEXERS.md): Indexers (Torznab and Prowlarr)
 - [LIVE_ACTIVITY.md](LIVE_ACTIVITY.md): Live activity and who did the work
 - [MAIN-AND-HELPERS.md](MAIN-AND-HELPERS.md): Main, helpers, settings by chat, and "What I did"
+- [SIDE-BY-SIDE.md](SIDE-BY-SIDE.md): Several requests at once, and spoken updates in your earbuds
 - [PHONE-CHECKLIST.md](PHONE-CHECKLIST.md): What to try on the phone after the December 2026 update
 - [RELEASING.md](RELEASING.md): Releasing updates
 - [STATUS.md](STATUS.md): Where work stands

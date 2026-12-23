@@ -5,6 +5,7 @@ import { id, now } from "./util.ts";
 import type { Msg } from "./types.ts";
 import type { Attachment } from "./files.ts";
 import { LATEST_ACCESS_UPDATE } from "./access-updates.ts";
+import { homeOf, isSide, keepOwn, sideState } from "./side-work.ts";
 
 export type ApprovalMode = "ask-risky" | "ask-all" | "auto";
 
@@ -68,6 +69,10 @@ export interface ChatMessage {
   card?: { kind: "reply"; id: string };
   /** This line says "I'll remember: …" about a saved detail (remembered.ts), with Undo. */
   remembered?: { id: string; undone?: true };
+  /** Your request while it waits or is worked on next to others; "stopped" when it was stopped (side-work.ts). */
+  run?: "waiting" | "working" | "stopped";
+  /** Which request this answers, when it isn't the one right above it. */
+  replyTo?: { id: string; text: string };
   /** This line is a step-by-step offer (offers.ts), shown as its card. */
   offer?: { id: string };
   /** Decision model suggestion on your own message (switch decisions.conversations): save as a loose end / memory. */
@@ -118,8 +123,17 @@ export function listBots(): Bot[] {
 }
 
 export function getBot(botId: string): Bot | undefined {
+  // A worker for one request (side-work.ts): the bot itself, with its own AI conversation.
+  if (isSide(botId)) {
+    const own = sideState(botId);
+    const home = own && botsFile.get().find((b) => b.id === homeOf(botId));
+    return home ? { ...home, cliSession: undefined, cliSessionSub: undefined, cliSessions: undefined, ...own, id: botId } : undefined;
+  }
   return botsFile.get().find((b) => b.id === botId);
 }
+
+/** The bot a worker belongs to (or the bot itself). */
+export const homeBot = (bot: Bot): Bot => (isSide(bot.id) ? getBot(homeOf(bot.id)) ?? bot : bot);
 
 export function createBot(input: Partial<Bot>): Bot {
   const bot: Bot = {
@@ -146,6 +160,13 @@ export function createBot(input: Partial<Bot>): Bot {
 }
 
 export function updateBot(botId: string, patch: Partial<Bot>): Bot {
+  if (isSide(botId)) {
+    const rest = keepOwn(botId, patch);
+    if (Object.keys(rest).length) updateBot(homeOf(botId), rest);
+    const worker = getBot(botId);
+    if (!worker) throw new Error("No such bot");
+    return worker;
+  }
   let found: Bot | undefined;
   botsFile.update((all) => {
     found = all.find((b) => b.id === botId);
@@ -161,6 +182,11 @@ export function deleteBot(botId: string) {
     const i = all.findIndex((b) => b.id === botId);
     if (i >= 0) all.splice(i, 1);
   });
+  removeChatFiles(botId);
+}
+
+/** Deletes the chat files of a bot, or a finished worker's private notes. */
+export function removeChatFiles(botId: string) {
   for (const f of [`messages-${botId}`, `history-${botId}`, `archives-${botId}`]) {
     const file = collection<unknown>(`chats/${f}`, []);
     file.set([]);

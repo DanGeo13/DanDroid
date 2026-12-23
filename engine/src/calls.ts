@@ -173,8 +173,8 @@ export function callTurn(callId: string, text: string): Promise<{ reply: string 
   const c = getCall(callId);
   if (!c || c.state !== "active") throw new Error("This call has ended.");
   return new Promise((resolve) => {
-    const off = onTurnEnd((botId, reply) => {
-      if (botId !== c.botId) return;
+    const off = onTurnEnd((botId, reply, info) => {
+      if (botId !== c.botId || info.side) return;
       off();
       clearTimeout(t);
       resolve({ reply });
