@@ -242,7 +242,9 @@ test("quiet hours hold the notification until they end", T, async () => {
   m.deps.now = () => day(13, 6, 0);
   stops = [stop(13, 9, 12)];
   add({ text: "Quiet one" });
-  m.updateSettings((x) => void (x.quietHours = { start: "00:00", end: "23:59" }));
+  // An hour either side of now: "all day" can't include its own last minute.
+  const at = (h) => new Date(Date.now() + h * 3600_000).toTimeString().slice(0, 5);
+  m.updateSettings((x) => void (x.quietHours = { start: at(-1), end: at(1) }));
   bridge.fix = INSIDE();
   await m.runPlaceChecks(day(13, 8, 30));
   assert.equal(sent().filter((a) => a.body === "Quiet one").length, 0, "held back");

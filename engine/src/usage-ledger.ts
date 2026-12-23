@@ -2,7 +2,7 @@ import { collection } from "./store.ts";
 import { clip } from "./util.ts";
 import { localParts } from "./time.ts";
 
-const emptyCounts = () => ({ quick: 0, saved: 0, routine: 0, reused: 0 });
+const emptyCounts = () => ({ quick: 0, saved: 0, routine: 0, reused: 0, free: 0 });
 type Counts = ReturnType<typeof emptyCounts>;
 const daily = collection<Record<string, Counts>>("calls-saved", {});
 function firstDay(now: number, days: number) {
@@ -16,7 +16,8 @@ export function countSaved(kind: keyof Counts, now = Date.now()) {
   const oldest = firstDay(now, 60);
   daily.update(rows => {
     for (const day of Object.keys(rows)) if (day < oldest || day > today) delete rows[day];
-    (rows[today] ??= emptyCounts())[kind]++;
+    const row = (rows[today] ??= emptyCounts());
+    row[kind] = (row[kind] ?? 0) + 1;
   });
 }
 
@@ -26,9 +27,11 @@ function callsSaved(days: number, now: number) {
   const end = localParts(new Date(now)).ymd;
   for (const [day, row] of Object.entries(daily.get())) {
     if (day < start || day > end) continue;
-    for (const kind of Object.keys(counts) as (keyof Counts)[]) counts[kind] += row[kind];
+    for (const kind of Object.keys(counts) as (keyof Counts)[]) counts[kind] += row[kind] ?? 0;
   }
-  return { total: Object.values(counts).reduce((a, b) => a + b, 0), ...counts };
+  // A free model's answer is still an AI call: counted apart (freeAnswers).
+  const { free, ...saved } = counts;
+  return { saved: { total: Object.values(saved).reduce((a, b) => a + b, 0), ...saved }, free };
 }
 
 /**
@@ -226,7 +229,7 @@ export function ledgerSummary(days = 30, nowMs = Date.now()) {
   const plain = Math.max(0, tokensIn - cacheRead - cacheWrite);
   return {
     days,
-    callsSaved: callsSaved(days, nowMs),
+    ...(({ saved, free }) => ({ callsSaved: saved, freeAnswers: free }))(callsSaved(days, nowMs)),
     calls: rows.length,
     responseCacheHits: rows.filter((r) => r.responseCacheHit).length,
     tokensIn,

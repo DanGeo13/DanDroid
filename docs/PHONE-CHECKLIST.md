@@ -65,6 +65,14 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7b. Free AI first (engine 0.18.9)
+
+- [ ] Settings → AI: switch on Groq and OpenRouter and add each key there. **Free AI first** shows both as ready.
+- [ ] Ask Main "Explain how tides work". Tap **Why this model?**: it says Groq, free.
+- [ ] Ask "Summarise my unread emails". ChatGPT answers.
+- [ ] Next time ChatGPT's allowance runs out, ask "Compare three electric bikes and recommend one". The reply comes in
+      numbered steps, each marked checked or not. Open one of the pages it lists and see if it agrees.
+
 ## 8. Connected apps
 
 - [ ] Yours → Connected apps shows your accounts and what each was used for since the update.

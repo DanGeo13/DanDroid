@@ -33,4 +33,6 @@ export interface ModelRequest {
   maxTokens?: number;
   /** Add prompt-cache markers (compress.layerCache; Claude API only). Off: the request is exactly as before. */
   cache?: boolean;
+  /** Free AI first (free-ai.ts): the reply's length limit, extra fields for the service, and what it says about limits. */
+  free?: { maxTokens: number; body?: Record<string, unknown>; onHeaders: (h: Headers, status: number) => void };
 }

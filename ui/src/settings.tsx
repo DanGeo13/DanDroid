@@ -542,6 +542,7 @@ function AiTab({ bots, openBrain, openUsage }: { openUsage?: () => void; openBra
         <h2>One conversation</h2>
         <SharedContext />
       </div>
+      <FreeFirst />
       <DecisionIntelligence />
       <WorkflowReview />
       <h2 style={{ fontSize: "1rem", margin: "1.2rem 0 .3rem" }}>Other models</h2>
@@ -559,6 +560,42 @@ function AiTab({ bots, openBrain, openUsage }: { openUsage?: () => void; openBra
       <TokenSavings />
       <OldModelFiles />
     </>
+  );
+}
+
+type Free = { on: boolean; answered: number; providers: { id: string; label: string; ready: boolean; state: string; until?: string; today: number; perDay?: number }[] };
+/** "Free AI first": everyday requests use free models, so ChatGPT's allowance lasts. */
+function FreeFirst() {
+  const [d, setD] = useState<Free | null>(null);
+  useEffect(() => {
+    const get = () => void api<Free>("free-ai").then(setD).catch(() => {});
+    get();
+    const t = setInterval(get, 5000);
+    return () => clearInterval(t);
+  }, []);
+  if (!d) return null;
+  const save = (on: boolean) => void api<Free>("free-ai", { method: "PUT", body: { on } }).then(setD).catch((e) => toast(`⚠️ ${(e as Error).message}`));
+  return (
+    <div class="section">
+      <h2>Free AI first</h2>
+      <label class="toggle">
+        <span>Use free models for everyday requests</span>
+        <input type="checkbox" checked={d.on} onChange={(e) => save((e.target as HTMLInputElement).checked)} />
+      </label>
+      <p class="help">Saves your ChatGPT allowance. Hard work, your messages and files, and anything that takes action still go to ChatGPT. So does anything a free model is too slow or unsure about.</p>
+      {d.on ? <p class="help">When ChatGPT's allowance runs out, free models do everything they can in small steps instead, your messages included. Each step shows whether a second AI checked it. Anything that sends or changes something asks you first.</p> : null}
+      {d.on ? d.providers.map((p) => (
+        <div class="toggle" key={p.id}>
+          <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+            <strong>{p.label}</strong><br />
+            {p.state}{p.until ? ` until ${new Date(p.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}{p.today ? ` · ${p.today} sent today` : ""}
+          </span>
+          {p.ready ? <span class="pill ok">ready</span> : null}
+        </div>
+      )) : null}
+      {d.on && d.answered ? <p class="help">{d.answered} {d.answered === 1 ? "request" : "requests"} answered without ChatGPT in the last 7 days.</p> : null}
+      {d.on ? <p class="help">OpenRouter only gets requests that say nothing personal, and only from companies that promise not to keep them.</p> : null}
+    </div>
   );
 }
 
