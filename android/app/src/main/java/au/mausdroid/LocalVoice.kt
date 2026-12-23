@@ -46,6 +46,7 @@ class LocalVoice(private val ctx: Context) {
     class Blend(val sound: Map<Int, Float>, val speaking: Map<Int, Float> = sound)
 
     companion object {
+        const val MAX_TALK_SEC = 180L // the longest single thing you can say
         const val TAG = "MausLocalVoice"
         private const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
         // Same hosts as the on-phone AI model (GitHub release downloads redirect to these).
@@ -143,7 +144,7 @@ class LocalVoice(private val ctx: Context) {
         return JSONObject()
             .put("library", libraryOk)
             .put("models", models)
-            .put("listenReady", libraryOk && installed("silero-vad") && installed("moonshine-tiny-en"))
+            .put("listenReady", listenReady())
             .put("engines", engines())
             .put("download", dlId?.let { JSONObject().put("id", it).put("done", dlDone).put("total", dlTotal) } ?: JSONObject.NULL)
             .put("freeBytes", dir.usableSpace)
@@ -414,6 +415,20 @@ class LocalVoice(private val ctx: Context) {
         } finally { runCatching { input.close() } }
     }
 
+    /** Loads the recognizer before it's needed, so your first words don't wait for it. */
+    fun warmEars() { if (listenReady()) runCatching { synchronized(sttLock) { recognizerFor() } } }
+    fun listenReady() = libraryOk && installed("silero-vad") && installed("moonshine-tiny-en")
+
+    /** The words in one stretch of sound (up to 30 s, which is all the model takes at once). */
+    private fun words(pieces: List<FloatArray>): String {
+        val audio = FloatArray(pieces.sumOf { it.size }).also { out -> var i = 0; for (a in pieces) { a.copyInto(out, i); i += a.size } }
+        return synchronized(sttLock) {
+            val r = recognizerFor()
+            val s = r.createStream()
+            try { s.acceptWaveform(AutoGain.level(audio), 16000); r.decode(s); r.getResult(s).text.trim() } finally { s.release() }
+        }
+    }
+
     /** Voice detection, then Moonshine on what was said. `read` fills a buffer with samples and returns how many (<= 0: the audio ended). */
     private fun transcribe(timeoutSec: Long, silenceMs: Long, read: (ShortArray) -> Int): Triple<String?, String?, Int> {
         stopRequested = false
@@ -424,18 +439,20 @@ class LocalVoice(private val ctx: Context) {
         val preRoll = rate / 2 // keep half a second before speech starts, so the first word isn't cut
         val history = ArrayDeque<FloatArray>()
         val heard = ArrayList<FloatArray>()
+        val said = ArrayList<String>()
+        val gain = AutoGain()
         var started = false
         var quiet = 0L
+        var held = 0L
         var total = 0L
         val deadline = System.currentTimeMillis() + timeoutSec * 1000
-        val maxSamples = 30L * rate
         try {
             val shorts = ShortArray(chunk)
             while (!stopRequested) {
                 val n = read(shorts)
                 if (n <= 0) { if (started) break; return fail("The microphone stopped.", SpeechRecognizer.ERROR_AUDIO) }
                 val f = FloatArray(n) { shorts[it] / 32768f }
-                vad.acceptWaveform(f)
+                vad.acceptWaveform(gain.boost(f))
                 val speaking = vad.isSpeechDetected()
                 if (!started) {
                     history.addLast(f)
@@ -444,29 +461,28 @@ class LocalVoice(private val ctx: Context) {
                     else if (System.currentTimeMillis() > deadline) break
                 } else {
                     heard.add(f)
+                    held += n
                     total += n
                     quiet = if (speaking) 0 else quiet + n
-                    if (quiet >= quietNeeded || total >= maxSamples) break
+                    if (quiet >= quietNeeded || total >= MAX_TALK_SEC * rate) break
+                    // Talking for longer than the model takes at once: do this part (at a small gap if there is one) and carry on.
+                    if (held >= 28L * rate || (held >= 20L * rate && quiet > 0)) {
+                        words(heard).takeIf { it.isNotBlank() }?.let { said.add(it) }
+                        heard.clear()
+                        held = 0
+                    }
                 }
             }
+            if (!started) return Triple(null, "No speech", SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+            if (heard.isNotEmpty() && held > quiet) words(heard).takeIf { it.isNotBlank() }?.let { said.add(it) }
         } catch (t: Throwable) {
             return fail("Listening failed: ${t.message}", -103)
         } finally {
             vad.release()
         }
-        if (!started) return Triple(null, "No speech", SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-        val audio = FloatArray(heard.sumOf { it.size }).also { out -> var i = 0; for (a in heard) { a.copyInto(out, i); i += a.size } }
-        return try {
-            val text = synchronized(sttLock) {
-                val r = recognizerFor()
-                val s = r.createStream()
-                try { s.acceptWaveform(audio, rate); r.decode(s); r.getResult(s).text.trim() } finally { s.release() }
-            }
-            lastListenError = null
-            if (text.isBlank()) Triple(null, "Didn't catch that", SpeechRecognizer.ERROR_NO_MATCH) else Triple(text, null, 0)
-        } catch (t: Throwable) {
-            fail("Recognition failed: ${t.message}", -104)
-        }
+        lastListenError = null
+        val text = said.joinToString(" ")
+        return if (text.isBlank()) Triple(null, "Didn't catch that", SpeechRecognizer.ERROR_NO_MATCH) else Triple(text, null, 0)
     }
 
     private fun fail(msg: String, code: Int): Triple<String?, String?, Int> { lastListenError = msg; return Triple(null, msg, code) }

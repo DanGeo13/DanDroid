@@ -35,10 +35,19 @@ export async function status(): Promise<LocalVoiceStatus> {
   const none = { available: false, library: false, listenReady: false, models: [], engines: [], download: null, ...using };
   if (!bridgeAvailable()) return { ...none, error: "Needs the Android app." };
   try {
-    return { ...(await bridge<Omit<LocalVoiceStatus, "available" | "listenEngine" | "voiceEngine">>("/local-voice/status")), available: true, ...using };
+    const st = await bridge<Omit<LocalVoiceStatus, "available" | "listenEngine" | "voiceEngine">>("/local-voice/status");
+    // Its own listener is used as soon as it's on the phone, unless you chose the phone's in Settings.
+    return { ...st, available: true, ...using, listenEngine: v.listenEngine ?? (st.listenReady ? "local" : "phone") };
   } catch (e) {
     return { ...none, error: /unknown \/local-voice/.test(String(e)) ? "Update the DanDroid app to get on-phone voice." : (e as Error).message };
   }
+}
+
+/** DanDroid can hear by itself: its own recognizer is on the phone, and you haven't chosen the phone's instead. */
+export async function ownEars(): Promise<boolean> {
+  if (settings().voice.listenEngine === "phone") return false;
+  const st = await status();
+  return Boolean(st.listenReady);
 }
 
 function modelId(id: string) {

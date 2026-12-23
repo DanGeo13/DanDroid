@@ -3,7 +3,27 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Waiting for Dan to merge: a pace that moves, and being heard
+## Waiting for Dan to merge: DanDroid hears by itself, and a simple voice mode
+
+Engine 0.18.12, app 0.19.14. After 0.19.13, Dan said on 23 Dec 2026 that voice mode and the chat mic still pick up no words
+at all, and asked for something as seamless as ChatGPT: no beep, no mechanics on show.
+
+- **Its own listener everywhere.** Voice mode, the chat mic and the long-press assistant now use DanDroid's own microphone
+  and recognizer (Moonshine, already in the app). Google's speech service was the one thing both failing routes shared; it
+  can go deaf without saying so, and it makes the beep. The listener is a 109 MB download that Dan is asked about on first
+  use. It's then used automatically, unless the phone's is chosen in Settings.
+- **Quiet microphones.** Calls ignored anything under -50 dB. That's gone, and quiet sound is turned up (`AutoGain.kt`).
+  Tested on a desktop with the real models: at a very soft -61 dB, voice detection went from 0% to 95% of the speech, and
+  plain noise still counted as nothing.
+- **Dead microphones.** If the phone-call microphone gives nothing, the plain one is tried. If none gives sound, the screen
+  says the phone is blocking the microphone and what to do.
+- **Voice mode:** one shape that moves with your voice, and captions, mute and end. No greeting, "still there?" or spoken
+  error messages. A cough no longer loses the reply: it carries on. Leaving the screen ends the call.
+
+**Not verified:** none of this has been tried on a phone, so the cause on Dan's phone still isn't confirmed. Claude alone
+wrote it, and nobody else has reviewed it.
+
+## Released on 23 Dec 2026, but Dan still wasn't heard: a pace that moves, and letting go of the microphone
 
 Engine 0.18.11, app 0.19.13. Dan asked for it on 23 Dec 2026. The voice itself is unchanged.
 

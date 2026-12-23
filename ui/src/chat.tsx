@@ -2,7 +2,7 @@ import { ChatOffer } from "./offers.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { aboutBot } from "./bot-about.ts";
-import { dictate } from "./dictate.ts";
+import { dictate, finishDictation } from "./dictate.ts";
 import { useFollow } from "./follow.ts";
 import { DONE, LiveActivity, TaskDetails, type Task } from "./activity.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -539,7 +539,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
           ref={box}
           rows={1}
           value={text}
-          placeholder={listening ? "Listening…" : `Message ${bot.name} · / for skills`}
+          placeholder={listening ? "Listening… tap the mic when you're done" : `Message ${bot.name} · / for skills`}
           onPaste={(e) => {
             const f = e.clipboardData?.files;
             if (f?.length) {
@@ -568,7 +568,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
           <IconCamera />
         </button>
         {voiceOk ? (
-          <button class={`send mic ${listening ? "on" : ""}`} aria-label="Dictate" title="Dictate" onClick={talk} disabled={listening}>
+          <button class={`send mic ${listening ? "on" : ""}`} aria-label={listening ? "Done talking" : "Dictate"} title={listening ? "Done talking" : "Dictate"} onClick={() => (listening ? finishDictation() : void talk())}>
             <IconMic />
           </button>
         ) : null}

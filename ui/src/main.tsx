@@ -551,7 +551,7 @@ function Home({ poll }: { poll: boolean }) {
             }}
           />
         ) : view.kind === "call" ? (
-          <CallScreen callId={view.callId} botId={view.botId} onEnd={() => endCall(view.botId)} />
+          <CallScreen key="call" callId={view.callId} botId={view.botId} onEnd={() => endCall(view.botId)} />
         ) : view.kind === "replydesk" ? (
           <ReplyDesk focusId={view.id} onBack={goBack} openBot={openBot} />
         ) : view.kind === "alerts" ? (

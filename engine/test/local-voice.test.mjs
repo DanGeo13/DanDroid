@@ -33,6 +33,7 @@ async function fakePhone() {
       if (req.url === "/local-voice/import") return send({ ok: true, loading: body.uris.map(() => "x"), skipped: [], needsVoiceDetection: false });
       if (req.url === "/local-voice/delete") return st.installed.delete(body.id), send({ ok: true });
       if (req.url === "/speech/enqueue") return st.spoken.push(body), send({ ok: true });
+      if (req.url === "/voice/listen-local") return st.listens.push({ ...body, listenEngine: "local" }), send({ text: "hello there", by: "local" });
       if (req.url === "/voice/listen") return st.listens.push(body), send({ text: "hello there", by: body.listenEngine === "local" ? "local" : "phone" });
       return send({});
     });
@@ -144,6 +145,23 @@ test("DanDroid Warm: downloaded only when asked, then used at its comfortable pa
     assert.deepEqual([said.engine, said.voice, said.rate, said.items[0].text], ["dandroid-warm", "soft", 0.92, "It's twelve dollars fifty a kilo."]);
   } finally {
     await e.stop?.();
+    ph.close();
+  }
+});
+
+test("own ears: offered until they're here, one yes fetches and uses them, even if the phone's listener was chosen before", { timeout: 60000 }, async () => {
+  const ph = await fakePhone();
+  const e = await startEngine({ env: { MAUSDROID_BRIDGE_URL: ph.url, MAUSDROID_BRIDGE_TOKEN: "x" } });
+  try {
+    await e.call("/api/settings/voice", "PUT", { listenEngine: "phone" });
+    const before = (await e.call("/api/voice/ears")).data;
+    assert.deepEqual([before.ready, before.canGet], [false, true]);
+    await e.call("/api/voice/ears", "POST", {});
+    assert.deepEqual(ph.st.calls.filter(([u]) => u === "/local-voice/download").map(([, b]) => b.id), ["moonshine-tiny-en"]);
+    const after = (await e.call("/api/voice/ears")).data;
+    assert.deepEqual([after.ready, after.canGet], [true, false]);
+  } finally {
+    await e.stop();
     ph.close();
   }
 });

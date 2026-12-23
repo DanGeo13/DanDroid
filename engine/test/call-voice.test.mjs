@@ -103,8 +103,9 @@ async function newPhone() {
         }
         case "/voice/listen":
         case "/voice/listen-local": {
+          if (st.blocked) { st.listens.push({ route: req.url }); return send({ text: "", error: "Your phone is blocking the microphone.", blocked: true }); }
           const next = st.heard.shift();
-          st.listens.push({ route: req.url, preroll: body.prerollMs ?? 0, text: next, service: body.service, backchannel: body.backchannel, engine: body.engine, listenEngine: body.listenEngine });
+          st.listens.push({ dictate: body.dictate, route: req.url, preroll: body.prerollMs ?? 0, text: next, service: body.service, backchannel: body.backchannel, engine: body.engine, listenEngine: body.listenEngine });
           await wait(next === undefined ? 300 : 20);
           return send(next === undefined ? { text: "", missed: true } : { text: next });
         }
@@ -116,6 +117,8 @@ async function newPhone() {
           if (next === undefined) { await wait(200); return send({ text: "" }); }
           return send({ text: new RegExp(`(^|\\W)${body.name}(\\W|$)`, "i").test(next) ? next : "" });
         }
+        case "/local-voice/status": return send({ library: true, listenReady: Boolean(st.ears), models: [], engines: [], download: null });
+        case "/voice/level": return send({ level: -40, speaking: speaking() });
         case "/voice/lend-mic": (st.lent ??= []).push(body.ms); return send({});
         default: return send({});
       }
@@ -706,6 +709,82 @@ test("dictating during a held call: the call lets go of the microphone, then tak
     assert.equal(ph.st.lent.at(-1), 0);
     await e.until(async () => ph.st.holdListens > before, "listens for its name again");
     assert.equal((await live(e, c.id)).phase, "on-hold");
+  } finally {
+    await done();
+  }
+});
+
+test("own ears: straight to listening, a soft voice is heard, no speech service or spoken fuss", async () => {
+  const { ph, e, asked, done } = await callWith((last) => ({ text: /Friday/.test(last) ? "Friday is sport." : "ok" }));
+  try {
+    ph.st.ears = true;
+    ph.st.tooSoft = true; // the loudness check never notices you
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => ph.st.listens.length >= 3, "listening, quietly");
+    assert.equal(ph.st.enq.filter((q) => q.items.some((i) => i.kind === "speech")).length, 0, "nothing said until you've spoken");
+    ph.st.heard.push("What's on Friday?");
+    await e.until(async () => (await live(e, c.id)).lines.some((x) => x.who === "maus" && /sport/.test(x.text)), "answered");
+    assert.ok(asked.some((a) => /Friday/.test(a)));
+    assert.ok(ph.st.listens.every((x) => x.route === "/voice/listen-local" && x.engine === "moonshine"), "never the phone's speech service");
+  } finally {
+    await done();
+  }
+});
+
+test("own ears: a cough doesn't lose the reply; it carries on", async () => {
+  const { ph, e, done } = await callWith(() => ({ chunks: ["The first thing is the kettle.", " The second thing is the toaster.", " And the third thing is the fridge."], chunkDelay: 30 }));
+  try {
+    ph.st.ears = true;
+    ph.st.heard.push("What should I buy?");
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    ph.st.interruptAt = () => ph.st.enq.some((q) => q.turn?.startsWith("callturn"));
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => ph.st.interrupted === 1, "a noise stops it");
+    const before = ph.st.enq.length;
+    await e.until(async () => ph.st.enq.slice(before).some((q) => q.flush && q.turn?.startsWith("callturn")), "it picks the reply up again");
+    assert.equal((await live(e, c.id)).lines.filter((x) => x.who === "you").length, 1);
+  } finally {
+    await done();
+  }
+});
+
+test("own ears: a blocked microphone is shown, not spoken, and the call recovers", async () => {
+  const { ph, e, done } = await callWith(() => ({ text: "Hello there." }));
+  try {
+    ph.st.ears = ph.st.blocked = true;
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => (await live(e, c.id)).blocked, "shown");
+    assert.ok(ph.st.listens.every((x) => x.route === "/voice/listen-local"), "no second recognizer: it would hear nothing either");
+    assert.equal(ph.st.enq.filter((q) => q.items.some((i) => i.kind === "speech")).length, 0);
+    ph.st.blocked = false;
+    ph.st.heard.push("Hello");
+    await e.until(async () => (await live(e, c.id)).lines.some((x) => x.who === "maus"), "it hears you once there's sound");
+    assert.equal((await live(e, c.id)).blocked, false);
+  } finally {
+    await done();
+  }
+});
+
+test("mute lets go of the microphone; unmute takes it back; dictation uses DanDroid's own microphone", async () => {
+  const { ph, e, done } = await callWith(() => ({ text: "ok" }));
+  try {
+    assert.deepEqual((await e.call("/api/voice/listen", "POST", { ownOnly: true })).data, { unavailable: true });
+    ph.st.ears = true;
+    ph.st.heard.push("Buy some milk");
+    assert.equal((await e.call("/api/voice/listen", "POST", { ownOnly: true })).data.text, "Buy some milk");
+    assert.equal(ph.st.listens.at(-1).dictate, true);
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    await e.until(async () => ph.st.listens.length >= 3, "listening");
+    assert.equal((await e.call(`/api/calls/${c.id}/mute`, "POST", { on: true })).data.muted, true);
+    await wait(500);
+    const n = ph.st.listens.length;
+    await wait(600);
+    assert.equal(ph.st.listens.length, n, "not listening while muted");
+    await e.call(`/api/calls/${c.id}/mute`, "POST", { on: false });
+    await e.until(async () => ph.st.listens.length > n, "listening again");
   } finally {
     await done();
   }

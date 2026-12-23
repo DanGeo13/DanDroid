@@ -65,6 +65,14 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7e. Voice mode that hears you (engine 0.18.12, app 0.19.14)
+
+- [ ] Open a chat and tap **Speak**. Tap **Download**, and wait for the glowing shape.
+- [ ] Say something. The shape grows with your voice, there's no beep, and you get a spoken answer.
+- [ ] Talk over the answer. It stops and listens. Cough instead: it stops, then carries on.
+- [ ] Tap the mic under a chat, talk, then tap it again. Your words are in the box, with no pop-up.
+- [ ] If the screen says the phone is blocking the microphone, take a screenshot.
+
 ## 7d. Being heard, and a pace that moves (engine 0.18.11, app 0.19.13)
 
 - [ ] While a reply is being read out, tap the mic and talk. The voice stops and your words appear.
