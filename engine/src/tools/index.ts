@@ -1842,7 +1842,7 @@ function adminTools(): Tool[] {
       spec: {
         name: "local_voice",
         description:
-          "DanDroid's on-phone voice (free, private, works offline): speech recognition (Moonshine) and voices (warm = DanDroid Warm, the most natural, a relaxed female voice, 350 MB, needs app 0.19.12; kokoro = the older one, smaller; kitten = smallest, piper = quick). status; download (id: listen, warm, kokoro, kitten or piper); use_listen / use_phone_listen (switch listening to the on-phone recognizer or back to the phone's); use_voice (voice: dandroid-warm | dandroid-kokoro | dandroid-kitten | dandroid-piper, optional voice_name) / use_phone_voice; delete. If an on-phone part fails, the phone's own speech is used automatically.",
+          "DanDroid's on-phone voice (free, private, works offline): speech recognition (Moonshine) and voices (warm = DanDroid Warm, the most natural, a female voice whose tone follows what it says, 350 MB, needs app 0.19.12; kokoro = the older one, smaller; kitten = smallest, piper = quick). status; download (id: listen, warm, kokoro, kitten or piper); use_listen / use_phone_listen (switch listening to the on-phone recognizer or back to the phone's); use_voice (voice: dandroid-warm | dandroid-kokoro | dandroid-kitten | dandroid-piper, optional voice_name) / use_phone_voice; delete. If an on-phone part fails, the phone's own speech is used automatically.",
         inputSchema: obj(
           {
             action: { type: "string", enum: ["status", "download", "delete", "use_listen", "use_phone_listen", "use_voice", "use_phone_voice"] },
@@ -1880,7 +1880,7 @@ function adminTools(): Tool[] {
           `Voice: ${st.voiceEngine || "phone's own default"}`,
           st.download ? `Downloading ${st.download.id}: ${mb(st.download.done)} of ${mb(st.download.total)}` : "",
           `Models: ${st.models.map((m) => `${m.id} (${m.label}, ${mb(m.bytes)}): ${m.installed ? "downloaded" : "not downloaded"}${m.error ? ` — last download failed: ${m.error}` : ""}`).join("; ")}`,
-          "Voices per engine: dandroid-warm: warm (default), soft, bright, af_heart, af_bella, af_aoede, af_nicole, bf_emma, am_michael, am_fenrir, bm_george; dandroid-kokoro: af, af_bella, af_nicole, af_sarah, af_sky, am_adam, am_michael, bf_emma, bf_isabella, bm_george, bm_lewis; dandroid-kitten: expr-voice-2-m/-f … expr-voice-5-m/-f; dandroid-piper: amy",
+          "Voices per engine: dandroid-warm: bright (default), warm, soft, af_heart, af_bella, af_aoede, af_nicole, bf_emma, am_michael, am_fenrir, bm_george; dandroid-kokoro: af, af_bella, af_nicole, af_sarah, af_sky, am_adam, am_michael, bf_emma, bf_isabella, bm_george, bm_lewis; dandroid-kitten: expr-voice-2-m/-f … expr-voice-5-m/-f; dandroid-piper: amy",
           st.lastListenError ? `Last on-phone listening problem: ${st.lastListenError}` : "",
           st.lastSpeakError ? `Last on-phone voice problem: ${st.lastSpeakError}` : "",
         ].filter(Boolean).join("\n");

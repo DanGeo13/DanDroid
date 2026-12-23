@@ -5,6 +5,7 @@ import { getBot, listBots } from "./bots.ts";
 import { settings, speechPrefs } from "./settings.ts";
 import { CUE_GUIDE, SPOKEN_STYLE, atPace, planPhrase, plainForSpeech, pronounce, stripCues } from "./speech-style.ts";
 import { NaturalChunker, pauseAfter } from "./natural-speech.ts";
+import { MOOD_ENGINE, MOOD_GUIDE, deliver, feelingOf, type Said } from "./delivery.ts";
 import { spokenWords } from "./spoken-words.ts";
 import { notifyUser } from "./notify.ts";
 import { emit } from "./events.ts";
@@ -70,17 +71,20 @@ async function hasPlayer(): Promise<boolean> {
 }
 
 /** Text → what the phrase player plays: phrases with any delivery cues (pauses, speed, pitch, reactions). */
-export function speechItems(text: string) {
+export function speechItems(text: string, o: { engine?: string; theirs?: string } = {}) {
   // A sentence at a time (very short ones together), with the pause a person would leave: the player trims silence.
   const c = new NaturalChunker({ firstWords: 3, minWords: 5, maxWords: 32 });
   const tidy = text.replace(/^[\s|:-]*-{3,}[\s|:-]*$/gm, "").replace(/```[\s\S]*?```/g, " (code) ");
   const pieces = [...c.push(`${tidy}\n`), ...c.flush()];
-  const { reactions, naturalPauses, beat } = speechPrefs();
+  const { reactions, naturalPauses, beat, emotionalDelivery } = speechPrefs();
+  const moods = emotionalDelivery && (o.engine ?? settings().voice.ttsEngine) === MOOD_ENGINE;
+  const state: Said = { feeling: feelingOf(o.theirs), mood: "normal" };
   let gap = 0;
   return pieces.flatMap((p, seq) => {
     // A heading or list item with no full stop still ends like a sentence.
     const said = speakable(p.text);
-    const items = planPhrase(p.after === "topic" && /[A-Za-z0-9)]$/.test(said) ? `${said}.` : said).filter((i) => reactions || i.kind !== "clip");
+    const whole = p.after === "topic" && /[A-Za-z0-9)]$/.test(said) ? `${said}.` : said;
+    const items = (moods ? deliver(whole, state, naturalPauses ? pauseAfter("sentence", beat) : 0, naturalPauses ? gap : 0) : planPhrase(whole)).filter((i) => reactions || i.kind !== "clip");
     if (naturalPauses && gap && items[0]?.kind === "speech") items.unshift({ kind: "pause", ms: gap });
     if (items.length) gap = pauseAfter(p.after, beat);
     return items.map((it) => ({ ...it, seq }));
@@ -91,12 +95,12 @@ export function speechItems(text: string) {
  * Speaks text; with wait=true returns only when the phone has finished speaking (for calls).
  * Returns false when speaking failed (the text stays on screen, and the person is told once).
  */
-export async function speak(text: string, wait = false, voiceOverride?: { engine?: string; voice?: string }): Promise<boolean> {
+export async function speak(text: string, wait = false, voiceOverride?: { engine?: string; voice?: string }, theirs = ""): Promise<boolean> {
   if (!bridgeAvailable() || !text.trim()) return true;
   const vp = { ...voiceParams(), ...(voiceOverride ?? {}), ...(voiceOverride?.engine !== undefined ? { rate: atPace(settings().voice.rate, voiceOverride.engine) } : {}) };
   // Natural speech: phrase by phrase through the voice engine (e.g. Phonon), with delivery cues.
   if (speechPrefs().natural && (await hasPlayer())) {
-    const items = speechItems(text);
+    const items = speechItems(text, { engine: vp.engine, theirs });
     if (!items.length) return true;
     const ok = await enqueueSpeech({ items, turn: "read", flush: true, ...vp }).then(() => true).catch(() => false);
     if (ok) {
@@ -127,22 +131,29 @@ export async function say(text: string, flush = false): Promise<boolean> {
 }
 
 /** Messages you said aloud are answered out loud (setting: "voice" / "always" / "never"). */
-const spokenTo = new Set<string>();
+const spokenTo = new Map<string, string>();
+/** Tone cues for the AI, to suit the voice that will read the reply. */
+export const cueGuide = () => (settings().voice.ttsEngine === MOOD_ENGINE && speechPrefs().emotionalDelivery ? MOOD_GUIDE : CUE_GUIDE);
+/** What the person last said to the assistant: the app posts the reply to be read out on its own, a moment later. */
+let lastAsked = { text: "", at: 0 };
+export const justAsked = () => (Date.now() - lastAsked.at < 180_000 ? lastAsked.text : "");
 export function sendByVoice(botId: string, text: string) {
   // The answer will be heard: spoken style, with optional delivery cues (never shown in the chat).
   const p = speechPrefs();
-  const hint = p.natural ? `(Said aloud; your reply is read out.\n${SPOKEN_STYLE}\n${CUE_GUIDE})` : undefined;
+  const hint = p.natural ? `(Said aloud; your reply is read out.\n${SPOKEN_STYLE}\n${cueGuide()})` : undefined;
   const msg = sendToBot(botId, text, "voice", [], undefined, hint);
   // DanDroid's own voices take a moment to load: do it while the answer is written.
   if (/^dandroid-/.test(settings().voice.ttsEngine ?? "") && bridgeAvailable()) void bridge("/speech/warm", voiceParams()).catch(() => {});
-  spokenTo.add(msg.id);
+  spokenTo.set(msg.id, text);
   return msg;
 }
 
 onTurnEnd((_botId, reply, info) => {
   const mode = settings().voice.readReplies;
-  const asked = (info.msgIds ?? []).map((id) => spokenTo.delete(id)).some(Boolean);
-  if (mode === "always" || (mode === "voice" && asked)) void speak(reply);
+  const ids = info.msgIds ?? [];
+  const theirs = ids.map((id) => spokenTo.get(id) ?? "").join(" ").trim();
+  const asked = ids.map((id) => spokenTo.delete(id)).some(Boolean);
+  if (mode === "always" || (mode === "voice" && asked)) void speak(reply, false, undefined, theirs);
 });
 
 export function assistantBot() {
@@ -194,6 +205,7 @@ export function askAssistant(text: string, attachments: Attachment[] = [], scree
       );
     }
     const sp = speechPrefs();
-    asked = sendToBot(bot.id, parts.join("\n"), "assistant", attachments, undefined, settings().assistant.speak && sp.natural ? `(Your reply is read out.\n${SPOKEN_STYLE}\n${CUE_GUIDE})` : undefined).id;
+    lastAsked = { text, at: Date.now() };
+    asked = sendToBot(bot.id, parts.join("\n"), "assistant", attachments, undefined, settings().assistant.speak && sp.natural ? `(Your reply is read out.\n${SPOKEN_STYLE}\n${cueGuide()})` : undefined).id;
   });
 }

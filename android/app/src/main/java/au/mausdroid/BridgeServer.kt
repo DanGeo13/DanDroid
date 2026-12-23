@@ -45,7 +45,7 @@ class BridgeServer(
         val o = arr.optJSONObject(i) ?: return@mapNotNull null
         val tag = if (turn != null) SpeechPlayer.Tag(turn, o.optInt("seq", i)) else null
         when (o.optString("kind")) {
-            "speech" -> o.optString("text").takeIf { it.isNotBlank() }?.let { SpeechPlayer.Item.Speech(it, o.optDouble("rate", 1.0).toFloat(), o.optDouble("pitch", 1.0).toFloat(), tag) }
+            "speech" -> o.optString("text").takeIf { it.isNotBlank() }?.let { SpeechPlayer.Item.Speech(it, o.optDouble("rate", 1.0).toFloat(), o.optDouble("pitch", 1.0).toFloat(), tag, o.optString("mood").ifBlank { null }) }
             "pause" -> SpeechPlayer.Item.Pause(o.optInt("ms", 300), tag)
             "clip" -> SpeechPlayer.Item.Clip(o.optString("name"), tag)
             "audio" -> java.io.File(o.optString("path")).takeIf { it.isFile && it.canonicalPath.startsWith(ctx.filesDir.parentFile!!.canonicalPath) }?.let { SpeechPlayer.Item.Audio(it.path, o.optLong("startMs", 0), tag) }

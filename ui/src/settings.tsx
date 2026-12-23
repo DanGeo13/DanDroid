@@ -1679,6 +1679,7 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
       ) : null}
       {row("humanStyle", "Human-sounding replies", "Every bot writes and speaks like a warm, direct person: no filler or fake empathy, matches your mood, has a view when you ask. Lists and steps only when they help. (Based on the Humanizer and behuman guides.)")}
       {row("natural", "Natural delivery", "Speaks phrase by phrase as replies arrive, with small changes in speed and pitch, and pauses where a person would pause. Calls, read-aloud replies and the assistant.")}
+      {s.voice?.ttsEngine === "dandroid-warm" ? row("emotionalDelivery", "Tone that fits", "Pleased about good news, gentle when you've had a hard day, serious about a warning. Off = an even tone.") : null}
       {row("reactions", "Expressive sounds", "Now and then, like a person: “mm-hmm”, a short laugh, a sigh or a breath, written by the AI where they fit and made in the same voice.")}
       {row("smartWaiting", "Wait when I pause mid-thought", "On calls, “the other thing is…” keeps listening instead of answering.")}
       <div class="field">
@@ -1737,7 +1738,7 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
           </div>
           <p class="help">How strong tones are. Tones are small changes in speed and pitch added afterwards (the voice itself has no emotion setting). Laughs only on Expressive.</p>
         </div>
-        {sp.naturalConversation ? row("emotionalDelivery", "Tones", "Warm, gentle, curious, reassuring and so on, where they fit. Off = an even delivery.") : null}
+        {sp.naturalConversation && s.voice?.ttsEngine !== "dandroid-warm" ? row("emotionalDelivery", "Tones", "Warm, gentle, curious, reassuring and so on, where they fit. Off = an even delivery.") : null}
         {sp.naturalConversation ? row("naturalPauses", "Natural pauses", "A short silence between phrases: a little after a sentence, less after a comma, more at a new topic. Follows “Pause before answering”.") : null}
       </details>
     </div>
@@ -1990,11 +1991,11 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
                   <div class="field">
                     <span class="help">In use. Tap a voice to choose it and hear it.</span>
                     <div class="seg">
-                      {[["warm", "Warm"], ["soft", "Soft"], ["bright", "Bright"]].map(([v, label]) => (
-                        <button class={(s.voice?.voiceName || "warm") === v ? "on" : ""} aria-pressed={(s.voice?.voiceName || "warm") === v} onClick={run(async () => {
+                      {[["bright", "Bright"], ["warm", "Warm"], ["soft", "Soft"]].map(([v, label]) => (
+                        <button class={(s.voice?.voiceName || "bright") === v ? "on" : ""} aria-pressed={(s.voice?.voiceName || "bright") === v} onClick={run(async () => {
                           await api("settings/voice", { method: "PUT", body: { voiceName: v } });
                           reloadSettings();
-                          await api("voice/sample", { body: { engine: "dandroid-warm", voice: v, text: "Hi! The kettle you liked is $42.50 today, down from $59.95. Want me to put it on your list?" } });
+                          await api("voice/sample", { body: { engine: "dandroid-warm", voice: v, text: "Oh, great news! The kettle you liked is $42.50 today, down from $59.95. Want me to put it on your list?" } });
                         })}>
                           {label}
                         </button>

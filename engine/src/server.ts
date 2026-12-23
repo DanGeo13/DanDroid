@@ -702,7 +702,7 @@ route("POST", "/api/dictation/decline", (req) => (dictation.decline(String(req.b
 route("GET", "/api/voice/recognizers", async () => json(await bridge("/voice/recognizers", {})));
 route("GET", "/api/voice/engines", async () => json(await bridge("/voice/engines", {})));
 route("POST", "/api/voice/voices", async (req) => json(await bridge("/voice/voices", { engine: String(req.body?.engine ?? "") }, 20_000)));
-route("POST", "/api/voice/speak", async (req) => (await voice.speak(String(req.body?.text ?? ""), Boolean(req.body?.wait)), json({ ok: true })));
+route("POST", "/api/voice/speak", async (req) => (await voice.speak(String(req.body?.text ?? ""), Boolean(req.body?.wait), undefined, voice.justAsked()), json({ ok: true })));
 // Voice self-checks: criteria, results, check now, find the best voice.
 route("GET", "/api/voice/checks", async () => {
   const vc = await import("./voice-check.ts");

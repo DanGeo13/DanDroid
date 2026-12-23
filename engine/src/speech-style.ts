@@ -75,7 +75,7 @@ export const atPace = (rate = 1, engine = "") => Math.round(rate * paceOf(engine
 export const NOT_THE_END = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|approx|incl|dr|mr|mrs|ms|st|mt|prof|no|fig|est|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|mon|tue|tues|wed|thu|thur|thurs|fri|a\.m|p\.m)$|(?:^|\n)\s*\d{1,2}$/i;
 
 export type PlayItem =
-  | { kind: "speech"; text: string; rate?: number; pitch?: number }
+  | { kind: "speech"; text: string; rate?: number; pitch?: number; mood?: string }
   | { kind: "pause"; ms: number }
   | { kind: "clip"; name: string };
 
@@ -123,6 +123,8 @@ export interface PlanHooks {
   tone?: (name: string) => { rate?: number; pitch?: number } | null | undefined;
   clip?: (name: string) => boolean;
   say?: (text: string) => string;
+  /** Cue names that are moods for a voice that has them (delivery.ts): the item carries the mood. */
+  moods?: Record<string, string>;
 }
 
 export function planPhrase(phrase: string, hooks: PlanHooks = {}): PlayItem[] {
@@ -130,6 +132,7 @@ export function planPhrase(phrase: string, hooks: PlanHooks = {}): PlayItem[] {
   const out: PlayItem[] = [];
   let rate: number | undefined;
   let pitch: number | undefined;
+  let mood: string | undefined;
   let last = 0;
   const pushText = (raw: string) => {
     const plain = plainForSpeech(spokenWords(stripCues(raw)));
@@ -137,8 +140,8 @@ export function planPhrase(phrase: string, hooks: PlanHooks = {}): PlayItem[] {
     if (!/[A-Za-z0-9]/.test(text)) return;
     const prev = out[out.length - 1];
     // Words split only by an ignored cue stay one phrase.
-    if (prev?.kind === "speech" && prev.rate === rate && prev.pitch === pitch) prev.text = `${prev.text} ${text}`;
-    else out.push({ kind: "speech", text, ...(rate !== undefined ? { rate } : {}), ...(pitch !== undefined ? { pitch } : {}) });
+    if (prev?.kind === "speech" && prev.rate === rate && prev.pitch === pitch && prev.mood === mood) prev.text = `${prev.text} ${text}`;
+    else out.push({ kind: "speech", text, ...(rate !== undefined ? { rate } : {}), ...(pitch !== undefined ? { pitch } : {}), ...(mood ? { mood } : {}) });
   };
   for (const m of phrase.matchAll(CUE)) {
     pushText(phrase.slice(last, m.index));
@@ -160,6 +163,7 @@ export function planPhrase(phrase: string, hooks: PlanHooks = {}): PlayItem[] {
     } else if (EXPRESSIVE.has(name)) {
       if (!hooks.clip || hooks.clip(name)) out.push({ kind: "clip", name });
     } else {
+      if (hooks.moods?.[name]) mood = hooks.moods[name];
       const t = hooks.tone ? hooks.tone(name) : undefined;
       const v = t === undefined ? NAMED[name] : t;
       if (v) {

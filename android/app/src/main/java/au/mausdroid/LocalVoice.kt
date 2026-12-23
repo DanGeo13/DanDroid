@@ -39,6 +39,12 @@ import java.security.MessageDigest
 class LocalVoice(private val ctx: Context) {
     data class Model(val id: String, val kind: String, val label: String, val url: String, val sha256: String, val bytes: Long, val folder: String?)
 
+    /**
+     * Shares of the model's own voices. Each voice is two halves: how it sounds, and how it speaks (tune and timing).
+     * Mixing the second half on its own gives one voice several moods.
+     */
+    class Blend(val sound: Map<Int, Float>, val speaking: Map<Int, Float> = sound)
+
     companion object {
         const val TAG = "MausLocalVoice"
         private const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
@@ -62,22 +68,36 @@ class LocalVoice(private val ctx: Context) {
         /** The voice "engine" names the rest of DanDroid uses for these voices. */
         val ENGINES = mapOf("dandroid-piper" to "piper-amy", "dandroid-kitten" to "kitten-nano-en", "dandroid-kokoro" to "kokoro-en", "dandroid-warm" to "kokoro-warm")
         /** The best-quality voices, by their place in the voice table. The first three are DanDroid's own blends (BLENDS). */
-        private val WARM = linkedMapOf("warm" to 19, "soft" to 24, "bright" to 27,
+        private val WARM = linkedMapOf("bright" to 27, "warm" to 19, "soft" to 24,
             "af_heart" to 3, "af_bella" to 2, "af_aoede" to 1, "af_nicole" to 6, "bf_emma" to 21, "am_michael" to 16, "am_fenrir" to 14, "bm_george" to 26)
-        /** Voice = shares of the model's own voices. Written over places DanDroid doesn't offer. */
-        private val BLENDS = mapOf(
-            19 to mapOf(3 to 0.7f, 6 to 0.3f),
-            24 to mapOf(3 to 0.5f, 6 to 0.5f),
-            27 to mapOf(3 to 0.8f, 6 to 0.2f),
+        /** Ways of speaking, by mood (engine/src/delivery.ts chooses one for each sentence). */
+        private val MOODS = linkedMapOf(
+            "normal" to mapOf(3 to 0.5f, 1 to 0.25f, 9 to 0.25f),
+            "excited" to mapOf(4 to 0.9f, 9 to 0.5f, 6 to -0.4f),
+            "gentle" to mapOf(3 to 0.35f, 6 to 0.45f, 5 to 0.2f),
+            "serious" to mapOf(7 to 0.5f, 5 to 0.5f),
+            "curious" to mapOf(9 to 0.6f, 1 to 0.4f),
         )
+        private val OWN = linkedMapOf("bright" to mapOf(3 to 0.8f, 6 to 0.2f), "warm" to mapOf(3 to 0.7f, 6 to 0.3f), "soft" to mapOf(3 to 0.5f, 6 to 0.5f))
+        /** The place of a voice in a mood ("steady", or no mood, is the voice itself). Places 28 to 42 are ones DanDroid doesn't offer. */
+        fun place(voice: String?, mood: String?): Int {
+            val v = if (voice in WARM.keys) voice!! else "bright"
+            val m = MOODS.keys.indexOf(mood)
+            return if (v in OWN.keys && m >= 0) 28 + OWN.keys.indexOf(v) * MOODS.size + m else WARM.getValue(v)
+        }
+        private val BLENDS: Map<Int, Blend> = OWN.entries.flatMap { (v, sound) ->
+            listOf(place(v, null) to Blend(sound)) + MOODS.map { (m, speaking) -> place(v, m) to Blend(sound, speaking) }
+        }.toMap()
         const val VOICE_FLOATS = 510 * 256
 
         /** Adds the blends to a table of voices (one block of floats per voice); everything else is unchanged. */
-        fun blend(table: ByteArray, blends: Map<Int, Map<Int, Float>> = BLENDS, floats: Int = VOICE_FLOATS): ByteArray {
+        fun blend(table: ByteArray, blends: Map<Int, Blend> = BLENDS, floats: Int = VOICE_FLOATS, row: Int = 256): ByteArray {
             val from = java.nio.ByteBuffer.wrap(table).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             val out = table.copyOf()
             val to = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            for ((place, parts) in blends) for (i in 0 until floats) {
+            for ((place, b) in blends) for (i in 0 until floats) {
+                // In every row, the first half is the sound and the second half is the way of speaking.
+                val parts = if (i % row < row / 2) b.sound else b.speaking
                 var v = 0f
                 for ((voice, share) in parts) v += share * from.getFloat((voice * floats + i) * 4)
                 to.putFloat((place * floats + i) * 4, v)
@@ -479,9 +499,9 @@ class LocalVoice(private val ctx: Context) {
             "kokoro-warm" -> {
                 // It's big (about half a GB in memory): let go of any other voice first.
                 ttsCache.values.forEach { it.release() }; ttsCache.clear()
-                val blended = File(d, "voices-dandroid.bin")
+                val blended = File(d, "voices-moods.bin")
                 if (!blended.exists()) {
-                    val part = File(d, "voices-dandroid.part")
+                    val part = File(d, "voices-moods.part")
                     part.writeBytes(blend(File(d, "voices.bin").readBytes()))
                     if (!part.renameTo(blended)) throw IllegalStateException("Couldn't prepare the voice.")
                 }
@@ -505,7 +525,7 @@ class LocalVoice(private val ctx: Context) {
                 val tts = ttsFor(engine)
                 val id = ENGINES[engine]
                 val names = VOICES[id] ?: emptyList()
-                val sid = (if (id == "kokoro-warm") WARM[voice.name] ?: WARM.getValue("warm") else names.indexOf(voice.name).coerceAtLeast(0)).coerceAtMost(maxOf(0, tts.numSpeakers() - 1))
+                val sid = (if (id == "kokoro-warm") place(voice.name, voice.mood) else names.indexOf(voice.name).coerceAtLeast(0)).coerceAtMost(maxOf(0, tts.numSpeakers() - 1))
                 tts.generate(text, sid, voice.rate.coerceIn(0.5f, 2f))
             }
             val pcm = SpeechPlayer.Pcm(audio.sampleRate, ShortArray(audio.samples.size) { (audio.samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() })

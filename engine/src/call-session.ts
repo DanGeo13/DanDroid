@@ -7,10 +7,11 @@ import { currentRunTags, onTurnEnd, sendToBot, stopBot } from "./agent.ts";
 import { getBot } from "./bots.ts";
 import { readMemory } from "./memory.ts";
 import { SPEECH_FALLBACK_NOTICE, say, speakable, voiceParams } from "./voice.ts";
-import { beatMs, heardText, interruptionKind, isHoldRequest, planPhrase, silenceFor, toolWords, stripCues, turnFinished, wakeFrom, type PlayItem } from "./speech-style.ts";
+import { CUE_GUIDE, beatMs, heardText, interruptionKind, isHoldRequest, planPhrase, silenceFor, toolWords, stripCues, turnFinished, wakeFrom, type PlayItem } from "./speech-style.ts";
 import { callSettings, endCall, getCall } from "./calls.ts";
 import { settings, speechPrefs } from "./settings.ts";
-import { NaturalChunker, callInstruction, conversationKind, naturalHooks, pauseAfter, speakShorthand, type NaturalOpts } from "./natural-speech.ts";
+import { MOOD_ENGINE, MOOD_GUIDE, deliver, feelingOf, type Said } from "./delivery.ts";
+import { NaturalChunker, callInstruction, conversationKind, cueGuideV2, naturalHooks, pauseAfter, speakShorthand, type NaturalOpts } from "./natural-speech.ts";
 import { id as newId, sleep } from "./util.ts";
 import { recordVoice, tokensSince } from "./usage-ledger.ts";
 
@@ -330,8 +331,14 @@ async function sayAll(l: Partial<Pick<Live, "note">>, phrases: Phrase[], flush =
   }
 }
 
-export function makePhrase(seq: number, raw: string, cues: boolean, natural?: NaturalOpts & { pauseMs?: number }, gapMs = 0): Phrase {
+export function makePhrase(seq: number, raw: string, cues: boolean, natural?: NaturalOpts & { pauseMs?: number }, gapMs = 0, moods?: Said): Phrase {
   const clean = speakable(raw);
+  // DanDroid's own best voice: each sentence said the way it's meant (delivery.ts).
+  if (cues && moods) {
+    const pause = natural ? (natural.naturalPauses ? natural.pauseMs ?? 0 : 0) : gapMs;
+    const items = deliver(clean, moods, 300, pause >= 60 ? pause : 0, natural ? { clip: naturalHooks(natural).clip } : {});
+    return { seq, text: stripCues(raw), items: items.map((it) => ({ ...it, seq })) };
+  }
   if (!natural) {
     const items: PlayItem[] = cues ? planPhrase(clean) : [{ kind: "speech", text: stripCues(clean) }];
     // The player trims silence, so the breath between sentences is put back.
@@ -382,6 +389,7 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
   const nat: (NaturalOpts & { kind: ReturnType<typeof conversationKind> }) | undefined = sp.naturalConversation
     ? { responseLength: sp.responseLength, expressiveness: sp.expressiveness, emotionalDelivery: sp.emotionalDelivery, naturalPauses: sp.naturalPauses, kind: conversationKind(text, [...l.lines].reverse().find((x) => x.who === "maus")?.text ?? "") }
     : undefined;
+  const moods: Said | undefined = sp.emotionalDelivery && settings().voice.ttsEngine === MOOD_ENGINE ? { feeling: feelingOf(text), mood: "normal" } : undefined;
   const chunker = new SpeechChunker();
   const nChunker = new NaturalChunker();
   let lastBreak: "sentence" | "clause" | "topic" | "none" = "none";
@@ -391,7 +399,7 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
   setPhase(l, "thinking");
   const speakPiece = (piece: string, pauseMs = 0) => {
     if (turn.cancelled) return;
-    const ph = makePhrase(turn.phrases.length, piece, l.player, nat && { ...nat, pauseMs: turn.phrases.length ? pauseMs : 0 }, turn.phrases.length && sp.naturalPauses ? pauseAfter(endOf(turn.phrases[turn.phrases.length - 1].text), sp.beat) : 0);
+    const ph = makePhrase(turn.phrases.length, piece, l.player, nat && { ...nat, pauseMs: turn.phrases.length ? pauseMs : 0 }, turn.phrases.length && sp.naturalPauses ? pauseAfter(endOf(turn.phrases[turn.phrases.length - 1].text), sp.beat) : 0, moods);
     if (!ph.text && !ph.items.length) return;
     turn.phrases.push(ph);
     if (ph.text) {
@@ -511,7 +519,8 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     if (earlyTimer) clearTimeout(earlyTimer);
     if (idleTimer) clearTimeout(idleTimer);
   };
-  sendToBot(botId, text, "call", [], id, callInstruction(name, note, l.player, nat));
+  const how = callInstruction(name, note, l.player, nat);
+  sendToBot(botId, text, "call", [], id, moods ? how.replace(nat ? cueGuideV2(nat) : CUE_GUIDE, () => MOOD_GUIDE) : how);
 }
 
 /** A short aside ("let me check", "still looking…"): spoken, shown, not part of the reply. */

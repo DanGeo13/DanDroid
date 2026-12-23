@@ -9,8 +9,12 @@ Engine 0.18.10, app 0.19.12. Dan asked for it on 23 Dec 2026. Details: [voice/wa
 
 - Every voice: prices, dates and times are written out in words first, sentences and list items get a breath between them,
   and the normal speed is a little slower. This part needs no new app.
-- New app: **DanDroid Warm**, an original female voice (with Soft and Bright versions). A 350 MB download, only when Dan
+- New app: **DanDroid Warm**, an original female voice. Bright, the one Dan picked, is the default,
+  and it changes its tone to suit each sentence and what Dan just said. A 350 MB download, only when Dan
   taps Download in Settings → Voice & assistant → On-phone voice.
+
+- A design for training a voice that stresses single words: [voice/training-pipeline.md](voice/training-pipeline.md).
+  Nothing has been trained; it needs a graphics card, a consenting voice actor and Dan's go-ahead.
 
 **Not verified:** nobody has heard it on a phone, and its speed there is unknown. Claude can't hear audio, so Dan's ears
 are the test; it isn't proven better than ElevenLabs or ChatGPT's voice. The new Android code couldn't be compiled here

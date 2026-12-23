@@ -71,7 +71,8 @@ take a screenshot and give it to Claude with the number of the step.
       sentences.
 - [ ] Settings → Voice & assistant → On-phone voice: on Wi-Fi, download **DanDroid Warm**, then tap **Use this voice**.
 - [ ] Listen to a long answer. If there are gaps between sentences, the phone can't keep up: go back to the older Kokoro.
-- [ ] Tap **Warm**, **Soft** and **Bright** beside it to hear each one. Move the speed if it still feels fast or slow.
+- [ ] Say "Guess what, I got the job!", then "I've had a really rough day". The tone should be different each time.
+- [ ] Tap **Bright**, **Warm** and **Soft** beside it to hear each one. Move the speed if it still feels fast or slow.
 
 ## 7b. Free AI first (engine 0.18.9)
 
