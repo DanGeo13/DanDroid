@@ -39,7 +39,7 @@ A private assistant that runs on Dan's own phone, made of a small team of bots t
 
 ### Never, even with approval
 
-Bots cannot move money, trade, buy things or operate Facebook, Messenger, WhatsApp, Instagram, Threads or Marketplace accounts. They can read public pages and prepare drafts for you. These limits also apply to routines, workflows and connected apps. Code scanning is best effort.
+Bots cannot move money, trade, buy things or operate Facebook, Messenger, WhatsApp, Instagram, Threads or Marketplace accounts. They can read public pages, fill in forms from saved details and prepare drafts for you; the person presses the button that sends a form, and signs in and pays themselves after **Take control**. These limits also apply to routines, workflows and connected apps. Code scanning is best effort.
 
 ## Brand Commitments
 

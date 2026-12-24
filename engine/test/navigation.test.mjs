@@ -56,7 +56,7 @@ test("no unreachable screens: every listed feature has one home and is within th
   ]);
   // One Settings page: every settings screen in exactly one group, nothing hidden behind "Advanced".
   assert.deepEqual(nav.settingsDirectory(ctxAll).map((g) => [g.name, g.items.map((f) => f.name)]), [
-    ["Set up", ["AI", "Apps and skills", "Phone"]],
+    ["Set up", ["AI", "Apps and skills", "Phone", "My details"]],
     ["Look and voice", ["Voice & assistant", "Appearance"].reverse()],
     ["Your bots", ["AI brain", "Memory settings"]],
     ["DanDroid itself", ["Website & devices", "Usage", "Improvements", "Indexers"]],

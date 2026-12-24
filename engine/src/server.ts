@@ -75,6 +75,9 @@ import { CommitmentInputError, committedAppointments, recheckAppointment, review
 import * as brief from "./brief.ts";
 import * as audio from "./audio-overview.ts";
 import * as rd from "./reply-desk.ts";
+import * as designs from "./designs.ts";
+import * as web from "./live-browser.ts";
+import { detailsView, saveDetails } from "./my-details.ts";
 import { approveStep, dismissOffer, getOffer, openOffers, skipStep } from "./offers.ts";
 import * as res from "./resources.ts";
 import * as payday from "./payday.ts";
@@ -298,6 +301,49 @@ route("GET", "/api/offers/:id", (_r, [id]) => {
 route("POST", "/api/offers/:id/dismiss", (_r, [id]) => offerCall(() => dismissOffer(id), id));
 route("POST", "/api/offers/:id/steps/:sid/approve", (req, [id, sid]) => offerCall(() => approveStep(id, sid, req.body ?? {}), id));
 route("POST", "/api/offers/:id/steps/:sid/skip", (_r, [id, sid]) => offerCall(() => skipStep(id, sid), id));
+// Draft designs: he checks the words and layout before anything is made. Bots have no way to approve.
+designs.onDecision((botId, text, instructions) => sendToBot(botId, text, "you", undefined, undefined, instructions));
+const designCall = (id: string, version: unknown, fn: () => unknown) => {
+  try {
+    // His tap counts only for the version he was looking at.
+    if (designs.getDraft(id)?.version !== version) throw new Error("The draft has just changed. Have another look first.");
+    fn();
+  } catch (e) { throw new HttpError(409, errorText(e)); }
+  return json(designs.draftView(id));
+};
+route("GET", "/api/designs/:id", (_r, [id]) => {
+  const d = designs.draftView(id);
+  if (!d) throw new HttpError(404, "That draft is gone.");
+  return json(d);
+});
+route("POST", "/api/designs/:id/approve", (req, [id]) => designCall(id, req.body?.version, () => designs.approve(id, req.body?.texts)));
+route("POST", "/api/designs/:id/change", (req, [id]) => designCall(id, req.body?.version, () => designs.change(id, req.body?.note, req.body?.texts)));
+route("POST", "/api/designs/:id/drop", (req, [id]) => designCall(id, req.body?.version, () => designs.drop(id)));
+// The browser card: a page a bot has open. Everything here is the person's own tap; bots have no way in.
+web.onCarryOn((botId, text, instructions) => sendToBot(botId, text, "you", undefined, undefined, instructions));
+const webCall = async (id: string, fn: () => unknown) => {
+  let r: unknown;
+  try { r = await fn(); } catch (e) { throw new HttpError(409, errorText(e)); }
+  return json({ ...(await web.card(id)), ...(r && typeof r === "object" ? { result: r } : {}) });
+};
+route("GET", "/api/browser/:id", async (_r, [id]) => {
+  try { return json(await web.card(id)); } catch (e) { throw new HttpError(404, errorText(e)); }
+});
+route("GET", "/api/browser/:id/picture", async (_r, [id]) => {
+  try { return json(await web.picture(id)); } catch (e) { throw new HttpError(409, errorText(e)); }
+});
+route("POST", "/api/browser/:id/take", (_r, [id]) => webCall(id, () => web.take(id)));
+route("POST", "/api/browser/:id/back", (_r, [id]) => webCall(id, () => web.giveBack(id)));
+route("POST", "/api/browser/:id/fill", (_r, [id]) => webCall(id, () => web.fill(id)));
+route("POST", "/api/browser/:id/answer", (req, [id]) => webCall(id, () => web.answer(id, Array.isArray(req.body?.answers) ? req.body.answers : [], req.body?.remember === true)));
+route("POST", "/api/browser/:id/next", (req, [id]) => webCall(id, () => web.next(id, String(req.body?.label ?? ""))));
+route("POST", "/api/browser/:id/carry-on", (_r, [id]) => webCall(id, () => web.carryOn(id)));
+route("POST", "/api/browser/:id/close", (_r, [id]) => webCall(id, () => web.close(id)));
+route("POST", "/api/browser-tab/:tab/back", async (_r, [tab]) => { await web.tabHandedBack(tab); return json({ ok: true }); });
+route("GET", "/api/my-details", () => json(detailsView()));
+route("PUT", "/api/my-details", async (req) => {
+  try { return json(await saveDetails(req.body)); } catch (e) { throw new HttpError(400, errorText(e)); }
+});
 const safeAnswerText = (s: string) => secret(s) ? "[hidden]" : s;
 route("GET", "/api/learned", () => json(learned.list().map(r => {
   const state = r.disabled ? "off" : r.stats.failsInARow >= 3 ? "resting" : "on";
@@ -670,7 +716,7 @@ route("PUT", "/api/settings/voice", (req) => {
     if ("assistantSpeak" in b) st.assistant.speak = Boolean(b.assistantSpeak);
     if (b.speech && typeof b.speech === "object") {
       const cur = { ...(st.voice.speech ?? {}) } as Record<string, unknown>;
-      for (const k of ["natural", "reactions", "smartWaiting", "interruptByVoice", "holdByVoice", "delegate", "humanStyle", "naturalConversation", "emotionalDelivery", "naturalPauses"]) if (k in b.speech) cur[k] = Boolean(b.speech[k]);
+      for (const k of ["natural", "reactions", "smartWaiting", "interruptByVoice", "holdByVoice", "delegate", "humanStyle", "naturalConversation", "emotionalDelivery", "naturalPauses", "breaths"]) if (k in b.speech) cur[k] = Boolean(b.speech[k]);
       if (["quick", "normal", "relaxed"].includes(b.speech.beat)) cur.beat = b.speech.beat;
       if (["brief", "adaptive", "detailed"].includes(b.speech.responseLength)) cur.responseLength = b.speech.responseLength;
       if (["subtle", "balanced", "expressive"].includes(b.speech.expressiveness)) cur.expressiveness = b.speech.expressiveness;

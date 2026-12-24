@@ -1,9 +1,10 @@
+import { withBreaths, type Lungs } from "./breaths.ts";
 import { enqueueSpeech } from "./speech-queue.ts";
 import { bridge, bridgeAvailable } from "./bridge.ts";
 import { onTurnEnd, sendToBot } from "./agent.ts";
 import { getBot, listBots } from "./bots.ts";
 import { settings, speechPrefs } from "./settings.ts";
-import { CUE_GUIDE, SPOKEN_STYLE, atPace, planPhrase, plainForSpeech, pronounce, stripCues } from "./speech-style.ts";
+import { CUE_GUIDE, SPOKEN_STYLE, atPace, planPhrase, plainForSpeech, pronounce, stripCues, type PlayItem } from "./speech-style.ts";
 import { NaturalChunker, pauseAfter } from "./natural-speech.ts";
 import { MOOD_ENGINE, MOOD_GUIDE, deliver, feelingOf, type Said } from "./delivery.ts";
 import { withPace } from "./pace.ts";
@@ -71,6 +72,9 @@ async function hasPlayer(): Promise<boolean> {
   return ok;
 }
 
+/** Adds the in-breaths, or takes them all out when they're switched off in Settings. */
+export const breathe = <T extends PlayItem>(items: T[], lungs: Lungs): T[] => (speechPrefs().breaths ? withBreaths(items, lungs) : items.filter((i) => i.kind !== "clip" || i.name !== "breath"));
+
 /** Text → what the phrase player plays: phrases with any delivery cues (pauses, speed, pitch, reactions). */
 export function speechItems(text: string, o: { engine?: string; theirs?: string } = {}) {
   // A sentence at a time (very short ones together), with the pause a person would leave: the player trims silence.
@@ -103,7 +107,7 @@ export async function speak(text: string, wait = false, voiceOverride?: { engine
   if (speechPrefs().natural && (await hasPlayer())) {
     const items = speechItems(text, { engine: vp.engine, theirs });
     if (!items.length) return true;
-    const ok = await enqueueSpeech({ items: withPace(items, speechPrefs().paceVariety), turn: "read", flush: true, ...vp }).then(() => true).catch(() => false);
+    const ok = await enqueueSpeech({ items: breathe(withPace(items, speechPrefs().paceVariety), { said: 0 }), turn: "read", flush: true, ...vp }).then(() => true).catch(() => false);
     if (ok) {
       if (wait) for (let i = 0; i < 900; i++) {
         await new Promise((r) => setTimeout(r, 200));

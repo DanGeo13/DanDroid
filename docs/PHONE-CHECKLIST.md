@@ -65,6 +65,23 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7h. The live browser and forms (engine 0.18.16, app 0.19.16)
+
+- [ ] Settings → **My details**. Fill in your name, address and number plate. Tap **Save**.
+- [ ] Ask Main to open a website. A card with a picture of the page appears in the chat.
+- [ ] Tap **Take control**. The same page fills the screen. Type in a box with the keyboard, then open a drop-down list.
+- [ ] Tap **Hand back**. The card is live again, and what you typed is still there.
+- [ ] Say "fill in this form" with a form's link. Tap **Fill in my details**. Check each box is right.
+- [ ] Answer one question by tapping, and one by typing its answer in the chat.
+- [ ] On a page with a sign-in or a payment, the card says it needs you and has no button to pay.
+
+- [ ] Settings → Voice & assistant → **Test voice**, then ask Main something long in voice mode. Soft breaths come now and then
+      between sentences. If they're too much or sound wrong, turn off **Breaths** and say what was wrong.
+- [ ] On a call, ask something slow, like "look through my email for the plumber". It soon says something that fits, and doesn't
+      go quiet for long while it works.
+- [ ] Ask for a design. A rough mock-up and all its words appear first. Fix a word on the card, tap **Looks good, make it**, and check
+      the finished one on Canva uses exactly those words.
+
 ## 7g. The new look (engine 0.18.15, same app)
 
 - [ ] Open DanDroid. Main's chat starts with a card for today: a greeting, what's waiting, and up to two suggestions.

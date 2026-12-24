@@ -2,12 +2,14 @@ package au.mausdroid
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -32,11 +34,22 @@ class BackgroundBrowser(private val ctx: Context) {
     private class Tab(val view: WebView) {
         @Volatile var loading = false
         @Volatile var lastFinished = 0L
+        /** The person has taken control: nothing a bot asks for reaches this page until they hand it back. */
+        @Volatile var held = false
+        /** The person has used this page themselves, so what's typed on it may be private. */
+        @Volatile var used = false
+    }
+
+    companion object {
+        /** For BrowserActivity, which runs in the same process and shows the same page. */
+        @Volatile var current: BackgroundBrowser? = null
+            private set
     }
 
     init {
         WebView.enableSlowWholeDocumentDraw()
         CookieManager.getInstance().setAcceptCookie(true)
+        current = this
     }
 
     private fun <T> onMain(timeoutSec: Long = 60, block: (done: (T) -> Unit) -> Unit): T {
@@ -50,7 +63,8 @@ class BackgroundBrowser(private val ctx: Context) {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun newTab(): Pair<String, Tab> = onMain { done ->
-        val v = WebView(ctx)
+        // Its context is swapped for the screen's while the person uses the page, so menus and pop-ups work there.
+        val v = WebView(MutableContextWrapper(ctx))
         v.settings.javaScriptEnabled = true
         v.settings.domStorageEnabled = true
         v.settings.loadWithOverviewMode = true
@@ -68,16 +82,73 @@ class BackgroundBrowser(private val ctx: Context) {
             }
         }
         // A real phone-sized page so sites lay out normally.
-        v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY))
-        v.layout(0, 0, 1080, 2200)
+        offScreenSize(v)
         v.resumeTimers()
         val id = "t" + UUID.randomUUID().toString().take(6)
         tabs[id] = tab
-        while (tabs.size > 6) tabs.remove(tabs.keys.first())?.view?.destroy()
+        while (tabs.size > 6) {
+            val oldest = tabs.entries.firstOrNull { !it.value.held && it.key != id } ?: break
+            tabs.remove(oldest.key)?.view?.destroy()
+        }
         done(id to tab)
     }
 
-    private fun tab(id: String?): Tab = tabs[id] ?: throw IllegalArgumentException("No tab $id (it may have closed). Open the page again.")
+    private fun offScreenSize(v: WebView) {
+        v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY))
+        v.layout(0, 0, 1080, 2200)
+    }
+
+    private fun anyTab(id: String?): Tab = tabs[id] ?: throw IllegalArgumentException("No tab $id (it may have closed). Open the page again.")
+
+    /** Every road a bot has to a page goes through here. */
+    private fun tab(id: String?): Tab = anyTab(id).also { check(it) }
+
+    private fun check(t: Tab) {
+        if (t.held) throw IllegalStateException(HELD)
+    }
+
+    /** The person takes the page. It stays exactly as it is, with whatever is already filled in. */
+    fun take(tabId: String) {
+        val t = anyTab(tabId)
+        t.held = true
+        t.used = true
+    }
+
+    /** The person gives the page back. */
+    fun handBack(tabId: String) {
+        CookieManager.getInstance().flush()
+        tabs[tabId]?.held = false
+    }
+
+    /** Main thread. The live page itself, ready to be put on the screen, or null if it has closed or isn't the person's. */
+    fun attach(tabId: String, screen: Context): WebView? {
+        val t = tabs[tabId]?.takeIf { it.held } ?: return null
+        (t.view.parent as? ViewGroup)?.removeView(t.view)
+        (t.view.context as? MutableContextWrapper)?.baseContext = screen
+        t.view.setLayerType(View.LAYER_TYPE_NONE, null)
+        return t.view
+    }
+
+    /** Main thread. Takes the page off [screen] and back to its off-screen size. Does nothing if another screen has it now. */
+    fun detach(tabId: String, screen: Context) {
+        val v = tabs[tabId]?.view ?: return
+        val w = v.context as? MutableContextWrapper ?: return
+        if (w.baseContext !== screen) return
+        (v.parent as? ViewGroup)?.removeView(v)
+        w.baseContext = ctx
+        v.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        offScreenSize(v)
+    }
+
+    /**
+     * Runs one of the engine's own form scripts (engine/src/form-page.ts): what a form asks for, and filling it in.
+     * Bots can't reach this: they only name a tab, and the engine sends its own fixed code.
+     */
+    fun script(tabId: String, js: String): JSONObject {
+        val t = tab(tabId)
+        waitSettled(t, 8_000)
+        return pageInfo(t, false).put("result", eval(t, js))
+    }
 
     private fun waitSettled(t: Tab, maxMs: Long = 30_000) {
         val start = System.currentTimeMillis()
@@ -89,6 +160,7 @@ class BackgroundBrowser(private val ctx: Context) {
     }
 
     private fun eval(t: Tab, js: String): String {
+        check(t) // taken while this was under way
         val raw: String = onMain { done -> t.view.evaluateJavascript(js) { done(it ?: "null") } }
         // evaluateJavascript returns a JSON-encoded value.
         return if (raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else raw
@@ -98,7 +170,7 @@ class BackgroundBrowser(private val ctx: Context) {
         (function(mode){
           function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0;}
           if(mode==='links'){return Array.from(document.querySelectorAll('a[href]')).filter(vis).slice(0,150).map(function(a){return (a.innerText||a.title||'').trim().slice(0,80)+' -> '+a.href;}).join('\n');}
-          if(mode==='forms'){var out=[];var i=0;document.querySelectorAll('input,textarea,select,button,[role=button],a.btn').forEach(function(e){if(!vis(e))return;var sel=e.id?'#'+CSS.escape(e.id):(e.name?e.tagName.toLowerCase()+'[name="'+e.name+'"]':null);if(!sel){e.setAttribute('data-md',String(++i));sel='[data-md="'+i+'"]';}out.push(e.tagName.toLowerCase()+(e.type?'['+e.type+']':'')+' '+sel+' '+((e.labels&&e.labels[0]&&e.labels[0].innerText)||e.placeholder||e.innerText||e.value||e.getAttribute('aria-label')||'').trim().slice(0,60));});return out.slice(0,200).join('\n');}
+          if(mode==='forms'){var out=[];var i=0;document.querySelectorAll('input,textarea,select,button,[role=button],a.btn').forEach(function(e){if(!vis(e))return;var sel=e.id?'#'+CSS.escape(e.id):(e.name?e.tagName.toLowerCase()+'[name="'+e.name+'"]':null);if(!sel){e.setAttribute('data-md',String(++i));sel='[data-md="'+i+'"]';}out.push(e.tagName.toLowerCase()+(e.type?'['+e.type+']':'')+' '+sel+' '+((e.labels&&e.labels[0]&&e.labels[0].innerText)||e.placeholder||e.innerText||(/^(submit|button|reset)$/.test(e.type)?e.value:'')||e.getAttribute('aria-label')||'').trim().slice(0,60));});return out.slice(0,200).join('\n');}
           var t=document.body?document.body.innerText:'';return t.slice(0,30000);
         })('MODE')
     """.trimIndent()
@@ -179,16 +251,25 @@ class BackgroundBrowser(private val ctx: Context) {
             scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
             done(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
         }
-        return pageInfo(t, false).put("jpeg", jpeg)
+        return pageInfo(t, false).put("jpeg", jpeg).put("used", t.used)
     }
 
     fun close(tabId: String) {
+        tabs[tabId]?.let { check(it) }
         onMain<Unit> { done -> tabs.remove(tabId)?.view?.destroy(); done(Unit) }
     }
 
     fun list(): JSONArray = onMain { done ->
         val a = JSONArray()
-        for ((id, t) in tabs) a.put(JSONObject().put("tab", id).put("url", t.view.url).put("title", t.view.title))
+        for ((id, t) in tabs) {
+            // While it's theirs, not even the address is told.
+            val o = JSONObject().put("tab", id).put("held", t.held).put("used", t.used).put("loading", t.loading)
+            if (!t.held) o.put("url", t.view.url).put("title", t.view.title)
+            a.put(o)
+        }
         done(a)
     }
 }
+
+private const val HELD = "The person has taken control of this page. Don't try again: stop here, and they'll hand it back when they're done."
+

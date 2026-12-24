@@ -254,7 +254,8 @@ export function describeTool(name: string, input: Record<string, unknown> = {}):
     case name === "web_search": return T("web", "web-search", q ? `Searching the web for "${q}"` : "Searching the web", "external-api");
     case name === "web_fetch": { const h = host(input.url); return T("web", "website", h ? `Reading ${h}` : "Reading a web page", "external-api", h); }
     case name === "tailnet_fetch": return T("sources", "device", "Reading from your own computer", "native");
-    case name.startsWith("browser_"): return T("web", "browser", name === "browser_ask_login" ? "Asking you to sign in to a website" : "Using the browser", "browser");
+    case name === "design_draft": return T("approval", "documents", "Showing you a draft design");
+    case name.startsWith("browser_"): return T("web", "browser", name === "browser_ask_login" ? "Asking you to sign in to a website" : name === "browser_fill" ? "Filling in the form" : name === "browser_hand_over" ? "Asking you to take over the page" : "Using the browser", "browser");
     case name === "playbook_read": return T("preferences", "memory", "Reading your saved preferences");
     case name === "playbook_add": return T("preferences", "memory", "Saving a preference");
     case /^(memory_|core_memory_|remember_fact|forget_memory)/.test(name):

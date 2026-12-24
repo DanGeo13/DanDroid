@@ -1,4 +1,6 @@
 import { blocked } from "../never.ts";
+import * as designs from "../designs.ts";
+import * as live from "../live-browser.ts";
 import { HIDDEN_IN_ACTION, usesHidden } from "../ai-guard.ts";
 import { isWriteAction } from "../write-actions.ts";
 import * as audio from "../audio-overview.ts";
@@ -131,7 +133,9 @@ const builtins: Tool[] = [
     },
     run: async (_c, i) => {
       browserNeeded();
+      live.notWhileHeld(i.tab);
       const r = await bridge("/browser/open", i, 90_000);
+      live.pageUsed(_c.bot.id, r.tab, r);
       return `tab=${r.tab}\ntitle=${r.title}\nurl=${r.url}\n\n${r.text ?? ""}`;
     },
   },
@@ -140,6 +144,7 @@ const builtins: Tool[] = [
     spec: { name: "browser_read", description: "Read the current page of a tab: mode 'text' (default), 'links', or 'forms' (inputs and buttons with selectors).", inputSchema: obj({ tab: str("Tab id"), mode: { type: "string", enum: ["text", "links", "forms"] } }, ["tab"]) },
     run: async (_c, i) => {
       browserNeeded();
+      live.notWhileHeld(i.tab);
       return (await bridge("/browser/read", i)).text;
     },
   },
@@ -148,10 +153,12 @@ const builtins: Tool[] = [
     spec: { name: "browser_click", description: "Click an element by CSS selector, or by its visible text.", inputSchema: obj({ tab: str("Tab id"), selector: str("CSS selector"), text: str("Visible text of the element") }, ["tab"]) },
     risk: (i) => `Click ${i.text ? `"${i.text}"` : i.selector} in the background browser`,
     run: async (_c, i) => {
+      live.notWhileHeld(i.tab);
       const denied = await blocked("browser_click", i);
       if (denied) throw new Error(denied);
       browserNeeded();
       const r = await bridge("/browser/click", i, 60_000);
+      live.pageUsed(_c.bot.id, i.tab, r);
       return `${r.result}\nurl=${r.url}\n\n${r.text ?? ""}`;
     },
   },
@@ -160,10 +167,12 @@ const builtins: Tool[] = [
     spec: { name: "browser_type", description: "Type into an input (CSS selector). submit=true presses Enter / submits the form.", inputSchema: obj({ tab: str("Tab id"), selector: str("CSS selector of the input"), text: str("Text to type"), submit: { type: "boolean" } }, ["tab", "selector", "text"]) },
     risk: (i) => (i.submit ? `Type and submit "${String(i.text).slice(0, 80)}"` : null),
     run: async (_c, i) => {
+      live.notWhileHeld(i.tab);
       const denied = await blocked("browser_type", i);
       if (denied) throw new Error(denied);
       browserNeeded();
       const r = await bridge("/browser/type", i, 60_000);
+      live.pageUsed(_c.bot.id, i.tab, r);
       return `${r.result}\nurl=${r.url}\n\n${r.text ?? ""}`;
     },
   },
@@ -172,7 +181,10 @@ const builtins: Tool[] = [
     spec: { name: "browser_screenshot", description: "See what a tab looks like (image).", inputSchema: obj({ tab: str("Tab id") }, ["tab"]) },
     run: async (_c, i) => {
       browserNeeded();
+      live.notWhileHeld(i.tab);
+      if (!live.mayPicture(i.tab)) return live.NO_PICTURE;
       const r = await bridge("/browser/screenshot", i, 60_000);
+      if (r.used) return live.NO_PICTURE;
       return { text: `Screenshot of ${r.url}`, images: [{ mediaType: "image/jpeg", data: r.jpeg }] };
     },
   },
@@ -181,6 +193,7 @@ const builtins: Tool[] = [
     spec: { name: "browser_scroll", description: "Scroll a tab down or up one screen, returns the newly visible text.", inputSchema: obj({ tab: str("Tab id"), direction: { type: "string", enum: ["down", "up"] } }, ["tab"]) },
     run: async (_c, i) => {
       browserNeeded();
+      live.notWhileHeld(i.tab);
       return (await bridge("/browser/scroll", i)).text;
     },
   },
@@ -202,6 +215,28 @@ const builtins: Tool[] = [
       browserNeeded();
       await bridge("/login/show", { url: i.url, reason: i.reason, bot: c.bot.name });
       return "The sign-in page is now showing for the person. Ask them to tell you when they've finished, then continue.";
+    },
+  },
+  {
+    group: "browser",
+    spec: {
+      name: "browser_fill",
+      description: "Fill in the form on a tab. Plain code types the person's saved details (name, address and so on; you never see them) and the card in the chat asks them for the rest, so call this once instead of typing boxes one by one or asking in the chat. Pass answers only for things already said in the chat. It never submits: the person presses the button.",
+      inputSchema: obj({ tab: str("Tab id"), answers: { type: "array", items: obj({ label: str("The box's label on the page"), value: str("What goes in it") }, ["label", "value"]) } }, ["tab"]),
+    },
+    run: async (c, i) => {
+      browserNeeded();
+      const answers = (Array.isArray(i.answers) ? i.answers : []).filter((a: any) => typeof a?.label === "string" && a.value != null).map((a: any) => ({ label: a.label, value: String(a.value) }));
+      if (usesHidden(answers)) throw new Error(HIDDEN_IN_ACTION);
+      return live.botFill(c.bot.id, String(i.tab), answers);
+    },
+  },
+  {
+    group: "browser",
+    spec: { name: "browser_hand_over", description: "Ask the person to take control of a tab for something only they can do there: signing in, a security code, a payment, a 'not a robot' check. They get the same page with everything you've done on it.", inputSchema: obj({ tab: str("Tab id"), reason: str("What they need to do, in a few words") }, ["tab", "reason"]) },
+    run: async (c, i) => {
+      browserNeeded();
+      return live.botHandOver(c.bot.id, String(i.tab), String(i.reason ?? ""));
     },
   },
   {
@@ -334,7 +369,19 @@ const builtins: Tool[] = [
   {
     group: "core",
     spec: { name: "skill_read", description: "Open an installed skill's instructions (or one of its files) before doing a task it covers.", inputSchema: obj({ name: str("Skill name"), file: str("Optional file inside the skill") }, ["name"]) },
-    run: async (_c, i) => (i.file ? readSkillFile(i.name, i.file) : readSkill(i.name)),
+    run: async (_c, i) => (i.file ? readSkillFile(i.name, i.file) : ((t) => t + designs.skillNote(i.name, t))(readSkill(i.name))),
+  },
+  {
+    group: "core",
+    spec: {
+      name: "design_draft",
+      description: "Show the person a rough mock-up and every word of a design (poster, flyer, social post, slide, invitation, logo…) BEFORE making it. Always the first step of any design, whatever skill you use. You only list the parts; DanDroid draws them. They fix wording on the card and approve it, or say what to change (then call again with the draft's id). Don't generate, render, refine or upload anything until it's approved.",
+      inputSchema: obj({
+        id: str("A draft being changed (leave out for a new design)"), title: str("What the design is"), width: { type: "number" }, height: { type: "number" }, background: str("Colour, #rrggbb"), style: str("Fonts, colours and feel, in one short line"),
+        parts: { type: "array", items: obj({ kind: { type: "string", enum: ["heading", "subheading", "text", "button", "picture", "shape"] }, text: str("The exact words, or what a picture shows"), x: { type: "number", description: "Left edge, % of width" }, y: { type: "number", description: "Top edge, % of height" }, w: { type: "number", description: "Width %" }, h: { type: "number", description: "Height %" }, colour: str("Text colour #rrggbb"), fill: str("Box colour #rrggbb"), align: { type: "string", enum: ["left", "center", "right"] } }, ["kind", "x", "y", "w", "h"]) },
+      }, ["title", "parts"]),
+    },
+    run: async (c, i) => designs.propose(c.bot.id, i),
   },
   {
     group: "core",
@@ -2014,6 +2061,10 @@ export async function gate(bot: Bot, tool: Tool, input: any, signal?: AbortSigna
   const denied = await blocked(tool.spec.name, input);
   if (denied) return { allow: false, reason: denied };
   if (usesHidden(input)) return { allow: false, reason: HIDDEN_IN_ACTION };
+  // Designs are checked by the person before they're made.
+  const design = designs.designGate(bot.id, tool.spec.name, input);
+  if (design && "say" in design) return { allow: false, reason: design.say };
+  if (design) return requestApproval(bot.id, `design:${tool.spec.name}`, design.ask, JSON.stringify(input, null, 1).slice(0, 1200), signal, "making designs without a check");
   // Routines with a research cutoff (the weekly audit): research tools stop when it passes.
   if (audit.RESEARCH_TOOLS.test(tool.spec.name)) {
     const run = getRun(currentRunTags(bot.id).find((t) => t.startsWith("run_")) ?? "");
