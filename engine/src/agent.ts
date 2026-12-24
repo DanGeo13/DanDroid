@@ -53,6 +53,7 @@ import { randomBytes } from "node:crypto";
 import { beginChatTurn, catchUp, clearMarks, hasMark, otherChats } from "./shared-context.ts";
 import { coreBlock } from "./memory-layers/core.ts";
 import { runIntent } from "./quick/registry.ts";
+import { chatReply } from "./live-browser.ts";
 import { MAX_SIDE, carriesOn, closeSide, homeOf, isSide, openSide, runAs, sidesOf, workerFor } from "./side-work.ts";
 import { countUsage, describeTool, endTask, startTask, step as activityStep, update as activityUpdate, currentTask } from "./activity.ts";
 import { domainForSource, providerClass, type Domain } from "./policy.ts";
@@ -246,7 +247,7 @@ export function systemPrompt(asked: Bot, extra = ""): string {
     "Work step by step with your tools. Prefer the quickest reliable tool (web_fetch before the browser; connected apps before the browser).",
     approvalContext(bot),
     "If the app you need isn't connected, start connecting it (connected apps: manage connections) and give the person the sign-in link; never ask them to copy and paste what you could read yourself. Earlier messages in a chat can be out of date (apps get connected, access changes): try the tool again before saying something can't be reached, and if it really can't, say exactly which source you tried and what's missing.",
-    "Never type passwords, card numbers or one-time codes yourself: if a site needs a login use browser_ask_login.",
+    "Never type passwords, card numbers or one-time codes yourself: if a page you have open needs one, or a payment, use browser_hand_over (browser_ask_login when no page is open). For a form use browser_fill.",
     "For Facebook, Messenger and WhatsApp never drive the person's account in the browser (it can get them banned); draft text for them to send instead.",
     "Never move money, trade or buy anything, even with approval.",
     "Reply Desk holds messages that may need the person's reply (email and messaging apps): reply_desk_list, reply_desk_show (puts the message card with its editable draft in this chat), reply_desk_draft, reply_desk_mark. You never send: the person approves email sends and sends app messages themselves. Resources keeps links and documents (saved automatically, grouped by keywords, older ones archived but searchable): resource_search to remind them, resource_tag to file things, and when they say they don't need something any more (\"don't worry about that, you can delete it\") delete it with resource_delete — one or many.",
@@ -575,7 +576,21 @@ async function work(botId: string) {
             if (ctl.signal.aborted) throw e;
           }
         }
-        if (eligible && !quick) {
+        // An answer to the form on the browser card, or a form's link: plain code, no AI.
+        if (eligible && !quick && !side && bot.tools.browser && bot.approvalMode !== "ask-all") {
+          try {
+            const started = Date.now();
+            const text = await chatReply(botId, said);
+            ctl.signal.throwIfAborted();
+            if (text) {
+              finishPlain(bot, startChat(botId), said, text, started);
+              usual = false;
+            }
+          } catch (e) {
+            if (ctl.signal.aborted) throw e;
+          }
+        }
+        if (eligible && !quick && usual) {
           try {
             const hit = findRecipe(said, listRecipes(homeOf(botId)));
             if (hit) {

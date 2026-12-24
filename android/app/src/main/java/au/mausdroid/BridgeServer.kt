@@ -87,7 +87,23 @@ class BridgeServer(
                 "/browser/scroll" -> ok(browser.scroll(body.getString("tab"), body.optString("direction", "down") != "up"))
                 "/browser/screenshot" -> ok(browser.screenshot(body.getString("tab")))
                 "/browser/close" -> { browser.close(body.getString("tab")); ok() }
-                "/browser/tabs" -> ok(JSONObject().put("tabs", browser.list()))
+                "/browser/tabs" -> ok(JSONObject().put("tabs", browser.list()).put("canTake", true))
+                "/browser/script" -> ok(browser.script(body.getString("tab"), body.getString("js")))
+                "/browser/take" -> {
+                    val tab = body.getString("tab")
+                    browser.take(tab)
+                    try {
+                        ctx.startActivity(
+                            Intent(ctx, BrowserActivity::class.java).putExtra("tab", tab).putExtra("reason", body.optString("reason"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (e: Exception) {
+                        browser.handBack(tab)
+                        throw e
+                    }
+                    ok()
+                }
+                "/browser/back" -> { browser.handBack(body.getString("tab")); ok() }
                 "/login/show" -> {
                     ctx.startActivity(
                         Intent(ctx, LoginActivity::class.java).putExtra("url", body.getString("url"))

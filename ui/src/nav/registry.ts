@@ -42,6 +42,7 @@ export type Route =
   | { kind: "automations" }
   | { kind: "approvals" }
   | { kind: "memory" }
+  | { kind: "details" }
   | { kind: "usage" }
   | { kind: "hub" };
 export type RouteKind = Route["kind"];
@@ -147,6 +148,8 @@ export const FEATURES: Feature[] = [
   { id: "saved", name: "Saved", description: "Links and documents you've saved", category: "saved", parent: "more", icon: "link", route: { kind: "resources" }, owns: ["resources"], links: ["resources:"], keywords: ["saved", "links", "documents", "files", "bookmarks", "resources"], pinnable: true },
   { id: "memory", name: "Memory", description: "What your bots remember, and where it came from", category: "saved", parent: "more", icon: "memory", route: { kind: "memory" }, owns: ["memory"], keywords: ["memory", "remember", "notes", "facts", "loose ends"], pinnable: true },
 
+  { id: "details", name: "My details", description: "Your name, address and car, for filling in forms", category: "settings", parent: "settings-overview", icon: "memory", route: { kind: "details" }, owns: ["details"], links: ["details:"], keywords: ["details", "form", "forms", "fill in", "autofill", "name", "address", "phone number", "number plate", "date of birth"], pinnable: true },
+
   { id: "tracker", name: "Tracker", description: "Bills, payday and savings", category: "money", parent: "more", icon: "coin", route: { kind: "payday" }, owns: ["payday"], links: ["payday:"], keywords: ["money", "bills", "payday", "pay", "savings", "budget", "expenses", "spending", "frollo", "transactions"], pinnable: true },
   { id: "journeys", name: "Journeys", description: "Leave-by times, tolls and public transport", category: "day", parent: "more", icon: "car", route: { kind: "journeys" }, owns: ["journeys"], links: ["journey:"], keywords: ["drive", "traffic", "leave", "travel", "trip", "transport", "train", "bus", "toll", "commute"], pinnable: true },
   { id: "journey", name: "Journey", description: "One trip: when to leave and how", category: "day", parent: "journeys", icon: "car", route: null, owns: ["journey"], keywords: [], listed: false },
@@ -214,6 +217,7 @@ export function parseLink(link: string): Route | null {
   if (link.startsWith("indexers:")) return { kind: "indexers" };
   if (link.startsWith("journey:")) return link.length > 8 ? { kind: "journey", key: link.slice(8) } : { kind: "journeys" };
   if (link.startsWith("resources:")) return { kind: "resources" };
+  if (link.startsWith("details:")) return { kind: "details" };
   if (link.startsWith("goals:")) return { kind: "goals" };
   if (link.startsWith("automations")) return { kind: "automations" };
   if (link.startsWith("approvals")) return { kind: "approvals" };
@@ -262,7 +266,7 @@ export function directory(c: NavContext) {
 
 /** The one Settings page: every settings screen in exactly one group. */
 export const SETTINGS_GROUPS: { name: string; ids: string[] }[] = [
-  { name: "Set up", ids: ["settings-ai", "hub", "settings-phone"] },
+  { name: "Set up", ids: ["settings-ai", "hub", "settings-phone", "details"] },
   { name: "Look and voice", ids: ["settings-appearance", "settings-voice"] },
   { name: "Your bots", ids: ["settings-ai-brain", "settings-memory"] },
   { name: "DanDroid itself", ids: ["settings-website", "usage", "improvements", "indexers"] },

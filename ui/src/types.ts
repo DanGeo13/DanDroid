@@ -13,6 +13,7 @@ export interface Msg {
   card?: { kind: "reply"; id: string };
   remembered?: { id: string; undone?: true };
   offer?: { id: string };
+  browser?: { id: string };
   run?: "waiting" | "working" | "stopped";
   replyTo?: { id: string; text: string };
   noted?: { kind: "loose-end" | "remember"; status: "suggested" | "saved" | "dismissed" };

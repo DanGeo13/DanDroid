@@ -66,6 +66,13 @@
             android:process=":engine"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".BrowserActivity"
+            android:exported="false"
+            android:process=":engine"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".EngineService"
             android:exported="false"

@@ -65,6 +65,16 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7h. The live browser and forms (engine 0.18.16, app 0.19.16)
+
+- [ ] Settings → **My details**. Fill in your name, address and number plate. Tap **Save**.
+- [ ] Ask Main to open a website. A card with a picture of the page appears in the chat.
+- [ ] Tap **Take control**. The same page fills the screen. Type in a box with the keyboard, then open a drop-down list.
+- [ ] Tap **Hand back**. The card is live again, and what you typed is still there.
+- [ ] Say "fill in this form" with a form's link. Tap **Fill in my details**. Check each box is right.
+- [ ] Answer one question by tapping, and one by typing its answer in the chat.
+- [ ] On a page with a sign-in or a payment, the card says it needs you and has no button to pay.
+
 ## 7g. The new look (engine 0.18.15, same app)
 
 - [ ] Open DanDroid. Main's chat starts with a card for today: a greeting, what's waiting, and up to two suggestions.

@@ -13,6 +13,7 @@ const Settings = lazyScreen(() => import("./settings.tsx").then((m) => m.Setting
 const BotEditor = lazyScreen(() => import("./settings.tsx").then((m) => m.BotEditor));
 const Automations = lazyScreen(() => import("./automations.tsx").then((m) => m.Automations));
 const Approvals = lazyScreen(() => import("./approvals.tsx").then((m) => m.Approvals));
+const MyDetails = lazyScreen(() => import("./my-details.tsx").then((m) => m.MyDetails));
 const MemoryScreen = lazyScreen(() => import("./memory-screen.tsx").then((m) => m.MemoryScreen));
 const Indexers = lazyScreen(() => import("./indexers.tsx").then((m) => m.Indexers));
 const Usage = lazyScreen(() => import("./usage.tsx").then((m) => m.Usage));
@@ -218,6 +219,7 @@ function Home({ poll }: { poll: boolean }) {
     let off = () => {};
     void loadState().then((s) => {
       off = listen((e: EngineEvent) => {
+        if (e.type === "browser.changed") window.dispatchEvent(new CustomEvent("dandroid-browser", { detail: e.id }));
         if (e.type === "apps.changed") window.dispatchEvent(new Event("dandroid-apps"));
         if (["reply-desk", "todos", "alert", "alerts.read", "activity", "work.changed", "offers.changed", "card", "card.settled"].includes(e.type)) {
           window.dispatchEvent(new Event("dandroid-feed"));
@@ -594,6 +596,8 @@ function Home({ poll }: { poll: boolean }) {
           <Approvals onBack={goBack} />
         ) : view.kind === "memory" ? (
           <MemoryScreen onBack={goBack} />
+        ) : view.kind === "details" ? (
+          <MyDetails onBack={goBack} />
         ) : view.kind === "hub" ? (
           <Hub onBack={goBack} go={setView} use={(text) => main && openBot(main.id, text)} />
         ) : view.kind === "usage" ? (

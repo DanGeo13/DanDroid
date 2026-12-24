@@ -3,6 +3,30 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
+## Built, waiting for review: the live browser and form filling
+
+Engine 0.18.16 and app 0.19.16 (**a new Android app**). Comes after the calmer DanDroid below. On 24 Dec 2026 Dan asked to see
+the page a bot is on and take over where needed, with forms filled in from saved details, tappable choices for the rest, and
+as little AI as possible.
+
+- **A live card in the chat** for each page a bot opens: the picture, what's filled in, and **Open browser**, **Take control**
+  and **More** (let the bot carry on, close the page).
+- **Take control** shows the same page full screen, with everything already on it. The phone itself refuses every bot until
+  it's handed back (`BackgroundBrowser.held`), and a bot that was waiting then carries on.
+- **Forms are filled by plain code** (`form-page.ts`, `form-match.ts`, `live-browser.ts`). A bot calls `browser_fill` once; there
+  is no AI per box, per answer or per page. Choices become buttons, and "Car" or "Postcode: 2000" in the chat also works without
+  an AI, as does "fill in this form https://…". Boxes it isn't sure about, or that are about someone else, are asked, not guessed.
+- **My details** (Settings): name, contact, address and number plate, locked by the phone. Each site needs one OK first. Bots
+  are told which boxes were filled, not what's in them, and get no pictures of the page afterwards.
+- **Always Dan's:** passwords, codes, card, bank, tax file and licence numbers, "not a robot" checks and anything that pays.
+  The page's own button is only pressed by his tap on a button with the same words.
+
+**Limits:** forms inside another site's frame, custom drop-downs and file uploads need Take control. Some sites block browsers
+inside apps. Cards say Closed after DanDroid restarts, because its pages close too.
+
+**Not verified:** tried with a made-up form in desktop Chromium behind a stand-in phone. The Android app builds, but the
+full-screen page, its keyboard and menus, and real websites haven't been tried on a phone. Nobody else has reviewed it.
+
 ## Ready for review: a calmer DanDroid
 
 Engine 0.18.15, no new Android app. On 24 Dec 2026 Dan showed an assistant app he likes and asked for DanDroid to be
