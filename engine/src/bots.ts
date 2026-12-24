@@ -77,6 +77,8 @@ export interface ChatMessage {
   offer?: { id: string };
   /** This line is a web page a bot has open (live-browser.ts), shown as its card. */
   browser?: { id: string };
+  /** This line is a draft design to check (designs.ts), shown as its card. */
+  design?: { id: string };
   /** Decision model suggestion on your own message (switch decisions.conversations): save as a loose end / memory. */
   noted?: { kind: "loose-end" | "remember"; status: "suggested" | "saved" | "dismissed" };
 }

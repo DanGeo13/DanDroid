@@ -994,3 +994,19 @@ html, body { overflow: hidden; }
 .web-big { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; gap: .5rem; padding: calc(env(safe-area-inset-top) + .75rem) .75rem calc(env(safe-area-inset-bottom) + .75rem); background: var(--bg); }
 .web-big-page { flex: 1; min-height: 0; overflow: auto; }
 .web-big .web-shot { max-height: none; margin: 0; }
+
+/* The design check: a rough mock-up drawn from a list of parts, before anything is made. */
+.design-card > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem .75rem; }
+.design-card > header span { font-size: .9rem; font-weight: 600; }
+.design-card p { margin: .5rem 0 0; }
+.design-card small { color: var(--muted); font-size: .92rem; }
+.design-card h3 { font-size: 1rem; margin: 1rem 0 0; }
+.design-card .field { margin: .7rem 0 0; }
+.mock { position: relative; width: 100%; margin: .7rem auto 0; overflow: hidden; border: 1px solid var(--line); border-radius: .4rem; container-type: inline-size; }
+.mock > div { position: absolute; overflow: hidden; line-height: 1.2; }
+.mock > div > span { white-space: pre-line; }
+.mock-heading { font-weight: 700; }
+.mock-subheading { font-weight: 600; }
+.mock-button, .mock-picture { display: flex; align-items: center; justify-content: center; }
+.mock-button { border-radius: 99px; border: 1px solid currentColor; font-weight: 600; }
+.mock-picture { padding: 2%; border: 1px dashed #77776f; color: #3b3b37; background: repeating-linear-gradient(45deg, #dcdcd6 0 10px, #e8e8e3 10px 20px); }

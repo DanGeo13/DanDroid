@@ -27,6 +27,40 @@ inside apps. Cards say Closed after DanDroid restarts, because its pages close t
 **Not verified:** tried with a made-up form in desktop Chromium behind a stand-in phone. The Android app builds, but the
 full-screen page, its keyboard and menus, and real websites haven't been tried on a phone. Nobody else has reviewed it.
 
+## Built, waiting for review: breaths
+
+In the same version as the live browser. On 24 Dec 2026 Dan asked for breaths in the voice. Plain code (`breaths.ts`) puts a soft
+in-breath in some of the gaps between sentences: only after enough has been said, only before a sentence worth one, and never
+regularly. Each differs in length, loudness and sound. Calls, voice mode and reading aloud. On by default, with a switch in
+Settings → Voice & assistant. The voice and its pace aren't changed. The app before 0.19.16 plays them all with the same sound.
+
+**Not verified:** the sound has been measured, not listened to, and not tried on a phone.
+
+## Built, waiting for review: no silent thinking
+
+Same version. Dan asked for "smart responses if extra thinking time is required instead of long pauses with no response".
+Plain code (`thinking-aloud.ts`), no AI. About 2 seconds into a slow answer on a call it says a few words that fit the question
+("Let me look at the forecast"), gentler ones for someone who's upset, and not the same line twice running. If it then goes quiet, even
+after the reply has started, it says what it's doing: after about 6 seconds, then further apart, with a way to cancel. It never
+says anything about the answer. The switch is the existing "Let me check" one. Voice mode outside calls is unchanged.
+
+**Not verified:** tested with a stand-in phone and AI, not on a real call.
+
+## Built, waiting for review: check a design before it's made
+
+Same version, no new Android app needed for this part. Dan asked to see a rough mock-up and all the wording first, to save tokens.
+
+- A bot calls `design_draft` with a list of parts. Plain code draws the mock-up, so no picture is made for a draft.
+- He fixes any wording on the card (no AI), then taps **Looks good, make it**, **Change the layout** or **Drop it**.
+- The final is made once, from his exact words, and fixed only for real mistakes.
+- Skills he already saved are followed as they are, with this step put first. Picture-making and Canva uploads through connected
+  apps are refused until the latest draft is approved (OK lasts 2 hours). If the bot tries again without one, he's asked.
+
+**Limits:** the lock knows picture and Canva tools by name, so a tool with an unusual name isn't caught, and the bot then only has
+its instructions. "Make it once" is an instruction, not a limit in code. The mock-up shows layout, not real fonts or pictures.
+
+**Not verified:** not tried with Dan's own saved skill or a real Canva account.
+
 ## Ready for review: a calmer DanDroid
 
 Engine 0.18.15, no new Android app. On 24 Dec 2026 Dan showed an assistant app he likes and asked for DanDroid to be

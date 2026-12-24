@@ -75,6 +75,7 @@ import { CommitmentInputError, committedAppointments, recheckAppointment, review
 import * as brief from "./brief.ts";
 import * as audio from "./audio-overview.ts";
 import * as rd from "./reply-desk.ts";
+import * as designs from "./designs.ts";
 import * as web from "./live-browser.ts";
 import { detailsView, saveDetails } from "./my-details.ts";
 import { approveStep, dismissOffer, getOffer, openOffers, skipStep } from "./offers.ts";
@@ -300,6 +301,24 @@ route("GET", "/api/offers/:id", (_r, [id]) => {
 route("POST", "/api/offers/:id/dismiss", (_r, [id]) => offerCall(() => dismissOffer(id), id));
 route("POST", "/api/offers/:id/steps/:sid/approve", (req, [id, sid]) => offerCall(() => approveStep(id, sid, req.body ?? {}), id));
 route("POST", "/api/offers/:id/steps/:sid/skip", (_r, [id, sid]) => offerCall(() => skipStep(id, sid), id));
+// Draft designs: he checks the words and layout before anything is made. Bots have no way to approve.
+designs.onDecision((botId, text, instructions) => sendToBot(botId, text, "you", undefined, undefined, instructions));
+const designCall = (id: string, version: unknown, fn: () => unknown) => {
+  try {
+    // His tap counts only for the version he was looking at.
+    if (designs.getDraft(id)?.version !== version) throw new Error("The draft has just changed. Have another look first.");
+    fn();
+  } catch (e) { throw new HttpError(409, errorText(e)); }
+  return json(designs.draftView(id));
+};
+route("GET", "/api/designs/:id", (_r, [id]) => {
+  const d = designs.draftView(id);
+  if (!d) throw new HttpError(404, "That draft is gone.");
+  return json(d);
+});
+route("POST", "/api/designs/:id/approve", (req, [id]) => designCall(id, req.body?.version, () => designs.approve(id, req.body?.texts)));
+route("POST", "/api/designs/:id/change", (req, [id]) => designCall(id, req.body?.version, () => designs.change(id, req.body?.note, req.body?.texts)));
+route("POST", "/api/designs/:id/drop", (req, [id]) => designCall(id, req.body?.version, () => designs.drop(id)));
 // The browser card: a page a bot has open. Everything here is the person's own tap; bots have no way in.
 web.onCarryOn((botId, text, instructions) => sendToBot(botId, text, "you", undefined, undefined, instructions));
 const webCall = async (id: string, fn: () => unknown) => {
