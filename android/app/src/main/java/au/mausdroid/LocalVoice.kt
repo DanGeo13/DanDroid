@@ -142,6 +142,9 @@ class LocalVoice(private val ctx: Context) {
 
     private fun model(id: String) = CATALOG.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Unknown voice model $id.")
     private fun target(m: Model) = if (m.folder != null) File(dir, m.id) else File(dir, "${m.id}.onnx")
+    /** For "Check my hearing": which recognizer, and whether the accurate one was set aside after crashes. */
+    fun hearing(): JSONObject = JSONObject().put("listener", ears() ?: JSONObject.NULL).put("setAside", enoughMemory && strikes() >= 2).put("tookMs", lastListenMs)
+
     fun installed(id: String) = target(model(id)).exists()
 
     fun status(): JSONObject {
@@ -361,7 +364,23 @@ class LocalVoice(private val ctx: Context) {
     private var recognizerId = ""
 
     /** The accurate recognizer needs most of a GB while it's in use, on top of the voice. */
-    private val bigEarsFit: Boolean by lazy {
+    private val bigEarsFit: Boolean get() = enoughMemory && strikes() < 2
+    /**
+     * Times the whole app went down while this recognizer was at work (too little memory, or a fault inside it). The
+     * note is written before and removed after, so it's only left behind by a crash. After two, the small one is used.
+     */
+    private val trying = File(dir, "big-ears-trying")
+    private val strikesFile = File(dir, "big-ears-strikes")
+    /** Counted afresh for each app version, so a fixed app gives it another chance. */
+    private fun strikes() = runCatching { strikesFile.readText().trim().split(" ").let { (v, n) -> if (v.toInt() == BuildConfig.VERSION_CODE) n.toInt() else 0 } }.getOrDefault(0)
+    init {
+        if (trying.exists()) {
+            trying.delete()
+            runCatching { strikesFile.writeText("${BuildConfig.VERSION_CODE} ${strikes() + 1}") }
+            Diag.log(ctx, "the accurate listener was at work when the engine stopped (${strikes()} times)")
+        }
+    }
+    private val enoughMemory: Boolean by lazy {
         val m = android.app.ActivityManager.MemoryInfo()
         ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(m)
         m.totalMem >= 7_000_000_000L
@@ -440,9 +459,7 @@ class LocalVoice(private val ctx: Context) {
             return Triple(null, "DanDroid needs microphone permission.", SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
         val rate = 16000
         val chunk = 512
-        val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, chunk * 8))
-        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return fail("The microphone is busy.", SpeechRecognizer.ERROR_AUDIO) }
+        val rec = Mic.open(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, chunk * 8) ?: return fail("The microphone is busy.", SpeechRecognizer.ERROR_AUDIO)
         return try {
             rec.startRecording()
             transcribe(timeoutSec, silenceMs) { buf -> rec.read(buf, 0, buf.size) }
@@ -474,7 +491,14 @@ class LocalVoice(private val ctx: Context) {
     }
 
     /** Loads the recognizer before it's needed, so your first words don't wait for it. */
-    fun warmEars() { if (listenReady()) runCatching { synchronized(sttLock) { recognizerFor() } } }
+    fun warmEars() {
+        if (!listenReady()) return
+        synchronized(sttLock) {
+            val big = ears() == BIG_EARS
+            if (big && recognizer == null) runCatching { trying.writeText("1") }
+            try { recognizerFor() } catch (t: Throwable) { Diag.log(ctx, "the listener didn't load: ${t.message}") } finally { if (big) trying.delete() }
+        }
+    }
     fun listenReady() = libraryOk && installed("silero-vad") && ears() != null
 
     /** The words in one stretch of sound (up to 30 s, which is all the model takes at once). */
@@ -482,9 +506,14 @@ class LocalVoice(private val ctx: Context) {
         val audio = FloatArray(pieces.sumOf { it.size }).also { out -> var i = 0; for (a in pieces) { a.copyInto(out, i); i += a.size } }
         val from = System.currentTimeMillis()
         return synchronized(sttLock) {
-            val r = recognizerFor()
-            val s = r.createStream()
-            try { s.acceptWaveform(AutoGain.level(audio), 16000); r.decode(s); r.getResult(s).text.trim() } finally { s.release(); lastListenMs = System.currentTimeMillis() - from }
+            val big = ears() == BIG_EARS
+            if (big) runCatching { trying.writeText("1") }
+            var s: com.k2fsa.sherpa.onnx.OfflineStream? = null
+            try {
+                val r = recognizerFor()
+                s = r.createStream()
+                s.acceptWaveform(AutoGain.level(audio), 16000); r.decode(s); r.getResult(s).text.trim().also { if (big) strikesFile.delete() }
+            } finally { s?.release(); if (big) trying.delete(); lastListenMs = System.currentTimeMillis() - from }
         }
     }
 

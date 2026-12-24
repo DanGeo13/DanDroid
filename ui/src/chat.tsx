@@ -1,7 +1,7 @@
 import { ChatOffer } from "./offers.tsx";
 import { DesignCard } from "./design-card.tsx";
 import { BrowserCard } from "./browser-card.tsx";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
 import { api } from "./api.ts";
 import { aboutBot } from "./bot-about.ts";
 import { dictate, finishDictation } from "./dictate.ts";
@@ -322,14 +322,29 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
       toast(`⚠️ ${(e as Error).message}`);
     }
   };
+  // The box is as tall as its words, however they got there or went (typed, sent, dictated, a skill picked), and one
+  // line when it's empty. The most it can be is in the stylesheet.
+  const roomy = text.length > (document.documentElement.hasAttribute("data-tight") ? 8 : 18) || text.includes("\n");
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "";
+    if (text) el.style.height = `${el.scrollHeight}px`;
+  }, [text, roomy, listening]);
+  /** Swiping the chat puts the keyboard away and the message box back to its small size, as in other chat apps. */
+  const swipe = useRef<number | null>(null);
+  const swiped = (e: TouchEvent) => {
+    const y = e.touches[0]?.clientY;
+    if (y === undefined || swipe.current === null || Math.abs(y - swipe.current) < 12) return;
+    swipe.current = null;
+    if (document.activeElement === box.current) box.current?.blur();
+  };
   /** Puts words in the message box, ready to read, fix and send. */
   const fill = (next: string) => {
     setText(next);
     setTimeout(() => {
       const el = box.current;
       if (!el) return;
-      el.style.height = "auto";
-      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
       el.focus();
       el.setSelectionRange(next.length, next.length);
     });
@@ -447,7 +462,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
           {options}
         </div>
       )}
-      <div class="messages" ref={scroller} onMouseDown={keepTyping}>
+      <div class="messages" ref={scroller} onMouseDown={keepTyping} onTouchStart={(e) => (swipe.current = e.touches[0]?.clientY ?? null)} onTouchMove={swiped}>
         <div class="msg-list" ref={content}>
         {messages.length === 0 && dayCard ? (
           <>
@@ -608,7 +623,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
           insert={fill} openHub={() => go({ kind: "hub" })} onNewChat={busy ? undefined : onNewChat} />
       ) : null}
       <div
-        class={`composer ${listening ? "is-dictating" : text.length > 18 ? "roomy" : ""}`}
+        class={`composer ${listening ? "is-dictating" : roomy ? "roomy" : ""}`}
         onMouseDown={keepTyping}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -627,7 +642,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
           ref={box}
           rows={1}
           value={text}
-          placeholder={`Message ${bot.name}`}
+          placeholder={document.documentElement.hasAttribute("data-tight") ? "Message" : `Message ${bot.name}`}
           onPaste={(e) => {
             const f = e.clipboardData?.files;
             if (f?.length) {
@@ -639,8 +654,6 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
             const el = e.target as HTMLTextAreaElement;
             setText(el.value);
             if (!el.value.trim()) setSpoken(null); // cleared: typing from here is not dictation
-            el.style.height = "auto";
-            el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(min-width: 800px)").matches) {

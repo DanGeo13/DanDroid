@@ -959,9 +959,12 @@ html, body { overflow: hidden; }
 .composer textarea:focus-visible, .task-add input:focus-visible { outline: none; box-shadow: none; }
 .composer:focus-within:has(textarea:focus-visible), .task-add:focus-within:has(input:focus-visible) { box-shadow: 0 0 0 1px var(--muted); }
 /* A longer message (or big text on a narrow phone) gets the full width, with the buttons in a row below. */
-.composer.roomy, [data-tight] .composer:not(.is-dictating) { flex-wrap: wrap; border-radius: 1.6rem; }
-.composer.roomy textarea, [data-tight] .composer:not(.is-dictating) textarea { order: -1; flex-basis: 100%; padding-inline: .8rem; }
-.composer.roomy textarea + .send, [data-tight] .composer textarea + .send { margin-left: auto; }
+.composer.roomy { flex-wrap: wrap; border-radius: 1.6rem; }
+.composer.roomy textarea { order: -1; flex-basis: 100%; padding-inline: .8rem; }
+/* Not typing: a long draft shows two lines, so the chat has the room. Tap it for the rest. */
+.composer textarea:not(:focus) { max-height: 4.5rem; }
+.composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.composer.roomy textarea + .send { margin-left: auto; }
 [data-tight] .tab-top .presence-words { display: none; }
 [data-tight] .set-row .chev, [data-tight] .dictating-line i:nth-child(odd) { display: none; }
 [data-tight] .hub-item.add { flex-wrap: wrap; }

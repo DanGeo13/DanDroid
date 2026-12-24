@@ -65,6 +65,13 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7i. Message box and hearing (engine 0.18.18, app 0.19.17)
+
+- [ ] Send a long message: the box goes back to one row.
+- [ ] While typing, swipe the chat: the keyboard goes away.
+- [ ] Settings → Voice & assistant → On-phone voice → **Check my hearing**. Say a sentence. It shows your words, or why not. If not, send a screenshot.
+- [ ] Tap the mic in the chat and talk. Then try voice mode.
+
 ## 7h. The live browser and forms (engine 0.18.16, app 0.19.16)
 
 - [ ] Settings → **My details**. Fill in your name, address and number plate. Tap **Save**.

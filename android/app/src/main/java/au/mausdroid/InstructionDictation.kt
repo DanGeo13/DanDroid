@@ -56,15 +56,8 @@ class InstructionDictation(
             report(id, "error", "A recording is already open.")
             return
         }
-        val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val microphone = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 4096),
-            )
-        }.getOrNull()
-        if (microphone == null || microphone.state != AudioRecord.STATE_INITIALIZED) {
-            microphone?.release()
+        val microphone = Mic.open(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, 4096)
+        if (microphone == null) {
             report(id, "error", "Couldn’t open the microphone. Close other recording apps and try again.")
             return
         }

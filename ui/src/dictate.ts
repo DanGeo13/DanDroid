@@ -7,6 +7,12 @@ let declined = false;
 /** Use what was said so far. */
 export const finishDictation = () => void api("voice/listen-done", { body: {} }).catch(() => {});
 
+/** No sound from the microphone: what to do about it. */
+export const micAdvice = (error: string) =>
+  error === "Another app is using the microphone." ? `${error} Pull down from the top of the screen and tap the green dot to see which one, then close it and try again.`
+  : error === "Your phone is blocking the microphone." ? `${error} Swipe down from the top of the screen and turn “Mic access” on, and close any other app that's recording.`
+  : error;
+
 /** What was meant, from what the phone heard (engine/src/dictation: plain code, no AI). If that can't be reached: as heard. */
 const tidied = (heard: { text: string; guesses?: string[]; scores?: number[] | null }) =>
   heard.text.trim()
@@ -30,7 +36,15 @@ export async function dictate(cancelled = () => false): Promise<string> {
   if (ears.ready) {
     const r = await api<{ text?: string; error?: string }>("voice/listen", { body: { ownOnly: true } });
     if (cancelled()) return "";
-    if (r.error) throw new Error(r.error === "Your phone is blocking the microphone." ? `${r.error} Swipe down from the top of the screen and turn “Mic access” on, and close any other app that's recording.` : r.error);
+    if (r.error) throw new Error(micAdvice(r.error));
+    // The small listener misses clear speech too often. Say so and offer the good one, rather than "try again" for ever.
+    if (!r.text?.trim() && ears.better && !ears.downloading && !declined) {
+      if (confirm(`I couldn't make out any words. DanDroid has a far better listener for this phone. It's one ${Math.max(1, Math.round(ears.bytes / 1e6))} MB download, free, and what you say stays on your phone. Use Wi-Fi. Download it now?`)) {
+        await api("voice/ears", { body: { better: true } });
+        toast("Downloading. It takes over by itself when it's ready.");
+      } else declined = true;
+      return "";
+    }
     if (!r.text?.trim()) toast("I didn't hear anything. Tap the microphone and try again.");
     return r.text ?? "";
   }

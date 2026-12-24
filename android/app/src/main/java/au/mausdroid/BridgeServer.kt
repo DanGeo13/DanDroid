@@ -176,6 +176,14 @@ class BridgeServer(
                 "/voice/lend-mic" -> { watch.lend(body.optLong("ms", 0).coerceIn(0, 3_600_000)); ok() }
                 // For the moving orb: how loud you are, and whether DanDroid is talking.
                 "/voice/level" -> ok(JSONObject().apply { watch.voiceNow()?.let { put("voice", it) } }.put("level", watch.level()).put("speaking", voice.isSpeaking() || player.isAudible()))
+                // "Check my hearing" (Settings): what the last listening was really like. No sound and no words, only how it went.
+                "/voice/mic-report" -> ok(localVoice.hearing()
+                    .put("permission", ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    .put("muted", ctx.getSystemService(android.media.AudioManager::class.java).isMicrophoneMute)
+                    .put("others", Mic.others(ctx, watch.session))
+                    .put("loudest", watch.loudest).put("voice", watch.heardVoice).put("source", watch.lastSource)
+                    .put("problem", watch.problem() ?: JSONObject.NULL)
+                    .put("stopped", Diag.lastStop(ctx) ?: JSONObject.NULL))
                 "/voice/listen-done" -> { localVoice.stopListening(); ok() }
                 "/voice/warm-ears" -> { Thread { localVoice.warmEars() }.start(); ok() }
                 "/voice/watch-stop" -> { watch.stop(); ok() }
@@ -221,7 +229,7 @@ class BridgeServer(
                     // On-device only, fed from the call microphone with a short pre-roll (your first word is kept).
                     SpeechHints.setWords(body.optJSONArray("words"))
                     // Dictation has no call going on: the plain microphone, and nothing from before you tapped.
-                    if (body.optBoolean("dictate")) { watch.stop(); watch.plain = true }
+                    if (body.optBoolean("dictate")) { watch.stop(); watch.plain = true; Thread { localVoice.warmEars() }.start() }
                     val pfd = watch.openFeed(body.optInt("prerollMs", 500)) ?: return ok(JSONObject().put("text", "").put("error", watch.problem() ?: "The microphone couldn't be opened.").put("blocked", true))
                     try {
                         // While you talk at length: a soft "mm-hmm" about 8 s in, then at most every 15 s.
@@ -266,7 +274,8 @@ class BridgeServer(
                     val name = body.optString("name").trim().lowercase()
                     val until = System.currentTimeMillis() + body.optLong("timeoutSec", 25) * 1000
                     var heard = ""
-                    while (heard.isEmpty() && System.currentTimeMillis() < until && name.isNotEmpty()) {
+                    val stops = watch.stops // hanging up while on hold: don't open the microphone again
+                    while (heard.isEmpty() && watch.stops == stops && System.currentTimeMillis() < until && name.isNotEmpty()) {
                         val pfd = watch.openFeed(300) ?: break
                         val left = maxOf(1, (until - System.currentTimeMillis()) / 1000)
                         val (text, _, _) = try { if (own) localVoice.listenFeed(pfd, left, 700) else voice.listenOnDevice(pfd, 600, left) } finally { watch.closeFeed(pfd); runCatching { pfd.close() } }

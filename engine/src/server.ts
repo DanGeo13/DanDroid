@@ -766,6 +766,8 @@ route("POST", "/api/voice/ears", async (req) => {
 });
 route("POST", "/api/voice/listen-done", async () => json(await bridge("/voice/listen-done", {}).catch(() => ({}))));
 route("GET", "/api/voice/level", async () => json(await bridge("/voice/level", {}, 1000).catch(() => ({ level: -90, speaking: false }))));
+/** "Check my hearing" (Settings): how the last listening went, from the phone. No sound and no words are kept. */
+route("GET", "/api/voice/hearing", async () => json(await bridge("/voice/mic-report", {}, 3000).catch(() => ({ old: true }))));
 /** Can DanDroid hear by itself, and if not, could it (a one-time download)? */
 route("GET", "/api/voice/ears", async () => {
   const st = await localVoice.status();

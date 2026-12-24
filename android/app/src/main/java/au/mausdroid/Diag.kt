@@ -37,6 +37,22 @@ object Diag {
         }
     }
 
+    /** Why the engine last went down in the past hour (Android's own record), or null: "memory", "crash", "stopped by the phone". */
+    fun lastStop(ctx: Context): String? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        return runCatching {
+            val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+            val e = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 10).firstOrNull { it.processName.endsWith(":engine") } ?: return null
+            if (System.currentTimeMillis() - e.timestamp > 3_600_000) return null
+            when (e.reason) {
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "memory"
+                android.app.ApplicationExitInfo.REASON_CRASH, android.app.ApplicationExitInfo.REASON_CRASH_NATIVE, android.app.ApplicationExitInfo.REASON_ANR -> "crash"
+                android.app.ApplicationExitInfo.REASON_SIGNALED, android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "stopped by the phone"
+                else -> null // an update, or you closed it
+            }
+        }.getOrNull()
+    }
+
     /** Counts recent engine crashes so a broken engine doesn't restart forever. */
     fun crashesRecently(ctx: Context): Int {
         val f = File(ctx.filesDir, "crash-times.txt")

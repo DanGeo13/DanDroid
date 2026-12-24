@@ -112,6 +112,13 @@ function VoiceMode({ callId, botId, onEnd, control }: { callId?: string; botId?:
     return () => ((gone = true), cancelAnimationFrame(frame));
   }, []);
 
+  // It keeps hearing you without making out the words, and a much better listener is a download away: offer it, once.
+  const [better, setBetter] = useState<Ears | null>(null);
+  const missed = Number(live.unheard ?? 0) >= 2;
+  useEffect(() => {
+    if (missed) void getEars().then((e) => e.better && !e.downloading && setBetter(e));
+  }, [missed]);
+
   const mute = () => {
     const on = !live.muted;
     setLive({ ...live, muted: on });
@@ -129,6 +136,7 @@ function VoiceMode({ callId, botId, onEnd, control }: { callId?: string; botId?:
   useEffect(() => control?.({ muted: Boolean(live.muted), active: Boolean(live.active), mute, close, send: say }), [live.muted, live.active]);
   useEffect(() => () => control?.(null), []);
   const permission = /permission/i.test(problem || live.note || "");
+  const taken = Boolean(live.blocked) && /another app/i.test(live.note || "");
   const stuck = Boolean(live.blocked || problem || live.canTypeReply);
   const said: Record<Phase, string> = { connecting: "Connecting", listening: live.muted ? "Muted" : "Listening", thinking: "Thinking", speaking: "Talking", "on-hold": "On hold", ended: "Ended" };
   const middle = (
@@ -142,9 +150,10 @@ function VoiceMode({ callId, botId, onEnd, control }: { callId?: string; botId?:
         {phase === "on-hold" ? <p class="voice-hint">On hold. Say “{name}”, or tap to carry on.</p> : null}
         {stuck ? (
           <div class="voice-problem" role="alert">
-            <b>{live.blocked ? "Your phone is blocking the microphone" : permission ? "DanDroid needs the microphone" : "I can't hear you"}</b>
+            <b>{taken ? "Another app is using the microphone" : live.blocked ? "Your phone is blocking the microphone" : permission ? "DanDroid needs the microphone" : "I can't hear you"}</b>
             <p>
-              {live.blocked
+              {taken ? "Pull down from the top of the screen and tap the green dot to see which one, then close it. I'll start listening by myself."
+                : live.blocked
                 ? "Swipe down from the top of the screen and turn “Mic access” on. Also close any other app that's recording or on a call. I'll start listening by myself."
                 : problem || live.note || "You can type instead."}
             </p>
@@ -157,6 +166,7 @@ function VoiceMode({ callId, botId, onEnd, control }: { callId?: string; botId?:
             ) : null}
           </div>
         ) : null}
+        {better && !stuck ? <EarsSetup brief first={better} onReady={() => setBetter(null)} onSkip={() => setBetter(null)} /> : null}
         {captions && !control ? (
           <div class="voice-lines">
             {live.lines.slice(-3).map((l: any) => <p class={l.who === "you" ? "mine" : ""}>{l.text}</p>)}

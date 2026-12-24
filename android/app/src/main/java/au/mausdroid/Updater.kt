@@ -139,6 +139,7 @@ class Updater(private val ctx: Context) {
     /** Checks for updates; downloads a new engine and stages it. Returns the status. */
     @Synchronized
     fun check(): JSONObject {
+        if (state == "error") message = "" // an old problem (no internet at the time, say) isn't news once this check works
         state = "checking"
         available = null
         try {
