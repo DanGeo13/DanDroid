@@ -73,6 +73,7 @@ async function main() {
   const { startReplyDesk } = await import("./reply-desk.ts");
   const { startOffers } = await import("./offers.ts");
   await step("offers", async () => { const { sendToBot } = await import("./agent.ts"); startOffers((botId, text) => void sendToBot(botId, text, "offer")); });
+  await step("asked of me", async () => (await import("./asked-of-me.ts")).startAskedOfMe());
   await step("reply-desk", () => startReplyDesk());
   const { onTurnEnd } = await import("./agent.ts");
   const res = await import("./resources.ts");

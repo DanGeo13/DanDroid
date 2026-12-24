@@ -24,10 +24,10 @@ export function daySummary(v: TodoView, feed: Feed): string {
   return `You have ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}.`;
 }
 
-type Pick = { id: string; title: string; why: string; suggested?: boolean; work?: Todo["work"] };
+type Pick = { id: string; title: string; why: string; suggested?: boolean; asked?: boolean; work?: Todo["work"] };
 /** Suggestions first (each says why), then important tasks. Two at most. */
 export const dayPicks = (v: TodoView): Pick[] => [
-  ...v.suggested.filter((s) => s.kind === "task").map((s) => ({ id: s.id, title: s.title, why: s.why, suggested: true })),
+  ...v.suggested.filter((s) => s.kind === "task").map((s) => ({ id: s.id, title: s.title, why: s.why, suggested: true, asked: s.asked })),
   ...v.important.map((t) => ({ id: t.id, title: t.title, why: t.why || t.note || (t.due ? `Due ${new Date(t.due).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}.` : "You marked this important."), work: t.work })),
 ].slice(0, 2);
 
@@ -70,12 +70,14 @@ export function DayCard({ go }: { go: (r: Route) => void }) {
             {t.work ? <WorkWord state={t.work.state} /> : null}
           </div>
           {t.work ? null : <div class="head-actions">
-            <button class="btn small" disabled={!!busy} aria-label={`Start: ${t.title}`} onClick={() => void run(t, "/start", {})}>{busy === t.id ? "One moment…" : "Start"}</button>
+            {t.asked
+              ? <button class="btn small" disabled={!!busy} aria-label={`Add to my list: ${t.title}`} onClick={() => void run(t, "", { accept: true })}>Add to my list</button>
+              : <button class="btn small" disabled={!!busy} aria-label={`Start: ${t.title}`} onClick={() => void run(t, "/start", {})}>{busy === t.id ? "One moment…" : "Start"}</button>}
             {t.suggested ? <button class="btn secondary small" disabled={!!busy} aria-label={`Discard: ${t.title}`} onClick={() => void run(t, "", { dismiss: true })}>Discard</button> : null}
           </div>}
         </div>
       ))}
-      {picks.some((t) => !t.work) ? <p class="help">Start hands it to me. Anything that sends, pays or deletes still waits for your OK.</p> : null}
+      {picks.some((t) => !t.work && !t.asked) ? <p class="help">Start hands it to me. Anything that sends, pays or deletes still waits for your OK.</p> : null}
       {v.doneToday.slice(0, 2).map((t) => <p class="day-done" key={t.id}><IconCheck /> {t.title}</p>)}
       <div class="day-links">
         {brief ? <button onClick={() => go({ kind: "briefing", id: brief.id })}><IconNews /> Morning Brief</button> : null}
