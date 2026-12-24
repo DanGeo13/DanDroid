@@ -1608,7 +1608,7 @@ route("GET", "/api/review-prefs", () => json(reviewPrefs()));
 route("PUT", "/api/review-prefs", (req) => json(saveReviewPrefs(req.body ?? {})));
 // Share results: every answer in one file, saved to Downloads, then the share sheet with the scores.
 // Tasks (todos.ts): the person's list, with suggestions. Start hands a task to Main as the person's own message.
-const replySuggestions = () => rd.listItems({ attention: "needs" }).map((r) => ({ id: r.id, sender: r.sender, text: r.text, subject: r.subject, reason: r.reason }));
+const replySuggestions = () => rd.listItems({ attention: "needs" }).map((r) => ({ id: r.id, sender: r.sender, text: r.text, subject: r.subject, reason: r.reason, convKey: r.convKey }));
 route("GET", "/api/todos", () => json(todos.groups(replySuggestions())));
 route("POST", "/api/todos", (req) => json(todos.addTodo({ title: String(req.body?.title ?? ""), note: req.body?.note, due: req.body?.due, important: Boolean(req.body?.important) })));
 route("POST", "/api/todos/:id", (req, [id]) => {

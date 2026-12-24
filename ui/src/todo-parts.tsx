@@ -8,7 +8,7 @@ export interface Todo {
   /** How the work is really going (engine/src/todos.ts workOn). */
   work?: { state: WorkState; steps: { text: string; done: boolean }[]; earlier: number };
 }
-export interface Suggestion { id: string; title: string; why: string; by?: string; kind: "task" | "reply"; replyId?: string }
+export interface Suggestion { id: string; title: string; why: string; by?: string; kind: "task" | "reply"; replyId?: string; /** Someone asked for it in a message. */ asked?: boolean; due?: string }
 export interface TodoView { important: Todo[]; olderImportant: number; suggested: Suggestion[]; canWait: Todo[]; doneToday: Todo[]; needsYou: number }
 
 type Preview<T> = { count: number; items: T[] };

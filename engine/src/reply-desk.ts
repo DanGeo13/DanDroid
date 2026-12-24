@@ -234,7 +234,7 @@ export function replyCardPreview(item: ReplyItem) {
   return excerpt.length > 20 ? `${text}…` : text;
 }
 
-async function myName(): Promise<string> {
+export async function myName(): Promise<string> {
   try {
     return (await import("./call-session.ts")).userName();
   } catch {
@@ -348,14 +348,15 @@ function askSecondOpinion(item: ReplyItem, judge: ReplyJudgement): { waitForIt: 
 
 // ---------------- Sources ----------------
 
+export const senderOf = (n: Pick<PhoneNotification, "pkg" | "title" | "group">) => (n.group ? n.title.split(/[:@]/)[0] : n.title).trim() || serviceForPackage(n.pkg)?.label || "Someone";
+export const convKeyOf = (service: string, n: Pick<PhoneNotification, "pkg" | "title" | "group" | "conversation">) => `${service}:${(n.conversation || n.title || senderOf(n)).toLowerCase()}`;
 /** A notification from a messaging app (preview only). */
 export async function fromNotification(n: PhoneNotification): Promise<ReplyItem | null> {
   if (!store.get().enabled) return null;
   const svc = serviceForPackage(n.pkg);
   if (!svc || n.summary || !n.text.trim()) return null;
-  const sender = (n.group ? n.title.split(/[:@]/)[0] : n.title).trim() || svc.label;
-  const conversation = n.conversation || (n.group ? n.title : n.title);
-  const convKey = `${svc.id}:${(conversation || sender).toLowerCase()}`;
+  const sender = senderOf(n);
+  const convKey = convKeyOf(svc.id, n);
   const judge = needsReply({ text: n.text, sender, group: n.group }, await myName());
   return upsert(
     convKey,
@@ -435,6 +436,12 @@ let newEmail: ((it: ReplyItem) => void) | undefined;
 let emailChecked: (() => void) | undefined;
 export const onNewEmail = (each: (it: ReplyItem) => void, after: () => void) => void ((newEmail = each), (emailChecked = after));
 
+/** Told about every new email, mailing lists too (asked-of-me.ts). */
+export interface Mail { who: string; from: string; subject: string; text: string; at: string; convKey: string; mailingList: boolean }
+let mail: ((m: Mail) => void) | undefined;
+let mailDone: (() => Promise<void>) | undefined;
+export const onMail = (fn: (m: Mail) => void, after: () => Promise<void>) => void ((mail = fn), (mailDone = after));
+
 /** Unread personal email (Gmail through connected apps), newest first. */
 export async function refreshEmail(): Promise<{ added: number; problems: string[] }> {
   const problems: string[] = [];
@@ -465,6 +472,7 @@ export async function refreshEmail(): Promise<{ added: number; problems: string[
         const mailingList = headerNames.some((header) => /^(?:list-id|list-unsubscribe)$/i.test(String(header)));
         const judge = needsReply({ text, sender: from, subject, email: true, mailingList }, name);
         const item = upsert(convKey, () => ({ convKey, service: "gmail", sender: displayName(from), preview: false, at, text, subject, context: [], source: { kind: "email", accountId: a.id, threadId, messageId, from: emailAddr(from) } }), judge);
+        mail?.({ who: displayName(from), from, subject, text, at, convKey, mailingList });
         if (!mailingList) newEmail?.(item);
         added++;
       }
@@ -473,6 +481,7 @@ export async function refreshEmail(): Promise<{ added: number; problems: string[
     }
   }
   emailChecked?.();
+  if (accounts.length) await mailDone?.().catch(() => {});
   return { added, problems };
 }
 

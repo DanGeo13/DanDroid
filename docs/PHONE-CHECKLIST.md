@@ -81,6 +81,8 @@ take a screenshot and give it to Claude with the number of the step.
       go quiet for long while it works.
 - [ ] Ask for a design. A rough mock-up and all its words appear first. Fix a word on the card, tap **Looks good, make it**, and check
       the finished one on Canva uses exactly those words.
+- [ ] Ask someone to send "can you get milk on the way home" on WhatsApp, and "this needs to be done by Friday" on Messenger. Both appear in
+      Tasks → Suggested with who sent them. Tap **Add to my list** on one and **Discard** on the other.
 
 ## 7g. The new look (engine 0.18.15, same app)
 

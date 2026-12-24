@@ -3,6 +3,25 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
+## Built, waiting for review: jobs from messages go in Tasks
+
+Engine 0.18.17, no new Android app beyond 0.19.16. Dan asked that things like "remember to…", "can you go and get…" and "this needs to be
+done by…", from any messaging app, email or other system, end up in the to-do list.
+
+- **Plain code on the phone** (`asked-of-me.ts`), no AI and nothing sent anywhere. It finds the job, who asked and any day or time.
+- **Where:** Tasks → Suggested, with their words. **Add to my list**, **Start** or **Discard**. Nothing starts by itself.
+- **From:** WhatsApp, Messenger and the other messaging apps, any other app he lets DanDroid read, and Gmail every 15 minutes (its
+  Updates tab once an hour, for bills, bookings and school systems).
+- **Left out:** group messages not for him (unless they're to everyone, with a day), selling, common scams, and anything with a code or password.
+- Ask Main to "stop suggesting jobs from messages" to turn it off (`todos_from_messages`).
+
+**Limits:** it goes by wording, so it misses hints ("the bins are overflowing") and sometimes suggests ordinary chat. On 40 made-up messages
+it hadn't been built around, it found 17 of 20 jobs and wrongly suggested 6 of 20 chats; what that showed was then fixed, and it hasn't been measured
+again. It sees a message only if its notification is read, so muted chats, chats already open, and pictures or voice messages are missed.
+Gmail's Promotions, Social and Forums tabs aren't read, and Outlook only through its notifications.
+
+**Not verified:** tested with a stand-in phone, not with real messages on Dan's phone.
+
 ## Built, waiting for review: the live browser and form filling
 
 Engine 0.18.16 and app 0.19.16 (**a new Android app**). Comes after the calmer DanDroid below. On 24 Dec 2026 Dan asked to see

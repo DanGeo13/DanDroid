@@ -99,10 +99,14 @@ function SuggestedRow({ s, busy, act, start, go }: { s: Suggestion; busy: boolea
     <li class="task-row suggested">
       <div class="task-body">
         <span class="task-title">{s.title}</span>
-        <small>{s.why}{s.by ? ` (${s.by})` : ""}</small>
+        <small>{s.due ? `${dueText(s.due).text}. ` : ""}{s.why}{s.by && !s.asked ? ` (${s.by})` : ""}</small>
       </div>
       <div class="head-actions">
-        {s.kind === "task" ? <>
+        {s.kind === "task" && s.asked ? <>
+          <button class="btn small" disabled={busy} onClick={() => act(s.id, { accept: true }, "Added to your list")} aria-label={`Add to my list: ${s.title}`}>Add to my list</button>
+          <button class="btn small secondary" disabled={busy} onClick={() => start(s)} aria-label={`Start: ${s.title}`}>Start</button>
+          <button class="btn small secondary" disabled={busy} onClick={() => act(s.id, { dismiss: true }, "Discarded")} aria-label={`Discard: ${s.title}`}>Discard</button>
+        </> : s.kind === "task" ? <>
           <button class="btn small" disabled={busy} onClick={() => start(s)} aria-label={`Start: ${s.title}`}>Start</button>
           <button class="btn small secondary" disabled={busy} onClick={() => act(s.id, { accept: true }, "Kept for later")} aria-label={`Later: ${s.title}`}>Later</button>
           <button class="btn small secondary" disabled={busy} onClick={() => act(s.id, { dismiss: true }, "Discarded")} aria-label={`Discard: ${s.title}`}>Discard</button>

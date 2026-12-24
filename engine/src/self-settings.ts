@@ -9,6 +9,7 @@
  * the change itself happens straight away. Only your own message can change a setting: a routine or an automatic run can't. Every change is written to the "What I did" log with how to undo it.
  * Keys, passwords, accounts and spending are not here and can't be changed this way.
  */
+import { setTaking, taking } from "./asked-of-me.ts";
 import { settings, updateSettings, speechPrefs } from "./settings.ts";
 import { ACTION_KINDS, policy, savePolicy, type ActionKind } from "./proactive/policy.ts";
 import { emit } from "./events.ts";
@@ -196,6 +197,7 @@ for (const [key, label] of Object.entries(SPEECH_SWITCHES) as [keyof typeof SPEE
 const briefPref = (patch: Partial<BriefPrefs>) => void saveBriefSettings({ prefs: patch });
 Object.assign(SELF_SETTINGS, {
   speech_pause: { label: "Calls: the pause before answering", values: "quick / normal / relaxed", get: () => speechPrefs().beat, set: (v) => speech({ beat: pick(v, ["quick", "normal", "relaxed"] as const) }) },
+  todos_from_messages: { label: "Tasks: suggest jobs people ask for in messages and emails", values: "on / off", get: () => taking(), set: (v) => setTaking(onOff(v)) },
   speech_breaths: { label: "Soft breaths between sentences when speaking", values: "on / off", get: () => speechPrefs().breaths, set: (v) => speech({ breaths: onOff(v) }) },
   speech_pace_variety: { label: "How much the speaking pace moves about inside a sentence", values: "even / natural / lively", get: () => speechPrefs().paceVariety, set: (v) => speech({ paceVariety: pick(v, ["even", "natural", "lively"] as const) }) },
   speech_expressiveness: { label: "Calls: how strong tones are", values: "subtle / balanced / expressive", get: () => speechPrefs().expressiveness, set: (v) => speech({ expressiveness: pick(v, ["subtle", "balanced", "expressive"] as const) }) },
