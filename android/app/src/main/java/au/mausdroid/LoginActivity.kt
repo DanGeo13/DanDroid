@@ -3,6 +3,8 @@ package au.mausdroid
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Bundle
+import android.net.Uri
+import android.widget.Toast
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -48,6 +50,21 @@ class LoginActivity : Activity() {
             addView(bar)
             addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         })
+        val chrome = Button(this).apply {
+            text = "Open in Chrome (saved passwords)"
+            setOnClickListener {
+                try { ExternalBrowser.open(this@LoginActivity, Uri.parse(url)) }
+                catch (_: Exception) { Toast.makeText(this@LoginActivity, "Couldn’t open a browser. Sign in below.", Toast.LENGTH_LONG).show() }
+            }
+        }
+        (web.parent as LinearLayout).addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(chrome)
+            addView(TextView(context).apply {
+                text = "Chrome sign-ins stay in Chrome. To connect this site to your bot, sign in below."
+                setPadding(24, 8, 24, 16)
+            })
+        }, 1)
         web.loadUrl(url)
         this.web = web
     }
