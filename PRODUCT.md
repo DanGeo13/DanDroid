@@ -22,10 +22,10 @@ A private assistant that runs on Dan's own phone, made of a small team of bots t
 
 ## Operating Context
 
-- **What needs him:** Reply Desk (messages that may need a reply, from email and messaging apps), approval and question cards from bots, missed calls, and the Notifications screen ("Needs you" first; updates and background records kept quietly).
+- **What needs him:** one Tasks screen, and a short card at the start of the day in Main's chat with suggestions to start or discard. Behind them: Reply Desk (messages that may need a reply, from email and messaging apps), approval and question cards from bots, missed calls, and the Notifications screen ("Needs you" first; updates and background records kept quietly).
 - **Hands-free:** voice calls with any bot (interruptible, on-device listening, hold and resume), the assistant pop-up from the phone's assistant gesture, and read-aloud replies.
 - **Saved things:** Resources (links and documents, grouped by keyword, archived but searchable), the Morning Brief, weekly audio overviews of the school's Staff Update (with source PDFs), and Downloads.
-- **Bots:** Maus (the main assistant), plus Researcher, Inbox, Improver (nightly self-improvement suggestions he approves) and any he creates. Each bot has its own chat, routines and alerts.
+- **Bots:** Maus (the main assistant), plus Researcher, Inbox, Improver (nightly self-improvement suggestions he approves) and any he creates. Each bot has its own chat, routines and alerts. The main chat is where Dan works; it sets helpers to work for a while, or in the background, and shows them there.
 - **Rhythm:** a weekday Morning Brief, weekly audio overviews, routines on schedules or triggers, quiet hours.
 
 ## Capabilities and Constraints
@@ -44,7 +44,7 @@ Bots cannot move money, trade, buy things or operate Facebook, Messenger, WhatsA
 ## Brand Commitments
 
 - Name: **DanDroid** (renamed from MausDroid). The main bot keeps its name, **Maus**.
-- A friendly, personal character. Dan has asked for **hand-drawn, drawn-feeling elements** in the icons and design, and for the app to look clearly different from the previous version. The exact drawn style is still to be chosen.
+- A friendly, personal character. Dan has asked for **hand-drawn, drawn-feeling elements** in the icons and design, and for the app to look clearly different from the previous version. The look is in DESIGN.md: a calm dark room, hand-drawn pictograms and one glowing yellow orb.
 - Voice: plain, warm, Australian-friendly English; no slang greetings ("G'day" was removed at his request); short sentences; controls name their action.
 
 ## Evidence on Hand

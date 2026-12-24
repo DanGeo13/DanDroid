@@ -427,7 +427,7 @@ export function ReplyDesk({ focusId, onBack, openBot }: { focusId?: string; onBa
                   <span>
                     <span class="dot" style={{ background: s.accent }} /> {s.label} <span class="muted">· {s.reply === "send" ? "send after approval" : s.reply === "prefill" ? "opens prefilled" : "copy + open"}</span>
                   </span>
-                  {s.service === "gmail" ? <span class="muted">{s.reading ? "connected" : "connect in Settings → Connected apps"}</span> : <input type="checkbox" checked={s.reading} onChange={(e) => toggle(s.service, (e.target as HTMLInputElement).checked)} />}
+                  {s.service === "gmail" ? <span class="muted">{s.reading ? "connected" : "connect in Apps and skills"}</span> : <input type="checkbox" checked={s.reading} onChange={(e) => toggle(s.service, (e.target as HTMLInputElement).checked)} />}
                 </label>
               ))}
           </div>

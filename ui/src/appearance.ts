@@ -18,6 +18,10 @@ export function loadAppearance(): Appearance {
 export function applyAppearance(a: Appearance) {
   const root = document.documentElement;
   root.style.setProperty("--scale", String(a.scale));
+  // Big text on a narrow phone: the few places that need another layout follow this (app.css).
+  const tight = () => root.toggleAttribute("data-tight", root.clientWidth / (16 * a.scale) < 20);
+  tight();
+  window.onresize = tight;
   if (a.theme === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", a.theme);
 }

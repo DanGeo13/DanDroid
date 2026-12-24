@@ -117,7 +117,7 @@ export function botSummary(b: Bot) {
   return { id: b.id, name: b.name, emoji: b.emoji, persona: clip(b.persona, 600), providerId: b.providerId, model: b.model, tools: b.tools, disabledTools: b.disabledTools ?? [], skills: b.skills, approvalMode: b.approvalMode, pinned: b.pinned };
 }
 
-/** Turns one tool on or off for several bots at once (Settings → Tools). */
+/** Turns one tool on or off for several bots at once (Apps and skills → Tools). */
 export function setToolForBots(tool: string, botIds: string[], enabled: boolean) {
   for (const id of botIds) {
     const b = getBot(id);

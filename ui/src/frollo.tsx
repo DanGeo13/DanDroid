@@ -78,7 +78,7 @@ export function FrolloImport() {
               } finally { await load(); }
             })}>Check emails now</button></div>
           {dirty ? <p class="help">Save changes before checking emails.</p> : null}
-        </form> : <p>No active Gmail connection. Connect Gmail in Settings → Connected apps, then return here.</p>}
+        </form> : <p>No active Gmail connection. Connect Gmail in Apps and skills, then return here.</p>}
         {status.setup?.enabled ? <button class="btn secondary" disabled={busy} onClick={() => void run(async () => {
           await api("payday/transactions/email", { method: "DELETE" }); await load(true); setNotice("Email checks stopped.");
         })}>Stop email checks</button> : null}

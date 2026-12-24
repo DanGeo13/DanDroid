@@ -268,6 +268,7 @@ function section<T>(read: () => T): T | null {
   try { return read(); } catch { return null; }
 }
 route("GET", "/api/for-you", () => json({
+  name: section(() => callSession.userName()) || "",
   replies: section(() => {
     const items = rd.listItems({ attention: "needs" }).sort((a, b) => Number(!!b.likely) - Number(!!a.likely));
     return { count: items.length, items: items.slice(0, 3).map(({ id, sender, service, text, subject }) =>
@@ -1272,7 +1273,7 @@ const badRequest = (fn: () => unknown) => {
     throw new HttpError(400, errorText(e));
   }
 };
-// Tools: every tool, which bots have it (bot editor + Settings → Tools), and bot changes made by bots.
+// Tools: every tool, which bots have it (bot editor + Apps and skills → Tools), and bot changes made by bots.
 route("GET", "/api/tools", () =>
   json({
     tools: toolCatalog(),
@@ -1572,7 +1573,7 @@ route("POST", "/api/todos/:id/start", (_req, [id]) => {
   const main = bots.mainBot();
   if (!main) throw new HttpError(400, "There's no Main bot to hand this to.");
   const t = todos.startTodo(id);
-  sendToBot(main.id, todos.startMessage(t), "you");
+  todos.linkRequest(id, sendToBot(main.id, todos.startMessage(t), "you", undefined, undefined, todos.START_NOTE).id);
   return json({ ok: true, botId: main.id });
 });
 // "What I did" (process-log.ts): one record of everything, who started it, tools and results.

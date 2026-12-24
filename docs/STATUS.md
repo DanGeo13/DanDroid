@@ -3,7 +3,32 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Waiting for Dan to merge: replies you can hear, sooner, and far better hearing
+## Ready for review: a calmer DanDroid
+
+Engine 0.18.15, no new Android app. On 24 Dec 2026 Dan showed an assistant app he likes and asked for DanDroid to be
+overhauled the same way, keeping what's special to it: "Keep the main chat, which will spin off other bots for temporary
+jobs, or ongoing in the background if necessary."
+
+- **Look.** A calm dark (or light) room, soft cards, one typeface (Figtree), and one glowing orb. The yellow bands, outlines
+  and "Advanced" sections are gone. The pictograms, yellow, text sizes and themes stay. See [DESIGN.md](../DESIGN.md).
+- **Main starts the day.** A card in Main's chat: a greeting, what's really waiting, and up to two suggestions with why, to
+  **Start** or **Discard**. Plain code writes it, so it costs no AI use.
+- **Helpers.** Bots that Main has set to work show above its message box and in Tasks.
+- **Tasks** replaces For you and the old Tasks screen: approvals, suggestions, what's under way (with its real steps) and
+  the to-do list, in one place. Old links still work.
+- **Yours** keeps the day, money, saved things, goals and routines. Nothing is folded away.
+- **Settings** is one page with search. Each row shows its current value.
+- **Apps and skills** is new, at the top of every tab: connected apps, skills and tools together, with one search that
+  also finds new ones. Adding a skill or connecting an app still takes its own tap.
+- **Add to chat** (+): Camera, Photos, Files, Apps and Skills. Picking an app or skill only starts your message.
+- **Voice in the chat.** Dictating shows your voice moving, with Cancel, Done and Send. Talking keeps the chat on screen with
+  the orb above the message box. The voice, hearing and speaking parts themselves aren't changed.
+- **Starts lighter.** Settings load when first opened, so the code read at startup is about a third smaller.
+
+**Not verified:** checked in a desktop browser at phone sizes with made-up data and a stand-in phone, in both themes and at
+the biggest text size. Not tried on a phone. Claude alone wrote it, and nobody else has reviewed it.
+
+## Released on 23 Dec 2026: replies you can hear, sooner, and far better hearing
 
 Engine 0.18.14, app 0.19.15. On 0.19.14 Dan's words do arrive (screenshots, 23 Dec 2026), so the deafness is fixed. But no
 reply was heard, replies took about 20 seconds or never came, and only very clear speech was understood.

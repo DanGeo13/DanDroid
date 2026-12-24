@@ -201,6 +201,9 @@ export function tasksFor(botId: string, limit = 20): Task[] {
 
 export const getTask = (taskId: string) => find(taskId);
 
+/** The work done for one chat message, if it's still remembered (the latest 60 requests are). */
+export const taskForRequest = (requestId: string) => [...store.get().tasks].reverse().find((t) => t.requestId === requestId);
+
 /** A task left running when DanDroid stopped can't still be running: mark it so it doesn't spin for ever. */
 export function settleInterrupted() {
   const at = now();

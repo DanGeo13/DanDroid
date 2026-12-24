@@ -1,5 +1,5 @@
 /**
- * Ongoing jobs: everything a bot is doing, or will come back to, in one list (Jobs and For you). Jobs from the work
+ * Ongoing jobs: everything a bot is doing, or will come back to, in one list (Jobs and Tasks). Jobs from the work
  * list and routine runs, each with the steps the bot listed, what it is doing now, when it checks again, and Stop.
  * Read from the records and live activity each time; a number shows only when it was really counted.
  */

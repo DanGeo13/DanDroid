@@ -119,7 +119,7 @@ export function removesConnection(args: unknown): boolean {
 export async function callComposio(name: string, args: unknown, by = "") {
   enforce(name.startsWith("composio__") ? name : `composio__${name}`, args);
   const c = mcp();
-  if (!c) throw new Error("Composio is not connected. Add your project key in Settings → Connected apps.");
+  if (!c) throw new Error("Composio is not connected. Add your project key in Apps and skills.");
   if (/MANAGE_CONNECTIONS/i.test(name) && removesConnection(args)) throw new Error("Not done. To disconnect an app use connected_apps, which asks the person first.");
   let r: Awaited<ReturnType<McpClient["callTool"]>>;
   try {
@@ -131,7 +131,7 @@ export async function callComposio(name: string, args: unknown, by = "") {
   recordRouterCall(name, args, r, by);
   // An app that needs your own developer app: tell the bot (and so the person) how to fix it.
   const m = r.text.match(/toolkit ([a-z0-9_]+)[^\n]{0,40}does not manage auth/i);
-  if (m) r.text += `\n\n[DanDroid: ${m[1]} needs the person's own ${m[1]} developer app. Tell them: Settings → Connected apps → ${m[1]} → "Set up sign-in", enter its keys there (never in chat), then connect again.]`;
+  if (m) r.text += `\n\n[DanDroid: ${m[1]} needs the person's own ${m[1]} developer app. Tell them: Apps and skills → ${m[1]} → "Set up sign-in", enter its keys there (never in chat), then connect again.]`;
   return r;
 }
 
@@ -268,7 +268,7 @@ async function renewSession() {
 /** Composio's "doesn't manage auth" error, in plain words with the fix. */
 export function explainAuthError(slug: string, message: string) {
   return /does not manage auth|auth_config_override|create an auth config/i.test(message)
-    ? `${slug} needs your own developer app: Settings → Connected apps → ${slug} → "Set up sign-in" and enter its keys.`
+    ? `${slug} needs your own developer app: Apps and skills → ${slug} → "Set up sign-in" and enter its keys.`
     : message;
 }
 

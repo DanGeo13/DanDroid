@@ -66,7 +66,7 @@ function findArray(data: any, keys: string[]): any[] {
 export async function discoverCalendars(strict = false): Promise<CalendarDiscovery> {
   const accounts = (await listConnections()).filter((a: any) => a.toolkit === "googlecalendar" && a.status === "ACTIVE");
   const out: CalendarDiscovery = { calendars: [], problems: [], checkedAt: new Date().toISOString() };
-  if (!accounts.length) out.problems.push({ accountId: "", accountAlias: "", error: "No Google Calendar account is connected. Connect one in Settings → Connected apps → Google Calendar." });
+  if (!accounts.length) out.problems.push({ accountId: "", accountAlias: "", error: "No Google Calendar account is connected. Connect one in Apps and skills → Google Calendar." });
   for (const a of accounts) {
     const alias = a.alias ?? a.id;
     try {
@@ -131,7 +131,7 @@ async function resolveTarget(target?: { accountId?: string; calendarId?: string;
   }
   if (!dest) {
     needCalendarChoice(known);
-    throw new Error("No destination calendar chosen. Pick one in Settings → Connected apps → Calendars (DanDroid never guesses the default calendar).");
+    throw new Error("No destination calendar chosen. Pick one in Apps and skills → Google Calendar (DanDroid never guesses the default calendar).");
   }
   return { accountId: dest.accountId, calendarId: dest.calendarId };
 }

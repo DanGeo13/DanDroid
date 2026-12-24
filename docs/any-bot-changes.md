@@ -16,7 +16,7 @@ What stays the same:
 - A bot still can't loosen its **own** approval setting.
 - Sending, paying, deleting, accounts, keys and spending still ask you first (those aren't "change DanDroid" tools).
 - The Improver keeps its own housekeeping tools.
-- Undo: Settings → Tools (bot changes), Settings → Skills (remove a skill), Settings → Phone → Versions (roll back).
+- Undo: Apps and skills → Tools (bot changes), Apps and skills (remove a skill), Settings → Phone → Versions (roll back).
 
 ## The Improver: testing new features
 

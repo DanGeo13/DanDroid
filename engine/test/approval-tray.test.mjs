@@ -10,9 +10,9 @@ test("approval tray: any bot's card on every screen, with Approve and Deny; hidd
   const chat = read("ui/src/chat.tsx");
   const css = read("ui/public/app.css");
   assert.match(main, /function ApprovalTray\(/);
-  assert.match(main, /view\.kind !== "foryou" && <ApprovalTray cards=\{cards\} bots=\{bots\} hideBotId=\{activeId\}/, "rendered for every view, except For you (which shows the cards itself) and the asking bot's chat");
+  assert.match(main, /view\.kind !== "tasks" && <ApprovalTray cards=\{cards\} bots=\{bots\} hideBotId=\{activeId\}/, "rendered for every view, except Tasks (which shows the cards itself) and the asking bot's chat");
   assert.match(main, /const activeId = showingChat\(view, mainId\.current\)/);
-  assert.match(read("ui/src/foryou.tsx"), /cards\.map\(\(card\) => [\s\S]*?<CardView card=\{card\}/, "For you shows every waiting card");
+  assert.match(read("ui/src/tasks.tsx"), /cards\.map\(\(card\) => [\s\S]*?<CardView card=\{card\}/, "Tasks shows every waiting card");
   assert.match(main, /needs your OK/);
   assert.match(chat, />\s*Approve\s*</);
   assert.match(chat, />\s*Deny\s*</);

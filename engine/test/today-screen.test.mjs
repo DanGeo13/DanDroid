@@ -47,11 +47,11 @@ test("Coming up and the plan links are still there, and the screen stays read-on
   assert.ok(!/method:\s*"(POST|PUT|DELETE)"/.test(today) && !/api\([^)]*body/.test(today));
 });
 
-test("Today is a searchable destination in For you with its original route", async () => {
+test("Today is a searchable destination in Yours with its original route", async () => {
   const { load } = await import("./_load.mjs");
   const nav = await load("test/_nav-entry.ts");
   const ctx = { flag: () => false, remote: true };
-  const item = nav.forYouItems(ctx).find((f) => f.id === "today");
+  const item = nav.directory(ctx).flatMap((g) => g.items).find((f) => f.id === "today");
   assert.deepEqual(item.route, { kind: "today" });
   assert.equal(nav.searchFeatures("Today", ctx)[0].id, item.id);
   assert.deepEqual(nav.parseLink("feature:today"), item.route);

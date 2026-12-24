@@ -87,6 +87,11 @@ test("Start hands the task to Main as the person's message; bots add and suggest
     assert.equal(msgs.find((x) => x.role === "user").source, "you");
     g = (await e.call("/api/todos")).data;
     assert.ok(g.important[0].startedAt, "marked started");
+    // The task shows how that work is really going, from its recorded steps.
+    g = await e.until(async () => { const v = (await e.call("/api/todos")).data; return v.important[0].work?.state === "ready" ? v : null; }, "the finished work is ready to check");
+    // The standing instructions reach the AI, not the chat.
+    assert.doesNotMatch(msgs.find((x) => x.role === "user").text, /tick it off/);
+    assert.match(JSON.stringify(model.seen), /tick it off/);
 
     // Said plainly, adding a task is a quick answer: plain code through the same task_add tool, no AI call.
     const calls = model.seen.length;

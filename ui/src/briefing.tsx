@@ -110,7 +110,7 @@ function BriefSettings({ onDone }: { onDone: () => void }) {
             <option value="off">Never</option>
           </select>
         </label>
-        <p class="help">Calendar destination: Settings → Connected apps → Calendars.</p>
+        <p class="help">Calendar destination: Apps and skills → Google Calendar.</p>
       </Section>
       <Section title="School terms (CMW)">
         <p class="help">Enter the school's confirmed dates (CMW's can differ from NSW public schools). Tick "confirmed" once checked against the official calendar.</p>
@@ -511,9 +511,9 @@ function BriefAttention({ attention, openReply, openRoutines }: {
 type ProgressItem = { title: string; detail: string; at?: string };
 
 /** What is waiting on your OK and what DanDroid is working on (Morning Brief settings; today's brief only). */
-function BriefProgress({ progress: p, openForYou, openJobs, openImprovements }: {
+function BriefProgress({ progress: p, openTasks, openJobs, openImprovements }: {
   progress: { waiting: ProgressItem[]; working: ProgressItem[]; waitingCount: number; workingCount: number; cards: boolean; improvements: boolean };
-  openForYou: () => void;
+  openTasks: () => void;
   openJobs: () => void;
   openImprovements: () => void;
 }) {
@@ -531,7 +531,7 @@ function BriefProgress({ progress: p, openForYou, openJobs, openImprovements }: 
     {p.waitingCount > 0 && <Section title="Waiting on your OK">
       {rows(p.waiting, p.waitingCount)}
       <div class="brief-go">
-        {p.cards && <button class="btn secondary" onClick={openForYou}>Answer in For you</button>}
+        {p.cards && <button class="btn secondary" onClick={openTasks}>Answer in Tasks</button>}
         {p.improvements && <button class="btn secondary" onClick={openImprovements}>Review improvements</button>}
       </div>
     </Section>}
@@ -542,13 +542,13 @@ function BriefProgress({ progress: p, openForYou, openJobs, openImprovements }: 
   </>;
 }
 
-export function Briefing({ initialId, audioId, onBack, openReply, openRoutines, openForYou, openJobs, openImprovements, openGoals }: {
+export function Briefing({ initialId, audioId, onBack, openReply, openRoutines, openTasks, openJobs, openImprovements, openGoals }: {
   initialId?: string;
   audioId?: string;
   onBack: () => void;
   openReply: (id: string) => void;
   openRoutines: () => void;
-  openForYou: () => void;
+  openTasks: () => void;
   openJobs: () => void;
   openImprovements: () => void;
   openGoals: () => void;
@@ -609,7 +609,7 @@ export function Briefing({ initialId, audioId, onBack, openReply, openRoutines, 
       </div>
       <div class="page">
         {mode === "view" && audioId ? <AudioCard focusId={audioId} /> : null}
-        {mode === "view" && b?.progress ? <BriefProgress progress={b.progress} openForYou={openForYou} openJobs={openJobs} openImprovements={openImprovements} /> : null}
+        {mode === "view" && b?.progress ? <BriefProgress progress={b.progress} openTasks={openTasks} openJobs={openJobs} openImprovements={openImprovements} /> : null}
         {mode === "view" && b?.goals ? <Section title="Your goals this week">
           {b.goals.map((g: ProgressItem) => <div class="toggle" key={g.title}><div style={{ minWidth: 0, overflowWrap: "anywhere" }}><strong>{g.title}</strong><div class="help">{g.detail}</div></div></div>)}
           <div class="brief-go"><button class="btn secondary" onClick={openGoals}>See your goals</button></div>

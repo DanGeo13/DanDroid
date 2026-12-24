@@ -5,7 +5,7 @@ import { ScreenHeader } from "./nav/header.tsx";
 import { useFlag } from "./flags.ts";
 
 /**
- * Yours → Settings → Advanced → Indexers: your Torznab indexers (address + API key, kept encrypted on the phone), and Prowlarr's
+ * Settings → Indexers: your Torznab indexers (address + API key, kept encrypted on the phone), and Prowlarr's
  * indexers (Prowlarr inside DanDroid, an experiment, or a Prowlarr on another device). API keys are typed
  * once and never shown again. Nothing is searched or downloaded here: Test only asks a feed what it offers.
  */

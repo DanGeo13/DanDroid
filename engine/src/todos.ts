@@ -11,6 +11,7 @@
  */
 import { collection } from "./store.ts";
 import { emit } from "./events.ts";
+import { taskForRequest } from "./activity.ts";
 import { clip, id as newId } from "./util.ts";
 
 export interface Todo {
@@ -29,7 +30,18 @@ export interface Todo {
   /** A suggestion the person kept (tapped Start or Add). */
   acceptedAt?: string;
   startedAt?: string;
+  /** The chat message Start sent, so the list can show how that work is really going. */
+  requestId?: string;
   doneAt?: string;
+}
+
+/** How a started task is going, read from the recorded activity (activity.ts), never guessed. */
+export interface TodoWork {
+  /** "started": handed over, with nothing recorded about it (still in the queue, or too long ago). */
+  state: "started" | "working" | "needs-you" | "ready" | "stopped";
+  /** The latest steps, oldest first. */
+  steps: { text: string; done: boolean }[];
+  earlier: number;
 }
 
 const MAX = 500;
@@ -118,10 +130,30 @@ export function startTodo(id: string, at = new Date()): Todo {
   return getTodo(id)!;
 }
 
+export function linkRequest(id: string, requestId: string) {
+  store.update((l) => {
+    const t = l.find((x) => x.id === id);
+    if (t) t.requestId = requestId;
+  });
+}
+
+const SHOWN_STEPS = 4;
+export function workOn(t: Todo): TodoWork | undefined {
+  if (!t.startedAt) return undefined;
+  const task = t.requestId ? taskForRequest(t.requestId) : undefined;
+  if (!task) return { state: "started", steps: [], earlier: 0 };
+  const waiting = task.steps.some((s) => s.status === "approval" || s.status === "input");
+  const state = task.status === "completed" ? "ready" : waiting ? "needs-you" : ["failed", "cancelled", "blocked"].includes(task.status) ? "stopped" : "working";
+  const steps = task.steps.slice(-SHOWN_STEPS).map((s) => ({ text: s.summary, done: s.status === "completed" }));
+  return { state, steps, earlier: task.steps.length - steps.length };
+}
+
 /** What Main is asked when the person taps Start. It's their own request, so approvals work as usual. */
 export function startMessage(t: Todo): string {
-  return [`Help me with this task: "${t.title}".`, t.note ? `Details: ${t.note}` : "", t.why ? `Why it came up: ${t.why}` : "", t.due ? `It's due ${new Date(t.due).toLocaleString()}.` : "", "Do what you can with your tools, ask me for anything you need, and tell me when it's done so I can tick it off."].filter(Boolean).join("\n");
+  return [`Help me with this task: "${t.title}".`, t.note ? `Details: ${t.note}` : "", t.why ? `Why it came up: ${t.why}` : "", t.due ? `It's due ${new Date(t.due).toLocaleString()}.` : ""].filter(Boolean).join("\n");
 }
+/** Sent with it for the AI, not shown in the chat. */
+export const START_NOTE = "Do what you can with your tools, ask me for anything you need, and tell me when it's done so I can tick it off.";
 
 const pending = (t: Todo) => t.source === "suggested" && !t.acceptedAt;
 
@@ -147,13 +179,13 @@ export interface Suggestion {
 }
 
 export interface TodoView {
-  important: Todo[];
+  important: (Todo & { work?: TodoWork })[];
   /** Important tasks moved to "Can wait" because they're older. */
   olderImportant: number;
   suggested: Suggestion[];
-  canWait: Todo[];
+  canWait: (Todo & { work?: TodoWork })[];
   doneToday: Todo[];
-  /** For the For you badge: important tasks plus bot suggestions (reply suggestions are already counted by Reply Desk). */
+  /** For the Tasks badge: important tasks plus bot suggestions (reply suggestions are already counted by Reply Desk). */
   needsYou: number;
 }
 
@@ -172,11 +204,12 @@ export function groups(replies: { id: string; sender: string; text: string; subj
     ...replies.slice(0, 5).map((r) => ({ id: `reply:${r.id}`, title: `Reply to ${r.sender}${r.subject ? `: ${clip(r.subject, 60)}` : ""}`, why: clip(r.reason || r.text, 160), kind: "reply" as const, replyId: r.id })),
   ];
   const doneToday = store.get().filter((t) => t.status === "done" && t.doneAt && new Date(t.doneAt).toDateString() === at.toDateString());
+  const withWork = (t: Todo) => ({ ...t, ...(t.startedAt ? { work: workOn(t) } : {}) });
   return {
-    important: important.sort(byWhen),
+    important: important.sort(byWhen).map(withWork),
     olderImportant,
     suggested,
-    canWait: mine.filter((t) => !important.includes(t)).sort(byWhen),
+    canWait: mine.filter((t) => !important.includes(t)).sort(byWhen).map(withWork),
     doneToday,
     needsYou: important.length + suggested.filter((x) => x.kind === "task").length,
   };

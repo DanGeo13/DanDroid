@@ -95,13 +95,12 @@ function JobCard({ j, nowMs, focus, openImprove, onDone }: { j: any; nowMs: numb
         {j.stale ? <span class="pill warn">Not up to date</span> : null}
       </div>
       <h3>{j.name}</h3>
-      <div class="job-meta">
+      <div class="job-meta">Last update {at(j.lastUpdate)}</div>
+      <details class="job-meta">
+        <summary>Technical details</summary>
         ID {j.id} · recorded status: {j.recordedStatus}
-        {j.stage ? ` · stage: ${j.stage}` : ""}
-      </div>
-      <div class="job-meta">
-        Last update {at(j.lastUpdate)} · last checked {at(j.lastChecked)}
-      </div>
+        {j.stage ? ` · stage: ${j.stage}` : ""} · last checked {at(j.lastChecked)}
+      </details>
       {j.group === "in_progress" && j.startedAt ? (
         <>
           <div class="job-bar" role="progressbar" aria-label="Working, progress unknown" />
@@ -217,7 +216,7 @@ function OngoingRow({ o, nowMs, reload }: { o: OngoingJob; nowMs: number; reload
           {o.steps.map((x, i) => <li key={i} class={x.done ? "done" : ""}><span role="img" aria-label={x.done ? "Done:" : "To do:"}>{x.done ? "✓" : "○"}</span>{x.text}</li>)}
         </ul>
       </>}
-      {o.needsYou ? <p>{o.bot} is waiting for your answer. It's under Needs your OK on For you.</p> : o.now ? <p>Now: {o.now}</p> : null}
+      {o.needsYou ? <p>{o.bot} is waiting for your answer. It's under Needs your OK in Tasks.</p> : o.now ? <p>Now: {o.now}</p> : null}
       {o.note && <p>Last update: {o.note}</p>}
       {o.nextCheckAt && <p><b>Next check:</b> {at(o.nextCheckAt)}</p>}
       {o.held && <p class="help">{o.held}</p>}

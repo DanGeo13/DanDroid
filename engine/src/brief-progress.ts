@@ -21,7 +21,7 @@ export interface BriefProgress {
   /** How many there are in all; the lists hold the first few. */
   waitingCount: number;
   workingCount: number;
-  /** Which buttons lead to an answer: cards on For you, ideas on Improvements. Calendar events are answered in the brief. */
+  /** Which buttons lead to an answer: cards on Tasks, ideas on Improvements. Calendar events are answered in the brief. */
   cards: boolean;
   improvements: boolean;
 }

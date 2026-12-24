@@ -140,7 +140,7 @@ function add(o: Omit<Offer, "id" | "at">): Offer {
   return offer;
 }
 
-/** A bot offers steps: the card shows in its chat and in For you. Nothing runs. */
+/** A bot offers steps: the card shows in its chat and in Tasks. Nothing runs. */
 export function createOffer(botId: string, raw: Asked, source = "your chat"): Offer {
   const o = add({ botId, ...readOffer(raw), checked: (raw.checked ?? []).slice(0, 5).map((c) => one(c, 160)).filter(Boolean), source });
   const m = addMessage(botId, { role: "note", text: `Offered steps: ${o.title}`, status: "done", offer: { id: o.id } });
@@ -186,7 +186,7 @@ export async function approveStep(oid: string, sid: string, seen: { rev?: unknow
   if (seen.rev !== step.rev) throw new Error("This step changed since you opened it. Read it again, then tap.");
   if (step.input.do === "calendar" && !step.calendar) {
     const dest = calendar.getDestination();
-    if (!dest) throw new Error("Choose which calendar to use first, in Settings → Connected apps.");
+    if (!dest) throw new Error("Choose which calendar to use first, in Apps and skills.");
     // Chosen since the card was made: he sees which one before anything is added.
     put(oid, sid, { rev: step.rev + 1, calendar: { accountId: dest.accountId, calendarId: dest.calendarId, name: dest.name } });
     throw new Error(`It will go in ${dest.name}. If that's right, tap again.`);
@@ -263,7 +263,7 @@ function viewStep(offer: Offer, s: OfferStep) {
   }
   if (i.do === "calendar") return {
     ...base, title: `Add “${i.title}” to your calendar`,
-    does: [`${span(i.start, i.minutes)}.`, s.calendar ? `Calendar: ${s.calendar.name}.` : "Choose which calendar first, in Settings → Connected apps.", i.location ? `Place: ${i.location}.` : "", i.notes ? `Notes: ${i.notes}` : ""].filter(Boolean).join("\n"),
+    does: [`${span(i.start, i.minutes)}.`, s.calendar ? `Calendar: ${s.calendar.name}.` : "Choose which calendar first, in Apps and skills.", i.location ? `Place: ${i.location}.` : "", i.notes ? `Notes: ${i.notes}` : ""].filter(Boolean).join("\n"),
     button: "Add event",
   };
   if (i.do === "todo") return {
