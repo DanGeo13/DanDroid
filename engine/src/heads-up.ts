@@ -6,7 +6,7 @@ import { detailFor } from "./remembered.ts";
 import { clip } from "./util.ts";
 
 /**
- * Heads-up cards on For you: what's worth knowing now, most urgent first. Each card says what, why and where it
+ * Heads-up cards on Tasks: what's worth knowing now, most urgent first. Each card says what, why and where it
  * came from, and has one button. Plain code only, no AI. Cards only show and open things: they never act, and they
  * never make the phone buzz (notify.ts decides that, as before). They are made from the saved notifications each
  * time, so a card goes away once you've dealt with it, it's too late to matter, or it has fixed itself.

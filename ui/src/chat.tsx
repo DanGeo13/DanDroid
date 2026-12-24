@@ -9,7 +9,15 @@ import { Markdown } from "./markdown.tsx";
 import { ResponseActions, toast } from "./actions.tsx";
 import { ReplyCard } from "./reply.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { IconBack, IconCamera, IconClip, IconDown, IconMic, IconMore, IconSend, IconStop, IconX, BotPicto } from "./icons.tsx";
+import { IconArrow, IconBack, IconDown, IconMic, IconMicOff, IconMore, IconPlus, IconSend, IconStop, IconVoice, IconX, BotPicto } from "./icons.tsx";
+import type { VoiceControl } from "./call.tsx";
+import { DayCard } from "./day-card.tsx";
+import { lazyScreen } from "./lazy.tsx";
+import { TabHeader, type TabLinks } from "./nav/header.tsx";
+import type { Route } from "./nav/registry.ts";
+const AddSheet = lazyScreen(() => import("./add-sheet.tsx").then((m) => m.AddSheet), true);
+const CallScreen = lazyScreen(() => import("./call.tsx").then((m) => m.CallScreen), true);
+const DictationBar = lazyScreen(() => import("./dictation-bar.tsx").then((m) => m.DictationBar), true);
 import { fileIcon, fileSize, uploadFile, type Attachment } from "./files.ts";
 
 /** Bot picture: emoji on its colour. `size` in rem so it follows the text-size setting. */
@@ -210,17 +218,59 @@ function FileChip({ a }: { a: Attachment }) {
   );
 }
 
-export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit, refresh, busy, voiceOk, remote, initial, openSettings, onCall, openBot, onNewChat }: {
-  bot: Bot; messages: Msg[]; tasks?: Task[]; cards: Card[]; busy: boolean; onChats?: () => void; onBack: () => void; onEdit: () => void; refresh: () => void; voiceOk: boolean;
+/** What it's really doing right now, in the engine's own words. */
+const doing = (task?: Task) => [...(task?.steps ?? [])].reverse().find((s) => !DONE.includes(s.status))?.summary ?? "Thinking it through";
+
+/** DanDroid itself, at the top of Main's chat: the glowing orb, moving only while it works, and one line about what it's doing. */
+const Presence = ({ words, busy, open }: { words: string; busy: boolean; open: () => void }) => (
+  <button class="presence" onClick={open} aria-label={`${words}. Edit this bot`}>
+    <span class={`orb ${busy ? "thinking" : "still"}`} aria-hidden="true" />
+    <span class="presence-words">{words}</span>
+  </button>
+);
+
+/** The bots Main has spun off, just above the message box: what each is doing, one tap to look in. */
+const HelperStrip = ({ helpers, go }: { helpers: Bot[]; go: (r: Route) => void }) => (
+  <div class="helpers" role="group" aria-label="Helpers at work">
+    {helpers.map((b) => (
+      <button key={b.id} onClick={() => go({ kind: "chat", botId: b.id })}>
+        <Avatar bot={b} size={2.2} live={b.busy} />
+        <span><strong>{b.name}</strong><small>{b.busy ? b.helper!.job : `Waiting · ${b.helper!.job}`}</small></span>
+        <IconArrow />
+      </button>
+    ))}
+  </div>
+);
+
+const closeOnLeave = (e: preact.JSX.TargetedFocusEvent<HTMLDetailsElement>) => {
+  if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false;
+};
+const closeOnEscape = (e: preact.JSX.TargetedKeyboardEvent<HTMLDetailsElement>) => {
+  if (e.key !== "Escape") return;
+  e.currentTarget.open = false;
+  e.currentTarget.querySelector("summary")?.focus();
+};
+
+export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh, busy, voiceOk, remote, initial, openSettings, onCall, openBot, onNewChat, tabs, go, helpers, talking = false, endTalk }: {
+  bot: Bot; messages: Msg[]; tasks?: Task[]; cards: Card[]; busy: boolean; onBack: () => void; onEdit: () => void; refresh: () => void; voiceOk: boolean;
   remote: boolean; initial?: { text?: string; attachments?: Attachment[] }; openSettings?: (tab: string) => void; onCall?: () => void; openBot?: (botId: string, text: string) => void;
   /** Main only: start a fresh chat (the current one goes into Earlier chats). */
   onNewChat?: () => void;
+  /** Main's chat is the Chat tab: it gets the tab header and the day card. */
+  tabs?: TabLinks; go: (r: Route) => void;
+  /** Short-lived bots Main started: shown in its chat while they work. */
+  helpers?: Bot[];
+  /** A spoken conversation is going on in this chat (call.tsx). */
+  talking?: boolean; endTalk?: () => void;
 }) {
   const [text, setText] = useState(initial?.text ?? "");
   const [pending, setPending] = useState<Attachment[]>(initial?.attachments ?? []);
   const [uploading, setUploading] = useState(0);
   const picker = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
+  const photos = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState(false);
+  const [voice, setVoice] = useState<VoiceControl | null>(null);
   useEffect(() => {
     if (initial?.attachments?.length) setPending(initial.attachments);
     if (initial?.text) setText(initial.text);
@@ -270,33 +320,46 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
       toast(`⚠️ ${(e as Error).message}`);
     }
   };
+  /** Puts words in the message box, ready to read, fix and send. */
+  const fill = (next: string) => {
+    setText(next);
+    setTimeout(() => {
+      const el = box.current;
+      if (!el) return;
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+      el.focus();
+      el.setSelectionRange(next.length, next.length);
+    });
+  };
+  /** What happens to the words when dictation ends: Done keeps them to read, Send sends them, Cancel drops them. */
+  const after = useRef<{ then: "keep" | "send" | "drop" }>({ then: "keep" });
   const talk = async () => {
+    const mine = (after.current = { then: "keep" as "keep" | "send" | "drop" });
     setListening(true);
     try {
-      const said = (await dictate()).trim();
-      if (said) {
-        // Into the message box, after what's already there: read it, fix it, then send.
-        const next = [text.trimEnd(), said].filter(Boolean).join(" ");
-        setText(next);
-        setSpoken(next);
-        setTimeout(() => {
-          const el = box.current;
-          if (!el) return;
-          el.style.height = "auto";
-          el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-          el.focus();
-          el.setSelectionRange(next.length, next.length);
-        });
-      }
+      const said = (await dictate(() => mine.then === "drop")).trim();
+      if (!said || mine.then === "drop") return;
+      const next = [text.trimEnd(), said].filter(Boolean).join(" ");
+      if (mine.then === "send") return void send(next, next);
+      fill(next);
+      setSpoken(next);
     } catch (e) {
-      alert(`🎤 ${(e as Error).message}`);
+      if (mine.then !== "drop") alert(`🎤 ${(e as Error).message}`);
     } finally {
-      setListening(false);
+      if (after.current === mine) setListening(false); // a cancelled one can finish after you've started again
     }
+  };
+  const stopTalking = (then: "keep" | "send" | "drop") => {
+    after.current.then = then;
+    finishDictation();
+    if (then === "drop") setListening(false);
   };
   const [sending, setSending] = useState(false);
   // Keeps the newest reply and the live activity in view unless the person has scrolled up to read (follow.ts).
   const { scroller, content, away, toEnd } = useFollow(bot.id, messages[0]?.id);
+  // Talking: the words arrive as messages, so show the newest.
+  useEffect(() => void (talking && toEnd(false)), [talking]);
   useEffect(() => {
     void api(`bots/${bot.id}/read`, { body: {} }).catch(() => {});
   }, [bot.id, messages.length]);
@@ -307,16 +370,20 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
     if (document.activeElement?.matches(".composer textarea") && (e.target as Element).closest("button, summary")) e.preventDefault();
   };
 
-  const send = async () => {
-    const t = text.trim();
+  const send = async (words = text, said = spoken) => {
+    const t = words.trim();
     if (!t && !pending.length) return;
+    // In a conversation, typed words are part of it: the answer is spoken.
+    if (voice?.active && t && !pending.length) {
+      setText("");
+      return voice.send(t);
+    }
     setSending(true);
     setText("");
     // Sending means "show me the answer": jump to the end and follow it, holding a long reply at its start.
     toEnd(false, true);
     const files = pending;
     setPending([]);
-    const said = spoken;
     setSpoken(null);
     try {
       // A spoken message without files gets a spoken answer, as before.
@@ -345,49 +412,53 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
   const spans = tasks.filter((t) => t.steps.length).map((t) => [t.at, t.endedAt ?? "\uffff"] as const);
   const covered = (at: string) => spans.some(([a, b]) => at >= a && at <= b);
   let lastDay = "";
+  const callable = Boolean(!talking && (canCall || (tabs && !remote)) && onCall);
+  const options = (
+    <details class="chat-actions" onFocusOut={closeOnLeave} onKeyDown={closeOnEscape}>
+      <summary aria-label="Chat options"><IconMore /></summary>
+      <div onClick={(e) => { e.currentTarget.closest("details")!.open = false; }}>
+        {onNewChat && <button disabled={busy} onClick={onNewChat}>New chat</button>}
+        <button onClick={onEdit}>Edit bot</button>
+        {bot.model ? <p class="help">{bot.providerId ?? "Default AI"} · {bot.model}</p> : null}
+      </div>
+    </details>
+  );
+  // The day card goes where today starts: before today's first message, or at the end when there's none yet.
+  const firstToday = messages.find((m) => new Date(m.at).toDateString() === new Date().toDateString())?.id;
+  const dayCard = tabs ? <DayCard go={go} key="day-card" /> : null;
   return (
     <>
-      <div class="topbar chat-top">
-        {onChats ? (
-          <button class="top-action chats-button" onClick={onChats}>Chats</button>
-        ) : (
+      {tabs ? (
+        <TabHeader title={bot.name} middle={<Presence words={cards.length ? "Needs your OK" : busy ? doing(live).split(" · ")[0] : bot.name} busy={busy} open={onEdit} />} {...tabs} />
+      ) : (
+        <div class="topbar chat-top">
           <button class="icon-btn" onClick={onBack} aria-label="Back">
             <IconBack />
           </button>
-        )}
-        <Avatar bot={bot} size={2.3} live={busy} />
-        <h1 style={{ display: "block" }}>
-          {bot.name}
-          <span class="sub">{busy ? "working…" : bot.model ? `${bot.providerId ?? "default AI"} · ${bot.model}` : bot.persona ? aboutBot(bot.persona, 60) : "bot"}</span>
-        </h1>
-        {busy ? (
-          <button class="icon-btn" aria-label={beside.size ? "Stop everything" : "Stop"} title={beside.size ? "Stop everything" : "Stop"} onClick={() => api(`bots/${bot.id}/stop`, { body: {} })}>
-            <IconStop />
-          </button>
-        ) : null}
-        {(canCall || (onChats && !remote)) && onCall ? (
-          <button class="top-action" onClick={onCall} title={`Call ${bot.name}`}>
-            <IconMic /> Speak
-          </button>
-        ) : null}
-        <details class="chat-actions" onFocusOut={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false;
-        }} onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.currentTarget.open = false;
-            e.currentTarget.querySelector("summary")?.focus();
-          }
-        }}>
-          <summary aria-label="Chat options"><IconMore /></summary>
-          <div onClick={(e) => { e.currentTarget.closest("details")!.open = false; }}>
-            {onNewChat && <button disabled={busy} onClick={onNewChat}>New chat</button>}
-            <button onClick={onEdit}>Edit bot</button>
-          </div>
-        </details>
-      </div>
+          <Avatar bot={bot} size={2.3} live={busy} />
+          <h1>
+            <span>
+              {bot.name}
+              <span class="sub">{busy ? doing(live) : bot.persona ? aboutBot(bot.persona, 60) : "Bot"}</span>
+            </span>
+          </h1>
+          {options}
+        </div>
+      )}
       <div class="messages" ref={scroller} onMouseDown={keepTyping}>
         <div class="msg-list" ref={content}>
-        {messages.length === 0 ? (
+        {messages.length === 0 && dayCard ? (
+          <>
+            {dayCard}
+            <div class="chips">
+              {SUGGESTIONS.map((q) => (
+                <button class="chip" onClick={() => send2(q)}>
+                  {q}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : messages.length === 0 ? (
           <div class="empty">
             <div class="big avatar" style={{ width: "5rem", height: "5rem", margin: "0 auto" }}>
               <BotPicto name={bot.name} />
@@ -406,7 +477,8 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
         ) : null}
         {messages.map((m) => {
           const d = dayLabel(m.at);
-          const sep = d !== lastDay ? <div class="day">{d}</div> : null;
+          const line = d !== lastDay ? <div class="day">{d}</div> : null;
+          const sep = m.id === firstToday ? [line, dayCard] : line;
           lastDay = d;
           // Tool work inside a request with live activity is shown there (with its source), not twice.
           if (m.role === "tool") return covered(m.at) ? sep : [sep, <ToolLine m={m} key={m.id} />];
@@ -463,6 +535,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
             </div>,
           ];
         })}
+        {messages.length && !firstToday ? dayCard : null}
         {busy && !(messages[messages.length - 1]?.status === "streaming" && messages[messages.length - 1]?.text) ? (
           live?.steps.length ? (
             <>
@@ -489,6 +562,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
           </button>
         ) : null}
       </div>
+      {helpers?.length ? <HelperStrip helpers={helpers} go={go} /> : null}
       {matches.length ? (
         <div class="slash">
           {matches.map((s) => (
@@ -500,7 +574,7 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
         </div>
       ) : slash !== null && !usable.length ? (
         <div class="slash">
-          <div class="slash-item muted">No skills yet. Add some in Yours → Settings → Advanced → Skills.</div>
+          <div class="slash-item muted">No skills yet. Tap + and choose Skills to add some.</div>
         </div>
       ) : null}
       {pending.length || uploading ? (
@@ -524,8 +598,13 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
           <button class="btn secondary small" onClick={() => void answerRemember(false)}>No</button>
         </div>
       ) : null}
+      {talking ? <CallScreen botId={bot.id} onEnd={() => endTalk?.()} control={setVoice} /> : null}
+      {adding ? (
+        <AddSheet skills={usable} onClose={() => setAdding(false)} onCamera={() => camera.current?.click()} onPhotos={() => photos.current?.click()} onFiles={() => picker.current?.click()}
+          insert={fill} openHub={() => go({ kind: "hub" })} onNewChat={busy ? undefined : onNewChat} />
+      ) : null}
       <div
-        class="composer"
+        class={`composer ${listening ? "is-dictating" : text.length > 18 ? "roomy" : ""}`}
         onMouseDown={keepTyping}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -534,12 +613,17 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
         }}
       >
         <input ref={picker} type="file" multiple hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
+        <input ref={photos} type="file" accept="image/*" multiple hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
         <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
+        {listening ? <DictationBar onCancel={() => stopTalking("drop")} onDone={() => stopTalking("keep")} onSend={() => stopTalking("send")} /> : null}
+        <button class="send mic" aria-label="Add photos, files, apps or skills" onClick={() => setAdding(true)}>
+          <IconPlus />
+        </button>
         <textarea
           ref={box}
           rows={1}
           value={text}
-          placeholder={listening ? "Listening… tap the mic when you're done" : `Message ${bot.name} · / for skills`}
+          placeholder={`Message ${bot.name}`}
           onPaste={(e) => {
             const f = e.clipboardData?.files;
             if (f?.length) {
@@ -561,20 +645,34 @@ export function Chat({ bot, messages, tasks = [], cards, onChats, onBack, onEdit
             }
           }}
         />
-        <button class="send mic" aria-label="Add files" title="Add files (any type)" onClick={() => picker.current?.click()}>
-          <IconClip />
-        </button>
-        <button class="send mic" aria-label="Take a photo" title="Take a photo" onClick={() => camera.current?.click()}>
-          <IconCamera />
-        </button>
-        {voiceOk ? (
-          <button class={`send mic ${listening ? "on" : ""}`} aria-label={listening ? "Done talking" : "Dictate"} title={listening ? "Done talking" : "Dictate"} onClick={() => (listening ? finishDictation() : void talk())}>
+        {talking && voice ? (
+          <button class={`send mic ${voice.muted ? "muted" : ""}`} aria-label={voice.muted ? "Unmute" : "Mute"} aria-pressed={voice.muted} onClick={voice.mute}>
+            {voice.muted ? <IconMicOff /> : <IconMic />}
+          </button>
+        ) : voiceOk && !talking ? (
+          <button class="send mic" aria-label="Dictate" onClick={() => void talk()}>
             <IconMic />
           </button>
         ) : null}
-        <button class="send" aria-label="Send" disabled={sending || uploading > 0 || (!text.trim() && !pending.length)} onClick={send}>
-          <IconSend />
-        </button>
+        {/* One round button: Send when there's something to send, End while you're talking, Stop while it works, otherwise Speak. */}
+        {text.trim() || pending.length || uploading || !(busy || callable || talking) ? (
+          <button class="send" aria-label="Send" disabled={sending || uploading > 0 || (!text.trim() && !pending.length)} onClick={() => void send()}>
+            <IconSend />
+          </button>
+        ) : talking ? (
+          <button class="send" aria-label="End the conversation" onClick={() => (voice ? voice.close() : endTalk?.())}>
+            <IconX />
+          </button>
+        ) : busy ? (
+          <button class="send" aria-label={beside.size ? "Stop everything" : "Stop"} onClick={() => api(`bots/${bot.id}/stop`, { body: {} })}>
+            <IconStop />
+          </button>
+        ) : (
+          <button class="send speak" aria-label="Speak" onClick={onCall}>
+            <span class="orb" aria-hidden="true" />
+            <IconVoice />
+          </button>
+        )}
       </div>
     </>
   );

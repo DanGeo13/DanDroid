@@ -290,7 +290,7 @@ function WorkEvents({ rules, hasWork, onSaved }: { rules?: WorkRules; hasWork: b
       <p class="help">Work events with no address (or just a room, like "Room 4") are planned at your Work place. Off-site addresses are kept.</p>
       {!hasWork ? <p class="help">Tick "This is work" on one of your saved places first.</p> : null}
       <h3 class="sub">Work calendars</h3>
-      {cals === null ? <p class="muted">Loading calendars…</p> : !cals.length ? <p class="muted">No calendars found. Connect Google Calendar in Settings → Connected apps.</p> : null}
+      {cals === null ? <p class="muted">Loading calendars…</p> : !cals.length ? <p class="muted">No calendars found. Connect Google Calendar in Apps and skills.</p> : null}
       {cals?.map((c) => (
         <label class="toggle" key={`${c.accountId}:${c.calendarId}`}>
           <span>

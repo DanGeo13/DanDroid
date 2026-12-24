@@ -31,7 +31,7 @@ export interface Bot {
   /** Conversations with the other program (e.g. ChatGPT taking over from Claude), by subscription id. */
   cliSessions?: Record<string, string>;
   alwaysAllow: string[];
-  /** Single tools switched off for this bot (bot editor / Settings → Tools). */
+  /** Single tools switched off for this bot (bot editor / Apps and skills → Tools). */
   disabledTools?: string[];
   /** The last access-rules update this bot was told about (see access-updates.ts). */
   accessSeen?: string;

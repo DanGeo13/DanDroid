@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api.ts";
-import { IconArchive, IconBack, IconDoc, IconLink, IconSearch } from "./icons.tsx";
+import { IconMore, IconArchive, IconBack, IconDoc, IconLink, IconSearch } from "./icons.tsx";
 import { copyText, toast } from "./actions.tsx";
 
 /**
@@ -95,28 +95,30 @@ export function Resources({ onBack }: { onBack: () => void }) {
                   {new Date(r.addedAt).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}
                 </div>
               </button>
-              <div class="res-acts">
+              <details class="chat-actions res-acts" onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false; }}>
+                <summary aria-label={`Options for ${r.title}`}><IconMore /></summary>
+                <div onClick={(e) => { e.currentTarget.closest("details")!.open = false; }}>
                 {r.url ? (
-                  <button class="btn secondary small" onClick={() => void copyText(r.url).then(() => toast("Link copied"))} aria-label="Copy link">
-                    Copy
+                  <button onClick={() => void copyText(r.url).then(() => toast("Link copied"))}>
+                    Copy link
                   </button>
                 ) : null}
                 <button
-                  class="btn secondary small"
-                  onClick={() => {
+                                    onClick={() => {
                     const k = prompt("Keywords (comma separated)", r.keywords.join(", "));
                     if (k != null) void api(`resources/${r.id}/tag`, { body: { keywords: k.split(",").map((x) => x.trim()).filter(Boolean), replace: true } }).then(load);
                   }}
                 >
-                  Tag
+                  Change keywords
                 </button>
-                <button class="btn secondary small" onClick={() => void api(`resources/${r.id}/archive`, { body: { archived: !r.archived } }).then(load)}>
+                <button onClick={() => void api(`resources/${r.id}/archive`, { body: { archived: !r.archived } }).then(load)}>
                   {r.archived ? "Unarchive" : "Archive"}
                 </button>
-                <button class="btn secondary small" onClick={() => void del([r.id])} aria-label={`Delete ${r.title}`}>
+                <button onClick={() => void del([r.id])} aria-label={`Delete ${r.title}`}>
                   Delete
                 </button>
-              </div>
+                </div>
+              </details>
             </div>
           ))
         )}

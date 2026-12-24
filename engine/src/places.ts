@@ -301,7 +301,7 @@ export async function expectedDay(day: "today" | "tomorrow", at = new Date()): P
     if (!getSecret("composio")) result.connect = true;
     result.problem = "Google Calendar isn't connected, so DanDroid can't see your plans.";
   }
-  if (!calendars.length && !result.problem) result.problem = "No calendar chosen. Connect Google Calendar in Settings → Connected apps.";
+  if (!calendars.length && !result.problem) result.problem = "No calendar chosen. Connect Google Calendar in Apps and skills.";
   const choices = store.get().venueChoices;
   for (const cal of calendars) {
     try {

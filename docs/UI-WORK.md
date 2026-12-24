@@ -9,5 +9,5 @@ Read before changing any screen. The look is in [DESIGN.md](../DESIGN.md) and th
 - The Impeccable detector hook is on (`.claude/settings.json`, `.impeccable/config.json`). It checks UI files after
   each edit. Fix what it finds; don't silence it without a reason you can name.
 - Every screen goes in the registry (`ui/src/nav/registry.ts`). Use the shared pieces in `ui/src/nav/`
-  (`ScreenHeader`, `PrimaryNav`, `MoreScreen`) and `SignRow` instead of drawing new ones.
+  (`TabHeader`, `ScreenHeader`, `PrimaryNav`, `MoreScreen`) and `SignRow` instead of drawing new ones.
 - Run `node --test engine/test/navigation.test.mjs` after any navigation change, and the full suite before a PR.

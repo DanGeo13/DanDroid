@@ -5,17 +5,23 @@ import { EarsSetup, getEars, offerBetter, type Ears } from "./ears.tsx";
 
 type Phase = "connecting" | "listening" | "thinking" | "speaking" | "on-hold" | "ended";
 
+/** What the message box does during a conversation: mute, close, and typing instead of talking. */
+export interface VoiceControl { muted: boolean; active: boolean; mute: () => void; close: () => void; send: (text: string) => void }
+
 /**
  * Voice mode: one moving shape and three buttons. You talk, it answers, you talk over it whenever you like.
  * The engine runs the conversation (it keeps going with the screen off); this only shows it.
+ * With `control` it's part of a chat: only the shape is drawn here, the words arrive as normal messages, and the
+ * message box has the buttons. On its own screen (a bot is calling) it draws everything.
  */
-export function CallScreen({ callId, botId, onEnd }: { callId?: string; botId?: string; onEnd: () => void }) {
+export function CallScreen({ callId, botId, onEnd, control }: { callId?: string; botId?: string; onEnd: () => void; control?: (c: VoiceControl | null) => void }) {
   const [ears, setEars] = useState<Ears | null>(null);
   const [go, setGo] = useState(Boolean(callId)); // a call from the bot is answered straight away
   useEffect(() => {
     if (go) return;
     void getEars().then((e) => ((e.ready ? !offerBetter(e) : !e.canGet) ? setGo(true) : setEars(e)));
   }, []);
+  if (!go && control) return <div class="voice-inline">{ears ? <EarsSetup first={ears} onReady={() => setGo(true)} onSkip={() => setGo(true)} /> : <div class="orb connecting" />}</div>;
   if (!go)
     return (
       <div class="voice">
@@ -25,10 +31,10 @@ export function CallScreen({ callId, botId, onEnd }: { callId?: string; botId?: 
         </div>
       </div>
     );
-  return <VoiceMode callId={callId} botId={botId} onEnd={onEnd} />;
+  return <VoiceMode callId={callId} botId={botId} onEnd={onEnd} control={control} />;
 }
 
-function VoiceMode({ callId, botId, onEnd }: { callId?: string; botId?: string; onEnd: () => void }) {
+function VoiceMode({ callId, botId, onEnd, control }: { callId?: string; botId?: string; onEnd: () => void; control?: (c: VoiceControl | null) => void }) {
   const [live, setLive] = useState<any>({ phase: "connecting", lines: [] });
   const [name, setName] = useState("");
   const [problem, setProblem] = useState("");
@@ -111,19 +117,22 @@ function VoiceMode({ callId, botId, onEnd }: { callId?: string; botId?: string; 
     setLive({ ...live, muted: on });
     void api(`calls/${id.current}/mute`, { body: { on } }).catch(() => {});
   };
+  const say = (text: string) => {
+    void api(`calls/${id.current}/typed`, { body: { text } }).catch((e) => setProblem((e as Error).message));
+  };
   const send = () => {
     const text = typed.trim();
     if (!text) return;
     setTyped("");
-    void api(`calls/${id.current}/typed`, { body: { text } }).catch((e) => setProblem((e as Error).message));
+    say(text);
   };
+  useEffect(() => control?.({ muted: Boolean(live.muted), active: Boolean(live.active), mute, close, send: say }), [live.muted, live.active]);
+  useEffect(() => () => control?.(null), []);
   const permission = /permission/i.test(problem || live.note || "");
   const stuck = Boolean(live.blocked || problem || live.canTypeReply);
   const said: Record<Phase, string> = { connecting: "Connecting", listening: live.muted ? "Muted" : "Listening", thinking: "Thinking", speaking: "Talking", "on-hold": "On hold", ended: "Ended" };
-  return (
-    <div class="voice">
-      <div class="voice-name">{name}</div>
-      <div class="voice-mid">
+  const middle = (
+    <>
         <div
           ref={orb}
           class={`orb ${phase}${live.muted ? " muted" : ""}${stuck ? " stuck" : ""}`}
@@ -140,7 +149,7 @@ function VoiceMode({ callId, botId, onEnd }: { callId?: string; botId?: string; 
                 : problem || live.note || "You can type instead."}
             </p>
             {live.blocked || permission ? <button class="btn small" onClick={() => void api(live.blocked ? "system/app" : "system/microphone", { body: {} }).catch(() => {})}>{live.blocked ? "App permissions" : "Allow microphone"}</button> : null}
-            {live.active ? (
+            {live.active && !control ? (
               <div class="inline">
                 <input value={typed} placeholder="Type instead" onInput={(e) => setTyped((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && send()} />
                 <button class="btn small" disabled={!typed.trim()} onClick={send}>Send</button>
@@ -148,12 +157,18 @@ function VoiceMode({ callId, botId, onEnd }: { callId?: string; botId?: string; 
             ) : null}
           </div>
         ) : null}
-        {captions ? (
+        {captions && !control ? (
           <div class="voice-lines">
             {live.lines.slice(-3).map((l: any) => <p class={l.who === "you" ? "mine" : ""}>{l.text}</p>)}
           </div>
         ) : null}
-      </div>
+    </>
+  );
+  if (control) return <div class="voice-inline">{middle}</div>;
+  return (
+    <div class="voice">
+      <div class="voice-name">{name}</div>
+      <div class="voice-mid">{middle}</div>
       <div class="voice-bar">
         <button class={`voice-btn ${captions ? "on" : ""}`} aria-label="Captions" aria-pressed={captions} onClick={() => setCaptions(!captions)}><IconCaptions /></button>
         <button class={`voice-btn ${live.muted ? "on" : ""}`} aria-label={live.muted ? "Unmute" : "Mute"} aria-pressed={Boolean(live.muted)} onClick={mute}>{live.muted ? <IconMicOff /> : <IconMic />}</button>

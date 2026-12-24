@@ -14,7 +14,7 @@ take a screenshot and give it to Claude with the number of the step.
 
 ## 2. First look
 
-- [ ] DanDroid opens on Chat. There are three tabs: **Chat**, **For you** and **Yours**.
+- [ ] DanDroid opens on Chat. There are three tabs: **Chat**, **Tasks** and **Yours**.
 - [ ] Your chats, bots, routines and connected apps are all still there.
 - [ ] You see a "DanDroid now uses ChatGPT" or "Phone AI settings changed" notice, if you had used the on-phone AI.
 - [ ] If you see **Old AI model files** in Settings → AI, tap **Delete them** to free the space.
@@ -41,9 +41,9 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Say "I got an email about an excursion. Offer me the steps to deal with it." You get one card, and each step has its
       own button. Skip or dismiss any you don't want: the others really happen when tapped.
 
-## 6. For you
+## 6. Tasks
 
-- [ ] For you opens and shows what needs you first.
+- [ ] Tasks opens and shows what needs you first.
 - [ ] A **Heads-up** card appears when there's a reason, such as a bill due soon, an event coming up or a routine that
       failed. It says why and has one button and Dismiss. No card is fine if nothing is due.
 
@@ -64,6 +64,18 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Ask for something long, then open another app. You hear "Hi Dan, DanDroid here…" when it's ready.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
+
+## 7g. The new look (engine 0.18.15, same app)
+
+- [ ] Open DanDroid. Main's chat starts with a card for today: a greeting, what's waiting, and up to two suggestions.
+- [ ] Tap **Discard** on one. It goes. Tap **Start** on another. Main takes it on, and Tasks shows how it's going.
+- [ ] Ask Main for a big job "in the background". A helper appears just above the message box. Tap it to look in.
+- [ ] Tap the microphone in the message box. A line moves with your voice. Try **Cancel**, **Done** and **Send**.
+- [ ] Tap the orb in the message box and talk. The chat stays, and the words appear in it. Tap **✕** to finish.
+- [ ] Tap **+**. Try Photos, then Skills. Picking a skill only starts your message.
+- [ ] Tap **Apps and skills** at the top right. Your apps and skills are listed. Search for something new.
+- [ ] Tap **Settings** beside it. Everything is on one page, and each row shows what it's set to.
+- [ ] Settings → Appearance: try Light, Dark and your usual text size.
 
 ## 7f. Replies you can hear, and better hearing (engine 0.18.14, app 0.19.15)
 
@@ -111,7 +123,7 @@ take a screenshot and give it to Claude with the number of the step.
 
 ## 8. Connected apps
 
-- [ ] Yours → Connected apps shows your accounts and what each was used for since the update.
+- [ ] Apps and skills → any app shows your accounts and what each was used for since the update.
 - [ ] Tap **Disconnect** on one, read what would stop, then tap **Keep it**.
 
 ## Over the first week, watch for

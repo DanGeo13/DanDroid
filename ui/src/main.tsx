@@ -3,12 +3,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { api, listen, type EngineEvent } from "./api.ts";
 import { Avatar, CardView, Chat } from "./chat.tsx";
 import { applyActivity, type Task } from "./activity.tsx";
-import { BotEditor, Settings, toast } from "./settings.tsx";
+import { toast } from "./actions.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { IconArrow, IconLink, IconPlus, IconRing } from "./icons.tsx";
+import { IconArrow, IconLink, IconPin, IconPlus } from "./icons.tsx";
 import { lazyScreen } from "./lazy.tsx";
 import { useFlag } from "./flags.ts";
 // Loaded the first time they're opened (their own small files), so the app starts no slower.
+const Settings = lazyScreen(() => import("./settings.tsx").then((m) => m.Settings));
+const BotEditor = lazyScreen(() => import("./settings.tsx").then((m) => m.BotEditor));
 const Automations = lazyScreen(() => import("./automations.tsx").then((m) => m.Automations));
 const Approvals = lazyScreen(() => import("./approvals.tsx").then((m) => m.Approvals));
 const MemoryScreen = lazyScreen(() => import("./memory-screen.tsx").then((m) => m.MemoryScreen));
@@ -16,13 +18,14 @@ const Indexers = lazyScreen(() => import("./indexers.tsx").then((m) => m.Indexer
 const Usage = lazyScreen(() => import("./usage.tsx").then((m) => m.Usage));
 const Goals = lazyScreen(() => import("./goals.tsx").then((m) => m.Goals));
 const ActivityLog = lazyScreen(() => import("./goals.tsx").then((m) => m.ActivityLog));
+const Hub = lazyScreen(() => import("./hub.tsx").then((m) => m.Hub));
 import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
 import { Improve } from "./improve.tsx";
 const Jobs = lazyScreen(() => import("./jobs.tsx").then((m) => m.Jobs));
 const Tasks = lazyScreen(() => import("./tasks.tsx").then((m) => m.Tasks));
-import { CallScreen } from "./call.tsx";
+const CallScreen = lazyScreen(() => import("./call.tsx").then((m) => m.CallScreen), true);
 import { ReplyDesk } from "./reply.tsx";
 import { ArrangeTime } from "./arrange.tsx";
 import { PaydayTracker, Today } from "./payday.tsx";
@@ -32,8 +35,8 @@ import { Journey, Journeys } from "./journeys.tsx";
 import { Alerts } from "./alerts.tsx";
 import { aboutBot } from "./bot-about.ts";
 import { PrimaryNav, ScreenHeader } from "./nav/components.tsx";
+import type { TabLinks } from "./nav/header.tsx";
 import { MoreScreen } from "./nav/more.tsx";
-const ForYou = lazyScreen(() => import("./foryou.tsx").then((m) => m.ForYou));
 import { PRIMARY, waitingCount, parseLink, type Feature, type NavContext, type Route } from "./nav/registry.ts";
 
 applyAppearance(loadAppearance());
@@ -67,7 +70,7 @@ function closesText(h: NonNullable<Bot["helper"]>) {
 type View = Route;
 
 const TAB_HOMES = new Set(PRIMARY.map((f) => f.route!.kind));
-const showingChat = (v: View, mainId?: string) => v.kind === "list" ? mainId : v.kind === "chat" ? v.botId : undefined;
+const showingChat = (v: View, mainId?: string) => v.kind === "list" ? mainId : v.kind === "chat" ? v.botId : v.kind === "call" && !v.callId ? v.botId ?? mainId : undefined;
 const viewKey = (v: View) => JSON.stringify(v);
 /** The scrolling area of a screen: the chat list, the page on other screens (chats scroll themselves). */
 const scroller = (v: View): HTMLElement | null =>
@@ -403,7 +406,8 @@ function Home({ poll }: { poll: boolean }) {
     replaceView({ kind: "chat", botId });
   };
   const badges = { tasks: tasksNeedYou, "reply-desk": pendingReplies, notifications: unreadAlerts, approvals: cards.length };
-  const tabBadges = { "for-you": waitingCount(cards.length, pendingReplies, tasksNeedYou) };
+  const tabs: TabLinks = { openChats: () => setView({ kind: "chats" }), openHub: () => setView({ kind: "hub" }), openSettings: () => setView({ kind: "settings", tab: "Overview" }) };
+  const tabBadges = { tasks: waitingCount(cards.length, pendingReplies, tasksNeedYou) };
   const goPrimary = (f: Feature) => {
     if (!f.route || f.route.kind === view.kind) return;
     // Wide windows also show tabs while several detail screens are open.
@@ -460,7 +464,7 @@ function Home({ poll }: { poll: boolean }) {
 
   const locBanner = loc ? (
     <div class={`loc-banner ${loc.state}`} role="status">
-      <IconRing /> {loc.state === "active" ? `Using your location — asked by ${loc.requester}` : `Location ${loc.outcome === "ok" ? "used" : `request ended (${loc.outcome})`} by ${loc.requester}`}
+      <IconPin /> {loc.state === "active" ? `Using your location — asked by ${loc.requester}` : `Location ${loc.outcome === "ok" ? "used" : `request ended (${loc.outcome})`} by ${loc.requester}`}
     </div>
   ) : null;
 
@@ -473,7 +477,7 @@ function Home({ poll }: { poll: boolean }) {
         <div class="home-scroll">
         <div class="list">
           <div class="list-head">
-            <span>{view.kind === "chats" ? "Your bots" : "Chats"}</span>
+            <h2>{view.kind === "chats" ? "Your bots" : "Chats"}</h2>
             {main ? (
               <button class="btn small" onClick={() => void newChat()}>
                 <IconPlus /> New chat
@@ -524,7 +528,11 @@ function Home({ poll }: { poll: boolean }) {
         {current ? (
           <Chat
             key={current.id}
-            onChats={view.kind === "list" ? () => setView({ kind: "chats" }) : undefined}
+            tabs={current.id === main?.id ? tabs : undefined}
+            talking={view.kind === "call"}
+            endTalk={goBack}
+            go={setView}
+            helpers={current.id === main?.id ? helperBots : undefined}
             bot={current}
             busy={Boolean(current.busy)}
             messages={msgs}
@@ -551,7 +559,7 @@ function Home({ poll }: { poll: boolean }) {
             }}
           />
         ) : view.kind === "call" ? (
-          <CallScreen key="call" callId={view.callId} botId={view.botId} onEnd={() => endCall(view.botId)} />
+          <CallScreen key="call" callId={view.callId} onEnd={() => endCall(view.botId)} />
         ) : view.kind === "replydesk" ? (
           <ReplyDesk focusId={view.id} onBack={goBack} openBot={openBot} />
         ) : view.kind === "alerts" ? (
@@ -586,26 +594,26 @@ function Home({ poll }: { poll: boolean }) {
           <Approvals onBack={goBack} />
         ) : view.kind === "memory" ? (
           <MemoryScreen onBack={goBack} />
+        ) : view.kind === "hub" ? (
+          <Hub onBack={goBack} go={setView} use={(text) => main && openBot(main.id, text)} />
         ) : view.kind === "usage" ? (
           <Usage onBack={goBack} />
         ) : view.kind === "tasks" ? (
-          <Tasks onBack={goBack} openChat={(id) => setView({ kind: "chat", botId: id })} openReply={(id) => setView({ kind: "replydesk", id })} />
+          <Tasks ctx={navCtx} tabs={tabs} bots={bots} cards={cards} badges={badges} go={setView} open={openFeature} refresh={() => void loadState()} onCounts={(replies, tasks) => { setPendingReplies(replies); setTasksNeedYou(tasks); }} />
         ) : view.kind === "jobs" ? (
           <Jobs onBack={goBack} openImprove={(id) => setView({ kind: "improve", focus: id })} focus={view.focus} />
         ) : view.kind === "briefing" ? (
-          <Briefing openGoals={() => setView({ kind: "goals" })} initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} openForYou={() => setView({ kind: "foryou" })} openJobs={() => setView({ kind: "jobs" })} openImprovements={() => setView({ kind: "improve" })} />
-        ) : view.kind === "foryou" ? (
-          <ForYou ctx={navCtx} bots={bots} cards={cards} go={setView} open={openFeature} refresh={() => void loadState()} onCounts={(replies, tasks) => { setPendingReplies(replies); setTasksNeedYou(tasks); }} />
+          <Briefing openGoals={() => setView({ kind: "goals" })} initialId={view.id} audioId={view.audioId} onBack={goBack} openReply={(id) => setView({ kind: "replydesk", id })} openRoutines={() => setView({ kind: "settings", tab: "Routines & alerts" })} openTasks={() => setView({ kind: "tasks" })} openJobs={() => setView({ kind: "jobs" })} openImprovements={() => setView({ kind: "improve" })} />
         ) : view.kind === "more" ? (
-          <MoreScreen key={view.search ? "search" : "more"} ctx={navCtx} bots={bots} open={openFeature} openBot={(id) => setView({ kind: "chat", botId: id })} focusSearch={view.search} badges={badges} />
+          <MoreScreen key={view.search ? "search" : "more"} ctx={navCtx} tabs={tabs} bots={bots} open={openFeature} openBot={(id) => setView({ kind: "chat", botId: id })} focusSearch={view.search} badges={badges} />
         ) : view.kind === "settings" ? (
-          <Settings openUsage={newScreens ? () => setView({ kind: "usage" }) : undefined} tab={view.tab} setTab={(tab) => replaceView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} openMain={() => { const m = mainOf(bots); if (m) setView({ kind: "chat", botId: m.id }); }} />
+          <Settings key={view.tab} ctx={navCtx} openFeature={openFeature} openUsage={newScreens ? () => setView({ kind: "usage" }) : undefined} tab={view.tab} setTab={(tab) => setView({ kind: "settings", tab })} bots={bots} onBack={() => (goBack(), void loadState())} openMain={() => { const m = mainOf(bots); if (m) setView({ kind: "chat", botId: m.id }); }} />
         ) : (
           <div class="page"><p class="muted">{loaded.current ? "Open a chat from the list." : "Loading…"}</p></div>
         )}
       </div>
       <PrimaryNav route={view} go={goPrimary} badges={tabBadges} />
-      {view.kind !== "foryou" && <ApprovalTray cards={cards} bots={bots} hideBotId={activeId} onDone={() => void loadState()} />}
+      {view.kind !== "tasks" && <ApprovalTray cards={cards} bots={bots} hideBotId={activeId} onDone={() => void loadState()} />}
     </div>
   );
 }
@@ -625,7 +633,7 @@ function Onboarding({ onDone }: { onDone: (chooseAi: boolean) => void }) {
       title: "2. Let them work in the background",
       body: "So tasks keep running while you use other apps or the screen is off, allow notifications, turn off battery restrictions and allow Autostart (HyperOS). You'll find these in Settings → Phone.",
     },
-    { title: "Last step: choose an AI", body: "Your bots need an AI before they can answer. Settings → AI opens next: sign in with ChatGPT, or pick a free option. Extras like connected apps, the website and skills are in Yours." },
+    { title: "Last step: choose an AI", body: "Your bots need an AI before they can answer. Settings → AI opens next: sign in with ChatGPT, or pick a free option. Extras like connected apps, the website and skills are in Settings." },
   ];
   const s = steps[step];
   return (

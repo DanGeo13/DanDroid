@@ -387,7 +387,7 @@ export function onlyFor(name: string): string | null {
   return null;
 }
 
-/** Every built-in tool, for the bot editor and Settings → Tools. */
+/** Every built-in tool, for the bot editor and Apps and skills → Tools. */
 export function toolCatalog() {
   return allBuiltins().map((t) => ({
     name: t.spec.name,
@@ -1331,7 +1331,7 @@ function offerTools(): Tool[] {
       switch (i.action) {
         case "create": {
           const o = offers.createOffer(c.bot.id, i, fromPerson(c.bot.id) ? "your chat" : activity.getTask(activity.currentTask(c.bot.id) ?? "")?.source ?? "a routine");
-          return `The card "${o.title}" (${o.id}) is in this chat and in For you. Nothing has been done yet: each step waits for their tap. Don't repeat the steps; say in a line what you found.`;
+          return `The card "${o.title}" (${o.id}) is in this chat and in Tasks. Nothing has been done yet: each step waits for their tap. Don't repeat the steps; say in a line what you found.`;
         }
         case "list": return JSON.stringify(offers.openOffers(), null, 1);
         case "change": offers.changeStep(id, sid, i.step); return "Changed. It waits for their tap.";
@@ -1684,7 +1684,7 @@ function adminTools(): Tool[] {
       admin: true,
       spec: {
         name: "bot_edit",
-        description: "Change another bot (or yourself): name, emoji, instructions (persona), AI provider and model, tool switches, single tools on/off, skills, approval setting (not your own). Give only what changes. Every change can be undone in Settings → Tools.",
+        description: "Change another bot (or yourself): name, emoji, instructions (persona), AI provider and model, tool switches, single tools on/off, skills, approval setting (not your own). Give only what changes. Every change can be undone in Apps and skills → Tools.",
         inputSchema: obj(
           {
             bot_id: str("Bot id or name"),
@@ -1694,7 +1694,7 @@ function adminTools(): Tool[] {
             provider_id: str("AI provider id (e.g. claude, chatgpt, local) or empty for the default"),
             model: str("Model id, or empty for the provider's default"),
             tools: { type: "object", description: "Tool switches: {web, browser, apps, phone} true/false" },
-            enable_tools: { type: "array", items: { type: "string" }, description: "Single tools to switch on (names from tool_list / Settings → Tools)" },
+            enable_tools: { type: "array", items: { type: "string" }, description: "Single tools to switch on (names from tool_list / Apps and skills → Tools)" },
             disable_tools: { type: "array", items: { type: "string" }, description: "Single tools to switch off" },
             skills: { type: "array", items: { type: "string" }, description: "Skills it may use (empty = all)" },
             approval_mode: { type: "string", enum: ["ask-risky", "ask-all", "auto"] },
@@ -1775,7 +1775,7 @@ function adminTools(): Tool[] {
         const names = await installFromGitHub(String(i.repo), Array.isArray(i.skills) ? i.skills.map(String) : undefined);
         improve.recordApplied(`Installed skill${names.length === 1 ? "" : "s"}: ${names.join(", ")}`, `From github.com/${String(i.repo).replace(/^https:\/\/github\.com\//, "")}.`, "skill");
         const concerns = names.flatMap((n) => skillConcerns(n).map((c) => `${n}: ${c}`));
-        return `Installed: ${names.join(", ")}. Open one with skill_read before following it. (Remove them in Settings → Skills.)${concerns.length ? `\nConcerns to mention (not blockers):\n- ${concerns.join("\n- ")}` : ""}`;
+        return `Installed: ${names.join(", ")}. Open one with skill_read before following it. (Remove them in Apps and skills.)${concerns.length ? `\nConcerns to mention (not blockers):\n- ${concerns.join("\n- ")}` : ""}`;
       },
     },
     {

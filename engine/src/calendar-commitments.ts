@@ -55,7 +55,7 @@ export function reviewAppointment(raw: unknown) {
     throw new CommitmentInputError("Choose a duration between 5 and 480 minutes.");
   }
   const destination = getDestination();
-  if (!destination) throw new CommitmentInputError("Choose a destination in Settings → Connected apps → Calendars.");
+  if (!destination) throw new CommitmentInputError("Choose a destination in Apps and skills → Google Calendar.");
   if ((input?.accountId !== undefined || input?.calendarId !== undefined) &&
       (input?.accountId !== destination.accountId || input?.calendarId !== destination.calendarId)) {
     throw new CommitmentInputError("The destination calendar changed. Open Arrange a time again to check it.");

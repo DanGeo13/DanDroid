@@ -398,7 +398,7 @@ export async function searchEmail(query: string, max = 10, strict = false): Prom
   const n = Math.max(1, Math.min(20, Math.floor(Number(max)) || 10));
   const accounts = (await listConnections().catch(e => { if (strict) throw e; return []; })).filter((a: any) => a.toolkit === "gmail" && a.status === "ACTIVE");
   let readable = 0;
-  const problems: string[] = accounts.length ? [] : ["No Gmail account is connected (Settings → Connected apps)."];
+  const problems: string[] = accounts.length ? [] : ["No Gmail account is connected (Apps and skills)."];
   const out: Awaited<ReturnType<typeof searchEmail>>["messages"] = [];
   const hide = (t: string) => (looksSecret(t) || looksLikeCode(t) ? "[hidden: looks like a code, key or password]" : t);
   for (const a of accounts) {
@@ -746,7 +746,7 @@ export async function sources() {
 /** Switches reading a messaging app's notifications on or off (keeps your other choices). */
 export async function setReading(serviceId: string, on: boolean) {
   const svc = serviceById(serviceId);
-  if (!svc || svc.id === "gmail") throw new Error("Email comes from connected apps (Settings → Connected apps).");
+  if (!svc || svc.id === "gmail") throw new Error("Email comes from connected apps (Apps and skills).");
   if (!bridgeAvailable()) throw new Error("Reading notifications needs the Android app.");
   const st = await bridge<{ packages?: string[] }>("/notifications/status", {});
   const cur = new Set(st.packages ?? []);

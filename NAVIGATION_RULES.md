@@ -15,26 +15,28 @@ ID, plain name, one-line description, category (and subcategory if needed), pict
 screen), search words, parent (where it lives), deep-link prefixes, visibility rule, phone permissions it needs,
 whether it can be pinned, and the bots it belongs to.
 
-The bottom bar, Yours groups, For you rows, universal search, deep links and lit tab all read the registry.
+The bottom bar, Yours groups, the Settings page, Tasks links, universal search, deep links and lit tab all read the registry.
 Add a route to `Route`, register one feature with its parent and category, and render it in `main.tsx`.
-Keep the stable IDs `home` and `more` for Chat and Yours so older links continue to work.
+Keep the stable IDs `home`, `tasks` and `more` for Chat, Tasks and Yours so older links continue to work.
 
 Everything in the registry is plain code and deterministic. An AI may suggest a shortcut, but never decides
 categories, routes, visibility or order.
 
 ## The fifteen rules
 
-1. **Three taps.** Reach a listed feature in at most three taps from Chat. For a nested Advanced item,
-   use Yours, the search field and the result. *Checked for registry depth.*
-2. **Three primary destinations** in fixed order are Chat, For you and Yours. *Checked.*
-3. **One home per feature.** Chat opens Main. Chats opens the list and Speak starts a call. For you owns
-   Notifications, Reply Desk, Tasks, Approvals, Today and Morning Brief. Yours has five rows in order.
-   Goals and routines, Saved and memory, Money and travel, Connected apps and Settings. Connected apps
-   opens directly. Only one group opens at a time. Advanced starts closed under Settings. *Checked for placement.*
+1. **Three taps.** Reach a listed feature in at most three taps from Chat. *Checked.*
+2. **Three primary destinations** in fixed order are Chat, Tasks and Yours. *Checked.*
+3. **One home per feature.** *Checked for placement.*
+   - **Chat** is Main. It starts the day with a card, and shows the helpers it has set to work.
+   - **Tasks** is everything that needs Dan or is under way, with Notifications, Reply Desk and Approvals.
+   - **Yours** is Your day, Money, Saved and memory, and Goals and routines. Every group is open.
+   - **Apps and skills** (top right on every tab) is what DanDroid can reach and what it knows how to do. Connected apps,
+     Skills and Tools open from it.
+   - **Settings** (top right on every tab) is one page, in four groups, each row showing its current value. No "Advanced".
 4. **Progressive disclosure.** Screens show the common thing first; details and rare options sit one tap deeper
    (a section, a "More options" row, a detail screen), never on the first screen. Example: Settings → AI →
    Optional features shows six groups with "Off" or "2 of 5 on"; the switches open on tap.
-5. **Shared components.** Use `ScreenHeader` (nav/header.tsx) for every screen header, `SignRow` for destination
+5. **Shared components.** Use `TabHeader` for the three tabs and `ScreenHeader` for every other screen (nav/header.tsx), `SignRow` for destination
    rows, `PrimaryNav` for the bottom bar and `MoreScreen` for Yours. Don't hand-draw new versions.
    *Checked for the bottom bar.*
 6. **Universal search** in Yours finds features, bots and saved links and documents.
@@ -44,11 +46,11 @@ categories, routes, visibility or order.
 8. **Predictable.** The same tap does the same thing everywhere. Tapping the tab you're on does nothing; the
    bottom bar never changes order; switched-off features disappear rather than break.
 9. **State preservation.** Coming back to a screen (Back, or switching tabs) puts it where it was scrolled to.
-   Yours also keeps its search text and open group. *Checked.*
+   Yours and Apps and skills also keep their search text. *Checked.*
 10. **Consistent Back.** On-screen Back, the phone gesture and browser Back return one screen at a time.
-    For you and Yours swap in place. Back from either returns to Chat. Choosing a chat replaces the list.
-    Opening Main always returns to the root, including from notifications. The root has no Back arrow and
-    phone Back leaves the app. Ending a call returns to the bot's chat. *Checked.*
+    Tasks and Yours swap in place. Back from either returns to Chat. Choosing a chat replaces the list.
+    Settings and Apps and skills go back to the tab they were opened from. Opening Main always returns to the root, including from notifications. The root has no Back arrow and
+    phone Back leaves the app. A talk with Main happens in its chat, and ending it leaves you there. *Checked.*
 11. **48dp touch targets.** Every control is at least 3rem (48dp) in both directions. *Checked for navigation
     controls.*
 12. **Contextual shortcuts.** A screen may link to related features (Today links to Tracker, Journeys, Weather),
@@ -57,7 +59,7 @@ categories, routes, visibility or order.
     accessible name. *Checked (jargon list, aria-labels on icon buttons).*
 14. **Minimal friction.** No confirmation for safe navigation; confirm only what's risky (sending, paying,
     deleting), as PRODUCT.md requires.
-15. **Visual hierarchy.** One clear title per screen in the yellow sign band; yellow only for wayfinding
+15. **Visual hierarchy.** One clear title per screen; yellow only for DanDroid and what needs you
     (DESIGN.md); the most urgent thing first.
 
 ## Deep links
@@ -66,12 +68,12 @@ Notification taps, the Android app and in-app links all go through `parseLink()`
 
 | Link | Opens |
 |---|---|
-| `feature:<id>` | Any registered feature, e.g. `feature:tracker` |
+| `feature:<id>` | Any registered feature, e.g. `feature:tracker` (`feature:for-you`, its old name, opens Tasks) |
 | `settings:<page>` | A settings page by name, e.g. `settings:phone`, `settings:routines-alerts` |
 | `briefing:<id>`, `audio:<id>` | Morning Brief (a briefing, or its audio) |
 | `call:<id>` | A call |
 | `replydesk:<id>`, `payday:<id>`, `journey:<key>` | That item |
-| `improve:`, `jobs:`, `weather:`, `places:`, `resources:`, `goals:`, `automations`, `approvals` | That screen |
+| `improve:`, `jobs:`, `weather:`, `places:`, `resources:`, `goals:`, `automations`, `approvals`, `tasks` | That screen |
 
 The navigation test scans `engine/src` and the Android code for every link they send and fails if one doesn't
 resolve.
@@ -91,18 +93,19 @@ plain group (a new one shows under Other, never hidden), and no developer terms 
 
 These can't be checked by a test. Tick them on the phone before saying a release is ready.
 
-- [ ] Open Main with no Back arrow. Check Chats, switching bots, earlier chats and Speak. Back from another
+- [ ] Open Main with no Back arrow. Check Chats and bots, switching bots, earlier chats and Speak. Back from another
       bot returns to Main. Back there leaves the app.
-- [ ] Switch between For you and Yours. Check the lit tab, scroll restoration and Back to Chat. Check the
-      For you badge counts cards, pending replies and tasks needing attention, excluding notifications.
+- [ ] The day card shows once a day in Main's chat. Start hands a suggestion to Main; Discard removes it.
+- [ ] Switch between Tasks and Yours. Check the lit tab, scroll restoration and Back to Chat. The Tasks badge counts
+      cards, pending replies and tasks needing attention, not notifications.
+- [ ] Open Apps and skills and Settings from each tab. Back returns to that tab.
+- [ ] Tap +. Check Camera, Photos, Files, Apps and Skills. Picking an app or skill only starts your message.
 - [ ] Search Yours for "remind", "bills", a bot and a saved link. Check search survives a return.
-- [ ] Open each group and check the previous group closes. Pin a feature inside a group, reopen the app
-      and check Pinned. Check Connected apps opens directly and Advanced starts closed.
 - [ ] **Notification taps:** a Morning Brief, Reply Desk and a "phone permission" notification each open the right
       screen.
 - [ ] **Share sheet:** sharing a link from another app to DanDroid asks which bot and opens that chat with it.
 - [ ] **Text size:** at Huge and 320px, the top bar, bottom bar and Yours rows still fit without overlapping.
-- [ ] **Dark mode:** the top band, bottom bar and Yours rows read clearly.
+- [ ] **Dark mode:** the header, bottom bar and Yours rows read clearly.
 - [ ] **TalkBack (spot check):** the bottom bar, top-bar buttons and Yours rows read sensible names.
 - [ ] **Tablet or wide window (if available):** the chat list sits beside Main by default.
 - [ ] Check the keyboard, composer and bar on a phone, then live updates in remote mode.

@@ -24,11 +24,12 @@ async function sendHints(shell: any) {
  * Speech to text. In the app: Google's speech pop-up on the visible screen
  * (the most reliable way); otherwise the phone's background listener.
  */
-export async function dictate(): Promise<string> {
+export async function dictate(cancelled = () => false): Promise<string> {
   // DanDroid's own microphone and recognizer: no pop-up, no beeps. Tap the mic again to finish, or just stop talking.
   const ears = await getEars();
   if (ears.ready) {
     const r = await api<{ text?: string; error?: string }>("voice/listen", { body: { ownOnly: true } });
+    if (cancelled()) return "";
     if (r.error) throw new Error(r.error === "Your phone is blocking the microphone." ? `${r.error} Swipe down from the top of the screen and turn “Mic access” on, and close any other app that's recording.` : r.error);
     if (!r.text?.trim()) toast("I didn't hear anything. Tap the microphone and try again.");
     return r.text ?? "";
@@ -36,7 +37,7 @@ export async function dictate(): Promise<string> {
   if (ears.downloading) throw new Error("DanDroid's listener is still downloading. Try again in a minute.");
   if (ears.canGet && !declined && !ears.bytes) {
     await api("voice/ears", { body: {} }); // already here, just not switched on
-    return dictate();
+    return dictate(cancelled);
   }
   if (ears.canGet && !declined) {
     if (confirm(`DanDroid can listen by itself instead of using Google's. It's one ${Math.max(1, Math.round(ears.bytes / 1e6))} MB download, free, and stays on your phone. Download it now?`)) {
@@ -59,7 +60,7 @@ export async function dictate(): Promise<string> {
         if (error) reject(new Error(error));
         else {
           // The pop-up can close without a word of explanation.
-          if (!text?.trim()) toast("I didn't hear anything. Tap the microphone and try again.");
+          if (!text?.trim() && !cancelled()) toast("I didn't hear anything. Tap the microphone and try again.");
           void tidied({ text: text ?? "", guesses, scores }).then(resolve);
         }
       };

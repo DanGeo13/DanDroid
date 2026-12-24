@@ -45,9 +45,9 @@ test("phase 4 routes: schedule view and ledger breakdowns", { timeout: 60000 }, 
 test("phase 4 bundle: screens load only when opened, startup stays small, total impact under 150 KB gzipped", () => {
   const app = fs.readFileSync(new URL("app.js", UI), "utf8");
   const chunks = fs.readdirSync(new URL("chunks/", UI)).filter((f) => f.endsWith(".js"));
-  for (const s of ["approvals", "automations", "memory-screen", "usage"]) assert.ok(chunks.some((f) => f.startsWith(`${s}-`)), `${s} is its own chunk`);
+  for (const s of ["approvals", "automations", "memory-screen", "usage", "hub", "add-sheet", "call"]) assert.ok(chunks.some((f) => f.startsWith(`${s}-`)), `${s} is its own chunk`);
   const staticImports = [...app.matchAll(/from\s*"\.\/chunks\/([^"]+)"/g)].map((m) => m[1]);
-  for (const f of staticImports) assert.ok(!/^(approvals|automations|memory-screen|usage)-/.test(f), `${f} must not load at startup`);
+  for (const f of staticImports) assert.ok(!/^(approvals|automations|memory-screen|usage|hub|add-sheet|call)-/.test(f), `${f} must not load at startup`);
   // Everything that loads at startup: app.js and the shared chunks it (and they) import.
   const seen = new Set();
   const walk = (f) => {
@@ -87,31 +87,28 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     await page.goto(`${e.base}/`);
     await page.waitForSelector(".signnav:visible");
     const tab = (name) => page.locator(".signnav button:visible", { hasText: name }).click();
-    const openGroup = async (name) => {
-      const button = page.getByRole("button", { name, exact: true });
-      if (await button.getAttribute("aria-expanded") !== "true") await button.click();
+    const openFeature = async (name, from) => {
+      await tab(from === "Tasks" ? "Tasks" : from === "Settings" ? "Chat" : "Yours");
+      if (from === "Settings") await page.locator('.topbar [aria-label="Settings"]').click();
+      const row = from === "Tasks" ? page.locator(".jump button", { hasText: name }) : page.locator(from === "Settings" ? ".set-row" : ".sign-row", { hasText: new RegExp(`^${name}`) });
+      await row.first().click();
     };
-    const openFeature = async (name, group) => {
-      await tab(group ? "Yours" : "For you");
-      if (!group) return page.locator(".feed-links").getByRole("button", { name, exact: true }).click();
-      await openGroup(group);
-      if (name === "Usage") await openGroup("Advanced");
-      await page.locator(".sign-row", { has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) }).first().click();
-    };
-    await page.waitForSelector(".chat-top .chats-button");
+    await page.waitForSelector(".tab-top .chats-button");
     assert.equal(await page.evaluate(() => window.mausdroidBack()), false);
-    assert.equal(await page.locator(".chat-top [aria-label=Back]").count(), 0);
+    assert.equal(await page.locator(".topbar [aria-label=Back]").count(), 0);
     assert.equal(await page.locator(".signnav button:visible").count(), 3);
     await tab("Yours");
-    await openGroup("Settings");
-    assert.equal(await page.locator(".more-page > section").count(), 5);
-    assert.equal(await page.locator(".group-toggle[aria-expanded=true]").count(), 1);
+    await page.waitForSelector(".more-page");
+    assert.equal(await page.locator(".more-page h2").filter({ hasText: /^(Your day|Money|Saved and memory|Goals and routines)$/ }).count(), 4, "every group is open");
     assert.equal(await page.locator(".tabbar").count(), 0, "no extra bar on Home");
-    await openGroup("Advanced");
-    assert.equal(await page.locator('.sign-row:has-text("Usage")').count(), 0, "nothing new shows while the flag is off");
     assert.equal(await page.locator('.topbar [aria-label="Back"]').count(), 0);
+    await page.locator('.topbar [aria-label="Settings"]').click();
+    await page.waitForSelector(".set-row");
+    assert.equal(await page.locator('.set-row:has-text("Usage")').count(), 0, "nothing new shows while the flag is off");
     assert.equal(await page.evaluate(() => window.mausdroidBack()), true);
-    await page.waitForSelector(".chat-top");
+    await page.waitForSelector(".more-page");
+    assert.equal(await page.evaluate(() => window.mausdroidBack()), true);
+    await page.waitForSelector(".composer");
 
     // A pretend bot card and automation step (answers are captured, never sent to the engine).
     const now = new Date().toISOString();
@@ -128,16 +125,13 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     await page.reload();
     await page.waitForSelector(".signnav:visible");
     assert.equal(await page.locator(".tabbar").count(), 0, "still no extra bar on Home");
-    assert.ok(!loaded.some((u) => /chunks\/(approvals|usage|memory-screen)-/.test(u)), "screens aren't downloaded until opened");
+    assert.ok(!loaded.some((u) => /chunks\/(approvals|usage|memory-screen|hub|call)-/.test(u)), "screens aren't downloaded until opened");
     await tab("Yours");
-    for (const [group, label] of [["Goals and routines", "Automations"], ["Saved and memory", "Memory"], ["Settings", "Usage"]]) {
-      await openGroup(group);
-      if (label === "Usage") await openGroup("Advanced");
-      assert.match(await page.locator(".more-page").innerText(), new RegExp(label));
-    }
+    await page.waitForSelector(".more-page");
+    for (const label of ["Automations", "Memory"]) assert.match(await page.locator(".more-page").innerText(), new RegExp(label));
 
     // Approvals: both items listed; Edit opens a sheet; approve with changes.
-    await openFeature("Approvals");
+    await openFeature("Approvals", "Tasks");
     await page.waitForSelector("text=Post the newsletter");
     assert.ok(loaded.some((u) => /chunks\/approvals-/.test(u)), "loaded on first open");
     await page.waitForSelector("text=Send the email to Sam?");
@@ -170,7 +164,7 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     await page.locator('button[aria-label="Back"]').click();
 
     // Automations: New routine sheet, schedule list.
-    await openFeature("Automations", "Goals and routines");
+    await openFeature("Automations");
     await page.waitForSelector("text=Schedule: next 7 days");
     await page.locator('button:has-text("New routine")').click();
     await page.waitForSelector('[role="dialog"] >> text=What should the bot do each time?');
@@ -179,13 +173,30 @@ test("phase 4 screens in a browser: hidden when off; tab bar, swipe to approve, 
     await page.locator('button[aria-label="Back"]').click();
 
     // Memory and Usage.
-    await openFeature("Memory", "Saved and memory");
+    await openFeature("Memory");
     await page.waitForSelector("text=Remembered facts");
     await page.locator('button[aria-label="Back"]').click();
     await openFeature("Usage", "Settings");
     await page.waitForSelector("text=Saved by each setting");
     assert.match(await page.locator(".bars").nth(1).innerText(), /You \(chats\)/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 400, "no sideways scrolling on a phone");
+
+    // Apps and skills: opened from the top bar; a skill goes into the message box, and nothing is sent.
+    await e.call("/api/skills", "POST", { name: "trip-planner", md: "---\nname: trip-planner\ndescription: Plans a trip\n---\nDo it." });
+    await page.locator('button[aria-label="Back"]').click();
+    await tab("Chat").catch(() => page.locator('button[aria-label="Back"]').click());
+    await page.locator('.topbar [aria-label="Apps and skills"]').click();
+    await page.locator(".hub-item .set-row", { hasText: "trip-planner" }).click();
+    await page.getByRole("button", { name: "Use in chat" }).click();
+    await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "Use the trip-planner skill: ");
+    const sent = (await e.call(`/api/bots/${bot.id}/messages`)).data.length;
+    // The + sheet: apps and skills, and closing it changes nothing.
+    await page.getByLabel("Add photos, files, apps or skills").click();
+    await page.waitForSelector('[role="dialog"] >> text=Photos');
+    await page.locator('[role="dialog"] .set-row', { hasText: "Skills" }).click();
+    await page.waitForSelector('[role="dialog"] >> text=trip-planner');
+    await page.keyboard.press("Escape");
+    assert.equal((await e.call(`/api/bots/${bot.id}/messages`)).data.length, sent, "nothing was sent");
 
     assert.deepEqual(errors, []);
   } finally {

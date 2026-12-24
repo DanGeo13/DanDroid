@@ -40,7 +40,7 @@ test("no unregistered screens: every screen kind main.tsx renders and every sett
 
 test("exactly three primary destinations, in a fixed order, each with a short label", () => {
   assert.ok(nav.PRIMARY.length === 3);
-  assert.deepEqual(nav.PRIMARY.map((f) => f.tabLabel), ["Chat", "For you", "Yours"]);
+  assert.deepEqual(nav.PRIMARY.map((f) => f.tabLabel), ["Chat", "Tasks", "Yours"]);
   for (const f of nav.PRIMARY) assert.ok(f.tabLabel.length <= 8, `${f.tabLabel} is too long for the bar`);
   assert.match(main, /<PrimaryNav /, "the bottom bar is drawn from the registry");
   assert.doesNotMatch(main, /<nav class="signnav"/, "no hand-made bottom bar");
@@ -48,23 +48,33 @@ test("exactly three primary destinations, in a fixed order, each with a short la
 
 test("no unreachable screens: every listed feature has one home and is within three taps", () => {
   const groups = nav.directory(ctxAll);
-  assert.deepEqual(groups.map((g) => g.name), ["Goals and routines", "Saved and memory", "Money and travel", "Connected apps", "Settings"]);
-  assert.deepEqual(groups.map((g) => g.items.map((f) => f.name)), [
-    ["Goals", "Routines & alerts", "Automations", "Ongoing jobs", "What I did"],
-    ["Saved", "Memory", "Things I've learned"],
-    ["Tracker", "Journeys", "Weather", "Places", "Arrange a time"],
-    ["Connected apps"],
-    ["AI", "Voice & assistant", "Appearance", "Phone", "Website & devices", "AI brain", "Usage", "Tools", "Skills", "Memory settings", "Indexers", "Improvements", "All settings by chat"],
+  assert.deepEqual(groups.map((g) => [g.name, g.items.map((f) => f.name)]), [
+    ["Your day", ["Today", "Morning Brief", "Journeys", "Weather", "Places", "Arrange a time"]],
+    ["Money", ["Tracker"]],
+    ["Saved and memory", ["Saved", "Memory", "Things I've learned"]],
+    ["Goals and routines", ["Goals", "Automations", "Ongoing jobs", "What I did", "Routines & alerts"]],
   ]);
-  assert.deepEqual(groups[4].items.filter(nav.isAdvanced), groups[4].items.slice(5));
-  for (const item of groups[4].items.filter(nav.isAdvanced)) {
-    assert.ok(nav.searchFeatures(item.name, ctxAll).slice(0, 8).includes(item), item.name);
-  }
-  assert.deepEqual(nav.forYouItems(ctxAll).map((f) => f.id), ["notifications", "reply-desk", "tasks", "approvals", "today", "briefing"]);
-  const entries = (ctx) => [...nav.directory(ctx).flatMap((g) => g.items), ...nav.forYouItems(ctx), ...nav.offered(ctx).filter((f) => f.parent === "home")];
+  // One Settings page: every settings screen in exactly one group, nothing hidden behind "Advanced".
+  assert.deepEqual(nav.settingsDirectory(ctxAll).map((g) => [g.name, g.items.map((f) => f.name)]), [
+    ["Set up", ["AI", "Apps and skills", "Phone"]],
+    ["Look and voice", ["Voice & assistant", "Appearance"].reverse()],
+    ["Your bots", ["AI brain", "Memory settings"]],
+    ["DanDroid itself", ["Website & devices", "Usage", "Improvements", "Indexers"]],
+  ]);
+  const settings = nav.settingsDirectory(ctxAll).flatMap((g) => g.items);
+  for (const f of nav.FEATURES.filter((x) => x.parent === "settings-overview")) assert.ok(settings.includes(f), `${f.id} is missing from Settings`);
+  for (const f of settings) assert.ok(nav.searchFeatures(f.name, ctxAll).slice(0, 8).includes(f), f.name);
+  // Apps, skills and tools share one screen, opened from the top of every tab and by the word people use for them.
+  const hub = nav.FEATURES.filter((f) => f.parent === "hub");
+  assert.deepEqual(hub.map((f) => f.name), ["Connected apps", "Tools", "Skills"]);
+  assert.equal(nav.searchFeatures("plugins", ctxAll)[0].id, "hub");
+  const hubScreen = read("ui/src/hub.tsx");
+  for (const f of hub) assert.ok(hubScreen.includes(`"${f.tab}"`), `${f.name} isn't opened from Apps and skills`);
+  assert.deepEqual(nav.taskItems(ctxAll).map((f) => f.id), ["notifications", "reply-desk", "approvals"]);
+  const entries = (ctx) => [...nav.directory(ctx).flatMap((g) => g.items), ...nav.taskItems(ctx), ...nav.offered(ctx).filter((f) => ["home", "hub", "settings-overview"].includes(f.parent))];
   const ids = entries(ctxAll).map((f) => f.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(nav.FEATURES.filter((f) => f.parent === "home").map((f) => f.id), ["talk", "new-bot"]);
+  assert.deepEqual(nav.FEATURES.filter((f) => f.parent === "home").map((f) => f.id), ["talk", "new-bot", "hub", "settings-overview"]);
   for (const f of nav.FEATURES) {
     if (f.primary) continue;
     assert.ok(f.parent && nav.feature(f.parent), `${f.id} has no parent`);
@@ -81,7 +91,7 @@ test("no unreachable screens: every listed feature has one home and is within th
   for (const f of nav.FEATURES.filter((x) => x.route)) assert.ok(nav.primaryFor(f.route).primary, f.id);
   assert.equal(nav.primaryFor({ kind: "journey", key: "x" }).id, "more");
   assert.equal(nav.primaryFor({ kind: "chat", botId: "b" }).id, "home");
-  assert.equal(nav.primaryFor({ kind: "settings", tab: "Phone" }).id, "more");
+  assert.equal(nav.primaryFor({ kind: "settings", tab: "Phone" }).id, "home");
 });
 
 test("no broken deep links: every link the engine and Android app send opens a screen", () => {
@@ -96,6 +106,7 @@ test("no broken deep links: every link the engine and Android app send opens a s
   assert.deepEqual(nav.parseLink("settings:routines-alerts"), { kind: "settings", tab: "Routines & alerts" });
   assert.deepEqual(nav.parseLink("journey:abc"), { kind: "journey", key: "abc" });
   assert.deepEqual(nav.parseLink("feature:tracker"), { kind: "payday" });
+  assert.deepEqual(nav.parseLink("feature:for-you"), { kind: "tasks" }, "links saved under its old name still open");
   assert.equal(nav.parseLink("nonsense:1"), null);
   for (const f of nav.FEATURES.filter((x) => x.route)) assert.deepEqual(nav.parseLink(`feature:${f.id}`), f.route);
   assert.match(main, /parseLink\(link\)/, "main.tsx resolves links through the registry");
@@ -150,16 +161,16 @@ test("touch targets: navigation controls are at least 48dp (3rem)", () => {
     const vals = [...css.matchAll(new RegExp(`(^|\\n)${sel.replace(/[.*]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "g"))].map((m) => m[2].match(new RegExp(`(^|;)\\s*${prop}:\\s*([\\d.]+)rem`))?.[2]).filter(Boolean);
     return vals.length ? Number(vals.at(-1)) : 0;
   };
-  assert.ok(size(".group-toggle", "min-height") >= 3, "accordion buttons");
+  assert.ok(size(".set-row", "min-height") >= 3, "settings, app and skill rows");
+  assert.ok(size(".send", "height") >= 3, "message box buttons");
   assert.ok(size(".icon-btn", "height") >= 3, "icon buttons");
   assert.ok(size(".signnav button", "min-height") >= 3, "bottom bar");
-  assert.ok(size(".top-action", "min-height") >= 3, "top bar actions");
   assert.ok(size(".sign-sq", "height") >= 3, "destination rows");
 });
 
 test("state: Yours keeps its search text and scroll; pins survive missing storage", () => {
   const more = read("ui/src/nav/more.tsx");
-  assert.match(more, /const moreState = \{ q: "", scroll: 0, group: "", advanced: false \}/);
+  assert.match(more, /const moreState = \{ q: "", scroll: 0 \}/);
   assert.match(more, /useState\(moreState\.q\)/);
   assert.doesNotMatch(more, /localStorage/, "Yours uses the shared readMemory / writeMemory");
   const c = read("ui/src/nav/components.tsx");
@@ -176,8 +187,8 @@ test("consistent back: every screen's Back goes to the previous screen, never a 
   assert.match(main, /mausdroidBack = \(\) => \{\s*if \(depth\.current > 0\) \{\s*history\.back\(\);\s*return true;/);
 });
 
-test("tabs swap in place and show the bar on Chat, For you and Yours", () => {
-  assert.deepEqual(nav.PRIMARY.map((f) => f.route.kind), ["list", "foryou", "more"]);
+test("tabs swap in place and show the bar on Chat, Tasks and Yours", () => {
+  assert.deepEqual(nav.PRIMARY.map((f) => f.route.kind), ["list", "tasks", "more"]);
   assert.match(main, /const TAB_HOMES = new Set\(PRIMARY.map/);
   assert.match(main, /depth\.current === 1\) replaceView\(f\.route, true\)/);
   assert.match(main, /TAB_HOMES\.has\(view\.kind\) \? "tab-home"/);
@@ -195,53 +206,51 @@ test("Home gives the chats the screen: one scrolling column, no extra bar, Main 
   assert.doesNotMatch(main, /<TabBar/, "no second bar on Chat");
   assert.match(main, /<div class="home-scroll">\s*<div class="list">/);
   assert.doesNotMatch(main, /<NextBand/);
-  assert.doesNotMatch(read("ui/src/foryou.tsx"), /NextBand/);
   assert.doesNotMatch(read("ui/public/app.css"), /nextband/);
   assert.match(main, /document\.querySelector\("\.sidebar \.home-scroll"\)/, "Home's scroll position is the column's");
   assert.match(main, /Earlier chats/, "Main's earlier chats are listed to go back to");
   assert.match(main, /<details class="other-bots"/, "bots other than Main stay folded until opened");
-  assert.doesNotMatch(read("ui/src/foryou.tsx"), /Also \{unreadAlerts\} notification/, "the band doesn't repeat the Notifications count");
   for (const id of ["approvals", "memory", "usage", "automations"]) assert.ok(nav.feature(id).route, `${id} is reachable from its parent`);
 });
 
 
-test("root chat shows Chats instead of Back and shares live updates", () => {
-  assert.match(main, /onChats=\{view.kind === "list" \?/);
-  assert.match(read("ui/src/chat.tsx"), /onChats \? \([\s\S]*?>Chats<\/button>\s*\) : \(\s*<button [^>]*aria-label="Back"/);
+test("every tab has the same corners: chats on the left, apps and skills and Settings on the right; Main has no Back", () => {
+  const header = read("ui/src/nav/header.tsx"), chat = read("ui/src/chat.tsx");
+  assert.match(header, /export function TabHeader[\s\S]*aria-label="Chats and bots"[\s\S]*aria-label="Apps and skills"[\s\S]*aria-label="Settings"/);
+  for (const f of ["ui/src/chat.tsx", "ui/src/tasks.tsx", "ui/src/nav/more.tsx"]) assert.match(read(f), /<TabHeader /, f);
+  assert.match(chat, /\{tabs \? \([\s\S]*?<TabHeader [\s\S]*?\) : \([\s\S]*?aria-label="Back"/);
+  assert.match(header, /onBack && <button/);
   assert.match(main, /v.botId === mainId.current\) v = \{ kind: "list" \}/);
   assert.match(main, /e.botId === visibleChat\(\)/);
   assert.match(main, /hideBotId=\{activeId\}/);
   assert.match(main, /mausdroidBack = [\s\S]*?return true;\s*\}\s*return false;/);
-});
-
-test("For you counts only cards, replies and tasks", () => {
-  assert.equal(nav.waitingCount(0, 0, 0), 0);
-  assert.equal(nav.waitingCount(2, 3, 5), 10);
-  assert.match(main, /"for-you": waitingCount\(cards.length, pendingReplies, tasksNeedYou\)/);
-});
-
-test("primary headers, compact chat actions and search", () => {
-  for (const [file, name] of [["foryou", "For you"], ["nav/more", "Yours"]]) {
-    assert.ok(read(`ui/src/${file}.tsx`).includes(`<ScreenHeader title="${name}" />`));
-  }
-  assert.match(read("ui/src/nav/header.tsx"), /onBack && <button/);
-  assert.match(read("ui/src/nav/more.tsx"), /placeholder="Search"/);
-  assert.match(read("ui/src/chat.tsx"), /<summary aria-label="Chat options">[\s\S]*New chat[\s\S]*Edit bot/);
   assert.match(read("ui/public/app.css"), /\.chat-top \{[^}]*flex-wrap: nowrap/);
   assert.notEqual(nav.feature("more").icon, "more");
 });
 
-test("For you keeps urgency order, existing actions, live updates and a single approval surface", () => {
-  const feed = read("ui/src/foryou.tsx");
-  const order = ["Needs your OK", "Messages to reply to", "{!!tasks?.count && todo}", "Heads-up", "<Day go=", "{!tasks?.count && todo}", "Working on it", 'class="feed-links"'];
+test("the Tasks count is only cards, replies and tasks", () => {
+  assert.equal(nav.waitingCount(0, 0, 0), 0);
+  assert.equal(nav.waitingCount(2, 3, 5), 10);
+  assert.match(main, /tasks: waitingCount\(cards.length, pendingReplies, tasksNeedYou\)/);
+});
+
+test("Tasks keeps urgency order, existing actions, live updates and a single approval surface", () => {
+  const feed = read("ui/src/tasks.tsx");
+  const order = ["Needs your OK", "Important", "Suggested", "Heads-up", "Working on it", "Can wait"].map((t) => [t, feed.search(new RegExp(`title="${t}"|>${t}[ <{]`))]);
   let last = -1;
-  for (const title of order) {
-    assert.ok(feed.indexOf(title) > last, title);
-    last = feed.indexOf(title);
+  for (const [title, at] of order) {
+    assert.ok(at > last, `${title} is missing or out of order`);
+    last = at;
   }
-  for (const part of ["<CardView", "parseLink(h.action.link)", "alerts/read", "todos/${t.id}", "ongoing/${w.id}/stop", "useDay()", "Try again", "dandroid-feed"]) assert.ok(feed.includes(part), part);
-  assert.match(main, /view.kind !== "foryou" && <ApprovalTray/);
+  for (const part of ["<CardView", "parseLink(", "alerts/read", "/stop", "dandroid-feed", "Discard", "Later"]) assert.ok(feed.includes(part), part);
+  assert.match(main, /view.kind !== "tasks" && <ApprovalTray/);
   // The heads-up list leaves approvals out itself (tested in heads-up.test.mjs).
   assert.ok(read("engine/src/heads-up.ts").includes("|| a.cardId ||"));
   assert.doesNotMatch(feed, /setInterval|NextBand/);
+});
+
+test("Add to chat only writes the start of a message: nothing runs, sends or installs from it", () => {
+  const add = read("ui/src/add-sheet.tsx");
+  for (const part of ["Camera", "Photos", "Files", "Apps", "Skills"]) assert.ok(add.includes(`"${part}"`), part);
+  assert.deepEqual([...add.matchAll(/api(?:<\w+>)?\(([^)]*)\)/g)].map((m) => m[1]), ['"connected-apps"'], "it only reads your apps");
 });

@@ -1,4 +1,4 @@
-import { ConnectedApps } from "./connected-apps.tsx";
+import { ConnectedApps, connectApp } from "./connected-apps.tsx";
 import { Learned } from "./learned.tsx";
 import { AiBrain } from "./ai-brain.tsx";
 import { lazyScreen } from "./lazy.tsx";
@@ -8,7 +8,10 @@ import { fileSize } from "./files.ts";
 import { WordsIUse } from "./words.tsx";
 import { api } from "./api.ts";
 import type { Bot, Provider } from "./types.ts";
-import { IconBack, IconRing, IconSpark } from "./icons.tsx";
+import { IconArrow, IconBack, IconRing, IconSearch, IconSpark } from "./icons.tsx";
+import { FeatureIcon } from "./nav/components.tsx";
+import { ScreenHeader } from "./nav/header.tsx";
+import { searchFeatures, settingsDirectory, type Feature, type NavContext } from "./nav/registry.ts";
 import { Routines } from "./routines.tsx";
 import { Versions } from "./improve.tsx";
 import { Calendars } from "./calendars.tsx";
@@ -863,18 +866,8 @@ function AppsTab() {
           {kits.map((k) => (
             <button
               class="app-tile"
-              onClick={async () => {
-                const alias = (conns ?? []).some((c) => c.toolkit === k.slug) ? prompt(`Name this extra ${k.name} account (e.g. work, personal):`) ?? undefined : undefined;
-                try {
-                  const r = await api("composio/link", { body: { toolkit: k.slug, alias } });
-                  if (!(window as any).DanDroidNative) window.open(r.url, "_blank");
-                  toast("Finish signing in, then come back and tap Refresh");
-                } catch (e) {
-                  // Apps Composio doesn't sign in for (e.g. eBay) need your own developer app first.
-                  if (/Set up sign-in|own developer app|does not manage auth/i.test((e as Error).message)) setSetup({ slug: k.slug, name: k.name });
-                  else toast(`⚠️ ${(e as Error).message}`);
-                }
-              }}
+              // Apps Composio doesn't sign in for (e.g. eBay) need your own developer app first.
+              onClick={async () => (await connectApp(k, (conns ?? []).some((c) => c.toolkit === k.slug))) === "setup" && setSetup({ slug: k.slug, name: k.name })}
             >
               {k.logo ? <img src={k.logo} alt="" /> : null}
               <strong>{k.name}</strong>
@@ -2309,13 +2302,6 @@ function MemoryTab() {
 
 export const SETTINGS_TABS = ["Overview", "AI", "AI brain", "Things I've learned", "Voice & assistant", "Appearance", "Connected apps", "Tools", "Skills", "Routines & alerts", "Phone", "Website & devices", "Memory"] as const;
 
-/** Settings that need Dan's own hands: sign-ins and phone permissions. Everything else DanDroid sets when asked in chat. */
-const NEEDS_YOU = [
-  { tab: "AI", note: "Sign in to ChatGPT" },
-  { tab: "Connected apps", note: "Connect Google Calendar, Gmail and other apps" },
-  { tab: "Phone", note: "Notifications, battery and autostart" },
-];
-
 interface Spoken { on: boolean; supported: boolean; devices: { name: string; on: boolean; connected: boolean }[] }
 /** Updates said in your earbuds: on or off, which devices may speak, and a try-out. */
 function SpokenUpdates() {
@@ -2385,88 +2371,91 @@ function shownValue(name: string, v: unknown) {
   return WORDS[String(v)] ?? String(v);
 }
 
-/** Settings → Overview: one plain page. DanDroid changes settings itself when asked; this shows what it looks after. */
-function Overview({ setTab, openMain }: { setTab: (t: string) => void; openMain?: () => void }) {
+/** Settings, on one page: every screen in its group with its current value, a search box, and what DanDroid sets itself. */
+function Overview({ ctx, openFeature, openMain }: { ctx: NavContext; openFeature: (f: Feature) => void; openMain?: () => void }) {
   const [list] = useLoad<{ name: string; label: string; value: unknown }[]>("self-settings");
-  const consents = (list ?? []).filter((s) => s.name.startsWith("consent_"));
-  const rest = (list ?? []).filter((s) => !s.name.startsWith("consent_"));
-  const others = SETTINGS_TABS.filter((t) => t !== "Overview" && !NEEDS_YOU.some((n) => n.tab === t));
+  const [s] = useLoad<any>("settings");
+  const [q, setQ] = useState(settingsSearch.q);
+  const term = q.trim();
+  const look = loadAppearance();
+  const ai = s?.providers?.find((p: Provider) => p.id === s.defaultProvider);
+  /** What each page is set to now, where one short value says it. */
+  const now: Record<string, string | undefined> = {
+    "settings-ai": s && (ai?.label ?? "Not signed in"),
+    "settings-appearance": `${TEXT_SIZES.find((t) => t.scale === look.scale)?.label ?? `${Math.round(look.scale * 100)}%`} text, ${look.theme === "system" ? "same as phone" : look.theme}`,
+  };
+  const row = (f: Feature) => (
+    <button class="set-row" key={f.id} onClick={() => openFeature(f)}>
+      <FeatureIcon icon={f.icon} />
+      <span class="set-what"><span class="name">{f.name}</span><small>{now[f.id] ?? f.description}</small></span>
+      <span class="chev"><IconArrow /></span>
+    </button>
+  );
+  const value = (x: { name: string; label: string; value: unknown }) => (
+    <div class="ov-row" key={x.name}>
+      <dt>{shortLabel(x)}</dt>
+      <dd>{shownValue(x.name, x.value)}</dd>
+    </div>
+  );
+  const consents = (list ?? []).filter((x) => x.name.startsWith("consent_"));
+  const rest = (list ?? []).filter((x) => !x.name.startsWith("consent_"));
+  const found = term ? searchFeatures(term, ctx).filter((f) => f.id !== "settings-overview" && (f.category === "settings" || f.route?.kind === "settings")) : [];
+  const foundValues = term ? (list ?? []).filter((x) => `${shortLabel(x)} ${x.label}`.toLowerCase().includes(term.toLowerCase())) : [];
   return (
     <>
-      <div class="section overview-intro">
-        <p>DanDroid sets these for you. To change one, just tell Main, for example "quiet hours from 10pm to 6:30am" or "keep replies short".</p>
-        {openMain ? (
-          <button class="btn" onClick={openMain}>
-            Tell Main
-          </button>
-        ) : null}
-      </div>
-      <div class="section">
-        <h2>Needs you</h2>
-        <p class="help">Sign-ins and phone permissions are the only things DanDroid can't do for you.</p>
-        <div class="set-rows">
-          {NEEDS_YOU.map((n) => (
-            <button class="row set-row" onClick={() => setTab(n.tab)}>
-              <span class="name">{n.tab}</span>
-              <span class="muted">{n.note}</span>
-            </button>
-          ))}
+      <label class="search more-search">
+        <IconSearch />
+        <input type="text" inputMode="search" enterKeyHint="search" value={q} onInput={(e) => setQ(settingsSearch.q = val(e))} placeholder="Search settings" aria-label="Search settings" />
+      </label>
+      {term ? (
+        <div aria-live="polite">
+          {found.length ? <div class="section set-rows">{found.map(row)}</div> : null}
+          {foundValues.length ? <div class="section"><dl class="ov-list">{foundValues.map(value)}</dl><p class="help">To change one of these, tell Main.</p></div> : null}
+          {!found.length && !foundValues.length ? <p class="muted">No setting called “{term}”. Tell Main what you'd like to change.</p> : null}
         </div>
-      </div>
-      <div class="section">
-        <h2>Looked after for you</h2>
-        {!list ? (
-          <p class="muted">Loading…</p>
-        ) : (
-          <dl class="ov-list">
-            {rest.map((s) => (
-              <div class="ov-row">
-                <dt>{shortLabel(s)}</dt>
-                <dd>{shownValue(s.name, s.value)}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        {consents.length ? (
-          <details class="fold">
-            <summary>Done without asking ({consents.length})</summary>
-            <dl class="ov-list">
-              {consents.map((s) => (
-                <div class="ov-row">
-                  <dt>{shortLabel(s)}</dt>
-                  <dd>{shownValue(s.name, s.value)}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
-        ) : null}
-      </div>
-      <details class="section fold">
-        <summary>All settings</summary>
-        <div class="set-rows">
-          {others.map((t) => (
-            <button class="row set-row" onClick={() => setTab(t)}>
-              <span class="name">{t}</span>
+      ) : (
+        <>
+          {openMain ? (
+            <button class="set-tell" onClick={openMain}>
+              <span class="orb still" aria-hidden="true" />
+              <span class="set-what"><span class="name">Just tell Main</span><small>“Quiet hours from 10pm to 6:30am”, or “keep replies short”</small></span>
+              <span class="chev"><IconArrow /></span>
             </button>
+          ) : null}
+          {settingsDirectory(ctx).map((g) => (
+            <section key={g.name} aria-label={g.name}>
+              <h2 class="set-title">{g.name}</h2>
+              <div class="section set-rows">{g.items.map(row)}</div>
+            </section>
           ))}
-        </div>
-      </details>
+          <section aria-label="Set by telling Main">
+            <h2 class="set-title">Set by telling Main</h2>
+            <details class="section fold">
+              <summary>What it's set to now{list ? ` (${rest.length})` : ""}</summary>
+              {list ? <dl class="ov-list">{rest.map(value)}</dl> : <p class="muted">Loading…</p>}
+            </details>
+            {consents.length ? (
+              <details class="section fold">
+                <summary>Done without asking ({consents.length})</summary>
+                <dl class="ov-list">{consents.map(value)}</dl>
+              </details>
+            ) : null}
+          </section>
+        </>
+      )}
     </>
   );
 }
+/** Kept while the app is open, so Back returns to the same results. */
+const settingsSearch = { q: "" };
 
-export function Settings({ openUsage, tab, setTab, bots, onBack, openMain }: { tab: string; setTab: (t: string) => void; bots: Bot[]; onBack: () => void; openUsage?: () => void; openMain?: () => void }) {
+export function Settings({ ctx, openFeature, openUsage, tab, setTab, bots, onBack, openMain }: { ctx: NavContext; openFeature: (f: Feature) => void; tab: string; setTab: (t: string) => void; bots: Bot[]; onBack: () => void; openUsage?: () => void; openMain?: () => void }) {
   const overview = tab === "Overview" || !SETTINGS_TABS.includes(tab as any);
   return (
     <>
-      <div class="topbar">
-        <button class="icon-btn" onClick={overview ? onBack : () => setTab("Overview")} aria-label={overview ? "Back" : "Back to settings"}>
-          <IconBack />
-        </button>
-        <h1 style={tab === "Things I've learned" ? { whiteSpace: "normal", overflowWrap: "anywhere" } : undefined}>{overview ? "Settings" : tab}</h1>
-      </div>
-      <div class="page">
-        {overview ? <Overview setTab={setTab} openMain={openMain} /> : tab === "AI" ? <AiTab openUsage={openUsage} bots={bots} openBrain={() => setTab("AI brain")} /> : tab === "AI brain" ? <AiBrain /> : tab === "Things I've learned" ? <Learned /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
+      <ScreenHeader title={overview ? "Settings" : tab} onBack={onBack} />
+      <div class="page settings-page">
+        {overview ? <Overview ctx={ctx} openFeature={openFeature} openMain={openMain} /> : tab === "AI" ? <AiTab openUsage={openUsage} bots={bots} openBrain={() => setTab("AI brain")} /> : tab === "AI brain" ? <AiBrain /> : tab === "Things I've learned" ? <Learned /> : tab === "Voice & assistant" ? <VoiceTab bots={bots} /> : tab === "Appearance" ? <AppearanceTab /> : tab === "Connected apps" ? <AppsTab /> : tab === "Tools" ? <ToolsTab /> : tab === "Skills" ? <SkillsTab /> : tab === "Routines & alerts" ? <RoutinesTab bots={bots} /> : tab === "Phone" ? <PhoneTab /> : tab === "Website & devices" ? <WebsiteTab /> : <MemoryTab />}
       </div>
     </>
   );
@@ -2488,7 +2477,7 @@ function ToolBadges({ t }: { t: any }) {
   );
 }
 
-/** Settings → Tools: every tool, and which bots have it. */
+/** Apps and skills → Tools: every tool, and which bots have it. */
 function ToolsTab() {
   const [d, reload] = useLoad<any>("tools");
   const [changes, reloadC] = useLoad<any[]>("bot-changes");
@@ -2577,7 +2566,7 @@ function BotTools({ b, set }: { b: Partial<Bot>; set: (p: Partial<Bot>) => void 
     <div class="section">
       <h2>Tools</h2>
       <p class="help">
-        {avail.length - avail.filter((t: any) => off.has(t.name)).length} of {avail.length} tools on. Untick any this bot shouldn't use. All bots' tools: Settings → Tools.
+        {avail.length - avail.filter((t: any) => off.has(t.name)).length} of {avail.length} tools on. Untick any this bot shouldn't use. All bots' tools: Apps and skills → Tools.
       </p>
       <button class="btn secondary small" onClick={() => setOpen(!open)}>
         {open ? "Hide tools" : "Show tools"}

@@ -4,7 +4,24 @@ import { toast } from "./actions.tsx";
 
 type Account = { id: string; label: string; status: "connected" | "needs sign-in" | "sign-in not finished"; stops: string[] };
 type App = { app: string; name: string; accounts: Account[]; used: { what: string; times: number }[]; failed: number; by: string[]; last?: string };
-type List = { composio: boolean; problem?: string; apps: App[]; earlier: App[] };
+export type AppList = { composio: boolean; problem?: string; apps: App[]; earlier: App[] };
+
+export const APP_STATUS: Record<string, string> = { connected: "Connected", "needs sign-in": "Needs you to sign in again", "sign-in not finished": "Sign-in not finished" };
+
+/** Opens an app's own sign-in page. "setup": it needs a developer app first (Connected apps has the form for that). */
+export async function connectApp(kit: { slug: string; name: string }, already: boolean): Promise<"opened" | "setup" | "failed"> {
+  const alias = already ? prompt(`Name this extra ${kit.name} account (e.g. work, personal):`) ?? undefined : undefined;
+  try {
+    const r = await api("composio/link", { body: { toolkit: kit.slug, alias } });
+    if (!(window as any).DanDroidNative) window.open(r.url, "_blank");
+    toast("Finish signing in, then come back and tap Refresh");
+    return "opened";
+  } catch (e) {
+    if (/Set up sign-in|own developer app|does not manage auth/i.test((e as Error).message)) return "setup";
+    toast(`⚠️ ${(e as Error).message}`);
+    return "failed";
+  }
+}
 
 function Uses({ app }: { app: App }) {
   if (!app.used.length && !app.failed) return <p class="help">Not used this week.</p>;
@@ -19,11 +36,11 @@ function Uses({ app }: { app: App }) {
 
 /** Every app DanDroid can reach, what each was used for this week, and Disconnect. */
 export function ConnectedApps({ changed }: { changed?: () => void }) {
-  const [list, setList] = useState<List | null>(null);
+  const [list, setList] = useState<AppList | null>(null);
   const [error, setError] = useState("");
   const [asking, setAsking] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = () => api<List>("connected-apps").then((l) => (setList(l), setError(""))).catch((e) => setError((e as Error).message));
+  const load = () => api<AppList>("connected-apps").then((l) => (setList(l), setError(""))).catch((e) => setError((e as Error).message));
   useEffect(() => {
     void load();
     window.addEventListener("dandroid-apps", load);
@@ -51,7 +68,7 @@ export function ConnectedApps({ changed }: { changed?: () => void }) {
       <h3>{app.name}</h3>
       {app.accounts.map((a) => <div key={a.id}>
         <div class="kv saved-detail">
-          <span>{a.label}<br /><small>{a.status === "connected" ? "Connected" : a.status === "needs sign-in" ? "Needs you to sign in again" : "Sign-in not finished"}</small></span>
+          <span>{a.label}<br /><small>{APP_STATUS[a.status]}</small></span>
           {asking !== a.id && <button class="btn secondary small" onClick={() => setAsking(a.id)} aria-label={`Disconnect ${app.name}, ${a.label}`}>Disconnect</button>}
         </div>
         {asking === a.id && <div role="group" aria-label={`Disconnect ${app.name}, ${a.label}?`}>

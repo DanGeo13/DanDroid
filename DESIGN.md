@@ -1,493 +1,84 @@
 ---
 name: DanDroid
-description: A personal assistant signposted like a good airport, where one yellow band names the next thing that needs you.
+description: A calm dark room with one light on. Quiet cards, plain words, and one glowing orb that is DanDroid.
 colors:
   signal-yellow: "#ffcc00"
-  sign-black: "#0b0b0b"
-  on-sign-muted: "#4a3d00"
-  pictogram-white: "#ffffff"
-  hall-grey: "#f1f1ee"
-  panel-white: "#ffffff"
-  panel-grey: "#e8e8e3"
-  muted-ink: "#4d4d48"
-  hairline: "#d4d4cd"
-  danger-red: "#c4262e"
-  ok-green: "#16794a"
-  warn-amber: "#9a5a00"
-  night-hall: "#0c0c0c"
-  night-panel: "#151515"
-  night-raised: "#1a1a19"
-  night-bubble: "#1f1f1e"
-  night-panel-grey: "#232321"
-  night-ink: "#f3f3ef"
-  night-muted: "#aaaaa2"
-  night-hairline: "#2e2e2b"
-  night-picto-black: "#000000"
-  night-danger: "#ff6b6b"
-  night-ok: "#4cd391"
-  night-warn: "#f5b041"
+  on-yellow: "#0b0b0b"
+  night: "#0b0b0b"
+  night-card: "#1b1b1a"
+  night-inset: "#2b2b29"
+  night-float: "#262624"
+  night-text: "#f4f4f0"
+  night-muted: "#a8a8a1"
+  day: "#f4f4f2"
+  day-card: "#ffffff"
+  day-inset: "#eaeae6"
+  day-text: "#141413"
+  day-muted: "#5c5c56"
 typography:
-  display:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "4.6rem"
-    fontWeight: 700
-    lineHeight: 0.82
-    letterSpacing: "-0.03em"
-    fontFeature: "tnum"
-  headline-sign:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "2rem"
-    fontWeight: 700
-    lineHeight: 1.1
-  headline-call:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "1.6rem"
-    fontWeight: 700
-  headline:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "1.35rem"
-    fontWeight: 700
-    lineHeight: 1.1
-  brand:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "1.3rem"
-    fontWeight: 700
-    letterSpacing: "-0.02em"
-  title:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "1.25rem"
-    fontWeight: 700
-    letterSpacing: "-0.01em"
-  title-section:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "1.1rem"
-    fontWeight: 700
-  title-row:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "1.05rem"
-    fontWeight: 700
-    lineHeight: 1.25
-  body:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "1.03rem"
-    fontWeight: 400
-    lineHeight: 1.45
-  title-card:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "1rem"
-    fontWeight: 700
-  body-call:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.95rem"
-    fontWeight: 400
-  control:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.92rem"
-    fontWeight: 600
-  body-compact:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.9rem"
-    fontWeight: 400
-  note:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.88rem"
-    fontWeight: 400
-  body-small:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.86rem"
-    fontWeight: 400
-    lineHeight: 1.45
-  label:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.85rem"
-    fontWeight: 600
-  help:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.84rem"
-    fontWeight: 400
-  label-group:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.82rem"
-    fontWeight: 600
-    letterSpacing: "0.07em"
-  meta:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.8rem"
-    fontWeight: 500
-  sub:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.78rem"
-    fontWeight: 500
-  micro:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.75rem"
-    fontWeight: 400
-  caption:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.72rem"
-    fontWeight: 400
-    fontFeature: "tnum"
-  stamp:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.68rem"
-    fontWeight: 400
-    fontFeature: "tnum"
-  badge-mini:
-    fontFamily: "Hind, Roboto, Noto Sans, sans-serif"
-    fontSize: "0.65rem"
-    fontWeight: 700
-    fontFeature: "tnum"
-rounded:
-  cut: "0.15rem"
-  tag: "0.25rem"
-  badge: "0.3rem"
-  inset: "0.35rem"
-  tile: "0.4rem"
-  sign: "0.45rem"
-  nested: "0.5rem"
-  bubble: "0.6rem"
-  logo: "1.2rem"
-  dot: "50%"
-spacing:
-  xs: "0.3rem"
-  sm: "0.5rem"
-  md: "0.8rem"
-  lg: "1rem"
-  xl: "1.2rem"
-components:
-  button-primary:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.pictogram-white}"
-    typography: "{typography.label}"
-    rounded: "{rounded.sign}"
-    padding: "0.6rem 1.1rem"
-    height: "2.9rem"
-  button-primary-active:
-    backgroundColor: "{colors.night-picto-black}"
-  button-primary-dark:
-    backgroundColor: "{colors.night-ink}"
-    textColor: "{colors.sign-black}"
-  button-small:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.pictogram-white}"
-    typography: "{typography.body-small}"
-    rounded: "{rounded.sign}"
-    padding: "0.45rem 0.9rem"
-    height: "2.5rem"
-  button-secondary:
-    backgroundColor: "transparent"
-    textColor: "{colors.sign-black}"
-    rounded: "{rounded.sign}"
-    padding: "0.6rem 1.1rem"
-    height: "2.9rem"
-  button-danger:
-    backgroundColor: "{colors.danger-red}"
-    textColor: "{colors.pictogram-white}"
-    rounded: "{rounded.sign}"
-    height: "2.9rem"
-  button-danger-dark:
-    backgroundColor: "{colors.night-danger}"
-    textColor: "{colors.sign-black}"
-  icon-button:
-    backgroundColor: "transparent"
-    textColor: "{colors.sign-black}"
-    rounded: "{rounded.sign}"
-    size: "3rem"
-  sign-band:
-    backgroundColor: "{colors.signal-yellow}"
-    textColor: "{colors.sign-black}"
-    typography: "{typography.title}"
-    padding: "0.5rem"
-    height: "3.8rem"
-  next-band:
-    backgroundColor: "{colors.signal-yellow}"
-    textColor: "{colors.sign-black}"
-    typography: "{typography.display}"
-    padding: "0.3rem 1rem 1rem"
-  next-panel:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.pictogram-white}"
-    typography: "{typography.title-row}"
-    rounded: "{rounded.sign}"
-    padding: "0.75rem"
-    height: "3.5rem"
-  next-panel-square:
-    backgroundColor: "{colors.pictogram-white}"
-    textColor: "{colors.sign-black}"
-    rounded: "{rounded.inset}"
-    size: "2.9rem"
-  pictogram-square:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.pictogram-white}"
-    rounded: "{rounded.sign}"
-    size: "3rem"
-  list-heading:
-    backgroundColor: "{colors.panel-white}"
-    textColor: "{colors.sign-black}"
-    typography: "{typography.title-row}"
-    padding: "0.7rem 1rem 0.5rem 1.1rem"
-  list-row:
-    backgroundColor: "transparent"
-    textColor: "{colors.sign-black}"
-    typography: "{typography.title-row}"
-    padding: "0.65rem 0.9rem"
-  sign-bar:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.pictogram-white}"
-    typography: "{typography.label}"
-    height: "3.4rem"
-  sign-bar-active:
-    textColor: "{colors.signal-yellow}"
-  sign-pane:
-    backgroundColor: "{colors.signal-yellow}"
-    textColor: "{colors.sign-black}"
-    typography: "{typography.headline-sign}"
-    rounded: "{rounded.sign}"
-    padding: "1.1rem 1.4rem"
-  tab:
-    backgroundColor: "transparent"
-    textColor: "{colors.sign-black}"
-    typography: "{typography.label}"
-    rounded: "{rounded.sign}"
-    padding: "0.5rem 0.9rem"
-    height: "2.6rem"
-  tab-on:
-    backgroundColor: "{colors.signal-yellow}"
-    textColor: "{colors.sign-black}"
-  badge:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.signal-yellow}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.badge}"
-    padding: "0.05rem 0.45rem"
-  pill:
-    backgroundColor: "{colors.panel-grey}"
-    textColor: "{colors.muted-ink}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.tag}"
-    padding: "0.1rem 0.45rem"
-  card-header:
-    backgroundColor: "{colors.signal-yellow}"
-    textColor: "{colors.sign-black}"
-    typography: "{typography.title-card}"
-    padding: "0.6rem 0.9rem"
-  input:
-    backgroundColor: "{colors.panel-grey}"
-    textColor: "{colors.sign-black}"
-    typography: "{typography.body}"
-    rounded: "{rounded.sign}"
-    padding: "0.7rem 0.85rem"
-  bubble-mine:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.pictogram-white}"
-    rounded: "{rounded.bubble}"
-    padding: "0.6rem 0.85rem"
-  bubble-theirs:
-    backgroundColor: "{colors.panel-white}"
-    textColor: "{colors.sign-black}"
-    rounded: "{rounded.bubble}"
-    padding: "0.6rem 0.85rem"
-  toast:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.pictogram-white}"
-    typography: "{typography.body-compact}"
-    rounded: "{rounded.sign}"
-    padding: "0.75rem 1rem"
-  location-banner:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.signal-yellow}"
-    typography: "{typography.label-group}"
-    rounded: "{rounded.sign}"
-    padding: "0.45rem 0.9rem"
-  location-banner-done:
-    backgroundColor: "{colors.sign-black}"
-    textColor: "{colors.pictogram-white}"
+  body: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1.03rem", fontWeight: 400, lineHeight: 1.45 }
+  title: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1.3rem", fontWeight: 650 }
+  greeting: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1.6rem", fontWeight: 600 }
+  help: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "0.92rem", fontWeight: 400 }
+rounded: { inside: "0.8rem", card: "1.25rem", sheet: "1.6rem", control: "999px" }
+spacing: { sm: "0.6rem", md: "1.1rem", lg: "1.6rem" }
 ---
 
-# Design System: DanDroid
+# Design: DanDroid
 
-## Overview
+The colours and sizes that ship are the variables at the top of [`ui/public/app.css`](ui/public/app.css). If this file
+and that one disagree, fix whichever is wrong in the same change.
 
-**Creative North Star: "The Terminal Sign"**
+## The idea
 
-DanDroid is signposted like a good international airport. The traveller never hunts: one signal-yellow band says how many things need him and names the single next one, with an arrow pointing the way. Everything else in the hall is calm sign black on white and pale grey, ruled with hairlines and heavy frame rules, carried by one humanist sans in sentence case. Yellow is not decoration; it means "this is where you are going" or "this needs you", and nothing else.
+A calm dark room with one light on. The light is DanDroid: a glowing yellow orb. Everything else is quiet, so what
+needs Dan is easy to see. Dan asked for this on 24 Dec 2026, after using an assistant app whose approach he liked:
+it starts the day by itself, everything has one obvious place, there's one Settings page, and suggestions are cards you
+run or throw away. We follow that approach. We don't copy that app's logo, pictures, fonts or wording.
 
-The system is a sign system first and an app second. Every screen opens on a yellow sign band naming its destination in bold black, closed off by a heavy black rule; each primary screen closes at the foot with a black sign bar. Destinations are identified by marker-drawn pictograms set in black inset squares, the way a terminal marks gates, toilets and baggage. The drawn line is the personal part: strokes cross at the corners and overshoot their ends like a marker sketch, which keeps the rigour of wayfinding from turning corporate. Density is phone-first and glanceable, built for one-handed taps between lessons, in the car and on the couch.
+What stays DanDroid's own: the orb, the hand-drawn pictograms, signal yellow, Main and its helpers, and never sending,
+paying or deleting without Dan's OK.
 
-Light mode is the daylit concourse (pale grey hall, white panels, black frames). Dark mode is the terminal at night: the hall goes black, frames turn near-white, and the yellow sign stays lit at full strength. It replaced the earlier teal and purple gradient look outright; no gradient, glow or brand tint survives in the system.
+## Rules
 
-**Key Characteristics:**
-- Signal yellow reserved for wayfinding: sign bands, needs-you counts, the selected or followed item, and outlines on black notices.
-- Sign black carries text, primary actions, frames, rules, pictogram squares and the foot sign bar.
-- One face, Hind, self-hosted; bold for destinations, sentence case throughout.
-- Marker-sketch pictograms with crossing corners and overshoots, drawn large; arrows locked to the edge they point past.
-- Squared panels (about 7px), hairline and heavy rules, no gradients, no drop shadows on panels.
-- The next-decision band is the signature: a monumental count with a split-flap flip.
+1. **Yellow means DanDroid or "needs you".** The orb, counts, and the dot on live work. Never a background, a button or a
+   decoration.
+2. **No boxes in boxes.** Cards sit on the page by being a little lighter than it. No outlines and no heavy rules. Hairlines
+   only between rows of one list.
+3. **One main button.** Near-white in the dark, near-black in the light. Everything else is a quiet grey pill.
+4. **A suggestion is a card.** What it is, why it came up, then **Start** and **Discard**. Nothing starts by itself.
+5. **Say what's happening in words.** "Working on it", "Needs you", "Ready for you to check". Status comes from recorded
+   steps, never a guess, and never from colour alone.
+6. **Show the current value.** A settings row says what it's set to now ("Large text, dark"), not what the page is for.
+7. **Motion explains.** The orb moves only while DanDroid works, listens or talks. With reduced motion on, nothing moves.
+8. **Everything is in rem,** so Text size scales it all. Nothing is smaller than .8rem. Controls are at least 3rem (48dp).
+9. **Text is easy to read.** At least 4.5 to 1 against what it sits on, in both themes. Measured lowest: 5.0 to 1.
+10. **Sentence case, plain words.** No jargon, no all caps, no slang greetings.
 
-## Colors
+## Pieces
 
-A two-ink sign palette, yellow and black, on neutral grounds; status colours stay small and functional.
+- **Typeface:** Figtree (SIL Open Font License, in `ui/public`), one variable file. Weights 400 to 650.
+- **Pictograms:** the hand-drawn set in `ui/src/icons.tsx`. Strokes overshoot and cross. No emoji for controls and no stock
+  icon sets.
+- **Orb:** `.orb` in app.css. Still when idle, moving while it thinks, following your voice while you talk.
+- **Header of the three tabs:** `TabHeader`. Chats and bots on the left; the orb with one line about what it's doing, or the
+  title, in the middle; Apps and skills and Settings on the right. Other screens use `ScreenHeader`, with Back.
+- **Bottom bar:** `PrimaryNav`, one floating pill with Chat, Tasks and Yours.
+- **Day card:** `day-card.tsx`, at the start of the day in Main's chat. A greeting, one sentence made from real counts, up to
+  two suggestions, and links to the Morning Brief and Tasks. Plain code writes it, not AI.
+- **Helpers:** a small strip above the message box in Main's chat, one pill per bot that Main has set to work.
+- **Message box:** + on the left; the microphone and one round button on the right. The round button is Send when there's
+  something to send, End while you're talking, Stop while it works, otherwise the orb (Speak). A longer message gets the
+  full width, with the buttons in a row underneath.
+- **Dictating:** the message box becomes a line that follows your voice, with Cancel, Done and Send.
+- **Talking:** the orb sits above the message box and the chat stays. No beeps, no mechanics on show. A bot that calls Dan
+  still gets the full screen.
+- **Sheets:** `Sheet` in `mobile.tsx`. Used for "Add to chat" and other quick choices.
+- **Rows:** `SignRow` for places to go, `.set-row` for settings, apps and skills. Icon, name, one short line, arrow.
+- **Big text on a narrow phone:** `data-tight` on the page (set in `appearance.ts`) switches the few places that need another
+  layout.
 
-### Primary
-- **Signal Yellow** (#ffcc00): the wayfinding ink. Fills every sign band, the next-decision band, the desktop empty-pane sign, the selected tab, segment and keyword chip, card headers on bot approval cards, and the active item in the black sign bar. On black it is the needs-you badge figure, the "who" line and arrow in the next panel, the location banner's text, and the 2px outline around the toast and location banner. In dark mode it is unchanged; the sign stays lit.
-- **Sign Black** (#0b0b0b): the other ink. Body text, primary and small buttons (including New bot), pictogram squares, the 3px frame rule under every band and above the sign bar, the next panel, the sign bar, the toast and the location banner. Pressed primary deepens to pure black.
+## Not this
 
-### Secondary
-- **Sign Shadow Ink** (#4a3d00): muted text that sits on yellow only (subtitles under the screen name, the "Next: ..." line under the count, the small line on the empty-pane sign). Never used off the yellow.
-- **Pictogram White** (#ffffff): pictogram strokes inside black squares, text on black panels and buttons, the inverse square inside the next panel, and the location banner's "done" text.
-
-### Neutral
-- **Daylight Hall** (#f1f1ee): the page ground in light mode.
-- **Panel White** (#ffffff): lists, the sticky "Your bots" heading, sidebars, raised sections, cards and incoming chat bubbles.
-- **Concourse Grey** (#e8e8e3): inputs, the search field, attach and mic buttons, tool rows, quiet pills.
-- **Muted Ink** (#4d4d48): secondary text, previews, timestamps, group labels, row arrows.
-- **Hairline** (#d4d4cd): 1px dividers between list rows and around incoming bubbles.
-- **Night Hall** (#0c0c0c), **Night Panel** (#151515), **Night Raised** (#1a1a19), **Night Bubble** (#1f1f1e), **Night Concourse** (#232321): the dark grounds, panels, incoming bubbles and fields.
-- **Night Ink** (#f3f3ef) and **Night Muted** (#aaaaa2): dark-mode text. Night Ink is also the dark primary-button fill and the dark strong-rule colour.
-- **Night Hairline** (#2e2e2b): dark dividers. **Night Picto Black** (#000000): pictogram squares go true black so they still read against the night panel.
-
-### Strong rule
-The build carries one frame token for outlines and heavy rules on panels: sign black in light mode, night ink in dark mode. It draws card and Reply Desk outlines, settings section outlines, the share menu border, the selected tab edge, the rule under the "Your bots" heading and the ring around the logo on onboarding. The rules under the yellow bands stay sign black in both themes because they belong to the lit sign.
-
-### Status
-- **Danger Red** (#c4262e, night #ff6b6b): delete and decline buttons, error outlines, the live recording mic. In dark mode the danger button carries sign-black text on the light red.
-- **Go Green** (#16794a, night #4cd391): "on" and connected pills, the live dot on a working bot, the listening ring on a call.
-- **Caution Amber** (#9a5a00, night #f5b041): warning pills and the warning banner wash.
-
-### Named Rules
-**The Wayfinding-Only Rule.** Signal yellow appears only where it guides or alerts: a band naming where you are, a count of what needs you, the item you have selected, or the edge of a black notice. If a yellow element does not answer "where am I" or "what needs me", it is not yellow.
-
-**The Two Inks Rule.** Actions and emphasis are black (near-white in dark mode), never a third accent colour. The accent tokens in the build alias to sign black on purpose.
-
-**The Lit Sign Rule.** Dark mode inverts the hall, not the signs: bands, the next panel, the sign bar, the toast and the location banner keep their light-mode yellow and black.
-
-## Typography
-
-**Display Font:** Hind (with Roboto, Noto Sans, sans-serif)
-**Body Font:** Hind (same family)
-**Label/Mono Font:** none distinct; code in chat uses the system monospace at 0.85em of its context.
-
-**Character:** One humanist sans in four self-hosted weights (400, 500, 600, 700, latin and latin-ext). It reads like terminal signage: open, legible at speed, bold where it names a destination. All sizes are in rem and the root is 16px times the user's text-size setting, so the whole system scales with Settings, Appearance, Text size.
-
-### Hierarchy
-The ramp is dense at the small end because the app is information-heavy on a phone; every step below is in use.
-- **Display** (700, 4.6rem, line-height 0.82, -0.03em, tabular figures): the needs-you count in the next-decision band. One per screen, For you only.
-- **Headlines** (700): the desktop empty-pane sign (2rem, 1.1), the bot's name on the call screen (1.6rem), the "things need you" label beside the count (1.35rem, 1.1).
-- **Titles** (700): the brand name (1.3rem, -0.02em), the destination in every sign band (1.25rem, -0.01em), settings section headings, the "Nothing needs you" line and the call button (1.1rem), bot names, the next item and the "Your bots" heading (1.05rem, 1.25), card headers and sheet headings (1rem).
-- **Body** (400, 1.03rem, 1.45; chat bubbles 1.5): messages, descriptions and running text. Bubbles cap at 42rem wide. Call transcript lines step to 0.95rem; toasts, share-menu items, suggestion text and the next panel's supporting line use 0.9rem; banners, slash-command items and inline notes 0.88rem; row previews and small buttons 0.86rem.
-- **Controls and labels** (500 to 600): segments (0.92rem), tabs, chips, sign bar captions and share-menu headings (0.85rem), help text (0.84rem, 400), list group labels "Pinned" and "Others" (0.82rem, 600, muted, 0.07em tracking, sentence case) and the location banner (0.82rem), field labels and tool rows (0.8rem), band subtitles and centred notes (0.78rem).
-- **Captions** (tabular figures): service tags, URLs and code blocks (0.75rem), times, badges, pills and day dividers (0.72rem), message stamps (0.68rem), the tiny badge on a header icon (0.65rem, 700).
-
-### Named Rules
-**The Sentence Case Rule.** Every label, heading and button is in sentence case. No all-caps signage.
-
-**The Bold Destination Rule.** Weight 700 marks a destination or a decision (screen names, bot names, the count, the next item, the "Your bots" heading). Running text stays 400; 500 and 600 are for supporting lines and controls.
-
-## Layout
-
-The shell fills the screen (100dvh) and each area scrolls independently. Up to 800px wide, Chat opens Main’s current conversation with a yellow header, messages, composer and black sign bar. Chats opens the list. From 801px the chat list and bar stay in the left column and Main opens on the right by default.
-
-Content pages use a 1rem gutter and a 54rem maximum width. Today, Tracker and Arrange a time cap their content at 44rem. Lists are full-bleed rows divided by hairlines rather than separate cards. Spacing steps are 0.3, 0.5, 0.8, 1 and 1.2rem; most panels pad 0.9 to 1rem. Navigation targets are at least 3rem (48dp at default size). Safe-area insets pad the top band, the composer, the sign bar, the toast and the location banner.
-
-## Elevation & Depth
-
-Flat. Depth comes from ink and rules, not shadow: a heavy 3px black rule closes every yellow band and opens the sign bar; panels are outlined with inset 2px (approval cards, Reply Desk cards, the share menu, the sticky list heading's rule) or 1.5px (settings sections) strokes in the strong-rule colour; list rows are separated by 1px hairlines. Grounds step from hall to panel to concourse grey. The toast and location banner, the two things that genuinely sit above the page, are black slabs edged with a crisp 2px signal-yellow outline instead of a drop shadow.
-
-### Shadow Vocabulary
-- **Notice edge** (`box-shadow: 0 0 0 2px #ffcc00`): the toast and the location banner; an outline, not a lift.
-- **Menu lift** (`box-shadow: 0 1px 0 rgba(0,0,0,.06), 0 6px 14px -8px rgba(0,0,0,.25)`; dark `0 1px 0 rgba(0,0,0,.5)`): the open share menu only, together with its 2px strong-rule border.
-- **Focus** (`box-shadow: 0 0 0 3px #ffcc00, 0 0 0 5px #0b0b0b`): the keyboard focus ring everywhere, a yellow ring framed in black like a sign edge.
-
-### Named Rules
-**The Ruled Not Raised Rule.** Separate things with a rule or an outline. A soft shadow is allowed only on an open menu; notices that sit above the page are edged in yellow, not lifted.
-
-## Shapes
-
-Squared sign panels: one radius (0.45rem, about 7px) for buttons, fields, cards, tabs, chips, pictogram squares, the next panel, the toast and the location banner. The steps that sit around it are all in use: 0.4rem for small tiles inside a sign (app icons), 0.35rem for the white square inside the next panel, 0.3rem for badges and day dividers, 0.25rem for pills and service tags (pills are squared, not capsules). Chat bubbles and the panels nested in cards (quoted context, review blocks, code in cards, share-menu items) round a little more at 0.6rem, with 0.5rem for a block nested one level deeper; a bubble's corner nearest the speaker is cut to 0.15rem. Circles (50%) are for status dots only. No pill-shaped buttons. The logo is the one generous corner: a yellow tile (24 on a 108 grid; 1.2rem on the 5.5rem onboarding logo) holding a drawn black droid, ringed in 2px of the strong-rule colour; in the sign band it is clipped to the sign radius inside a 2px black ring.
-
-## Components
-
-### Pictograms and sign squares
-The visual voice of the system. Pictograms are marker sketches on a 24 grid: strokes cross at corners and overshoot their ends, paths are deliberately uneven, one stroke weight (2.2; 2.3 inside squares), round caps and joins, inline SVG in the current text colour. They are drawn large enough that the hand shows: 1.6rem in header icon buttons, 1.75rem in the sign bar, 1.4rem under chat replies, 1.45rem in the send button, 64% of a sign square. Settings is a drawn sliders pictogram (three rules with knobs), not a gear. Bots get a portrait chosen by what they do (Maus a mouse; Inbox an envelope; Researcher a magnifier; Improver a wrench; brief bots a newspaper; anyone else a droid).
-- **Sign square:** a 3rem black square at the sign radius holding a white pictogram at 64%. Used for bot portraits in lists and headers, and scaled up (7rem) on the call screen.
-- **Inverse square:** inside the black next panel the square flips to white with a black pictogram.
-- **Edge arrow:** the drawn arrow sits at the trailing edge of every row and of the next panel, pointing past it: muted in rows, yellow in the next panel.
-
-**The Hand-Drawn Pictogram Rule.** Every icon in the product is a drawn pictogram from the house set, never an emoji, icon font or library glyph, and a destination's pictogram sits in a black sign square.
-
-### Next-decision band (signature)
-The yellow band on For you, continuing directly from the sign band above it. Left: the needs-you count in Display weight; beside it "thing needs you" or "things need you" with a muted "Next: answer a bot / a message to reply to / your notifications" line. Below: the black next panel (inverse pictogram square, the item's text in white bold, who and where in yellow, yellow edge arrow) that opens the item in one tap. Priority: a bot's approval or question first, then a message to reply to, then waiting tasks, then notifications. The Notifications row shows its own count. When nothing needs Dan it collapses to a single line: bell pictogram and "Nothing needs you".
-- **Motion:** when the count changes it flips like a split-flap board (0.38s, rotateX from -88deg through a 10deg overshoot, the house ease-out). Under reduced motion it changes instantly.
-
-### Heads-up cards
-On For you only, most urgent first, three at a time with "Show N more". Plain rows on the page ground, split by hairlines, not boxed: bold title, what happened, "Why: …", then source and time in muted small text. One primary small button that names where it goes, and a secondary Dismiss. The order is plain code (`engine/src/heads-up.ts`). A card only opens things. It never acts and never buzzes the phone.
-
-### Sign bands (headers)
-Every screen header is a yellow band at least 3.8rem tall with a 3px black rule beneath: back arrow, optional bot square, destination name in bold black (subtitle in sign shadow ink), and 48dp black icon buttons. Header badges are black with yellow figures. A primary button in a band is black with white text; a secondary is outlined in black.
-
-### Chats
-A sticky heading keeps New chat above Main, earlier chats, active helpers and the folded Other bots list and New bot. The root header shows the bot name, Chats on phones and Speak for a hands-free call. There is no Back arrow at the root.
-
-### Black sign bar
-Chat, For you and Yours always appear in that order from `PrimaryNav`. Keep the black ground and 3px rule in both themes. White pictograms (1.75rem) sit over 0.85rem semibold captions in targets at least 3.4rem high. The current destination turns signal yellow. The For you badge counts open cards, pending replies and tasks needing attention. The phone bar hides while composing.
-
-### Yours
-Full-width search comes first, then any pins, then Goals and routines, Saved and memory, Money and travel, Connected apps and Settings. Connected apps opens directly. Opening a group closes the previous one. Settings ends with Advanced, initially closed. Show pin stars only beside eligible rows inside open groups. Search groups results under Features, Bots and Saved.
-
-### Buttons
-- **Shape:** squared sign corners (0.45rem), at least 2.9rem tall; small buttons 2.5rem with 0.86rem text.
-- **Primary:** sign black with white semibold text (dark mode: night ink with black text), padded 0.6rem by 1.1rem.
-- **Pressed:** scales to 0.97 over 0.12s; primary deepens to pure black.
-- **Secondary:** transparent with a 2px inset outline in the text colour.
-- **Danger:** danger red with white text, for delete and decline only; in dark mode the light red carries black text.
-- **Icon buttons:** 3rem transparent squares holding a 1.6rem pictogram. Copy, play and share under replies are 2.75rem squares with 1.4rem pictograms in the text colour.
-
-### Tabs, segments and chips
-Outlined in 2px of the text colour, squared. The selected one fills signal yellow with black bold text: wayfinding marks where you are.
-
-Tracker tabs wrap when space is tight and keep a 3rem minimum touch target. Today opens the tracker from its upcoming items view.
-
-### Pills and badges
-Pills are squared tags (0.25rem) in 0.72rem semibold: quiet on concourse grey, "on" and warning pills tinted with a 14% wash of their status colour. Badges are black with yellow tabular figures at 0.3rem.
-
-### Cards and sections
-- **Approval and question cards:** raised panel outlined 2px in the strong-rule colour, with a full-width yellow header strip ruled off in black; actions sit underneath. Arrange a time reuses this card for appointment approval.
-- **Reply Desk cards:** panel bordered 2px in the strong-rule colour, a black service tag, the message, quoted context on concourse grey, the editable draft, and action buttons.
-- **Settings sections:** raised panels outlined 1.5px, 1rem padding, bold 1.1rem heading, muted help text. Arrange a time reuses the outlined sections for appointment details, availability and saved appointments.
-
-### Lists
-Full-width rows on the panel ground: sign square, bold name, muted one-line preview, tabular time, a black-and-yellow count badge, and the edge arrow. Rows divide with hairlines; pressed or active rows take a 7% black wash. Group labels ("Pinned", "Others") are small muted semibold sentence case.
-
-### Inputs / Fields
-Concourse grey fill, no visible border at rest, squared corners, 0.7rem by 0.85rem padding. On focus the field turns panel white with a black border; keyboard focus adds the yellow-and-black focus ring. The caret is black.
-
-### Chat
-Dan's messages are solid black bubbles with white text (night ink with black text in dark mode); a bot's are white with a hairline outline (night bubble in dark mode). Copy, play and share sit under every reply as icon buttons in the text colour. The composer is a panel strip with grey attach and camera buttons, the grey field, and a black send button.
-
-### Notices
-- **Toast:** a black slab at the sign radius above the sign bar, white 0.9rem text, edged with a 2px signal-yellow outline.
-- **Location banner:** a black slab pinned at the top, yellow 0.82rem text, the same yellow outline; it pulses while sharing and turns to white text on black when done.
-
-## Do's and Don'ts
-
-### Do:
-- **Do** reserve signal yellow (#ffcc00) for sign bands, needs-you counts, the selected item and the edge of black notices.
-- **Do** open every screen with a yellow sign band naming the destination in bold black, closed by a 3px black rule.
-- **Do** mark destinations with a marker-drawn pictogram in a 3rem black sign square, and end tappable rows with the drawn edge arrow.
-- **Do** keep the next-decision band to one count and one next item, collapsing to "Nothing needs you" when clear.
-- **Do** keep bands, the next panel, notices and the black sign bar lit at full strength in dark mode.
-- **Do** put list actions in the list's own sticky heading as a black button, not in a floating button over the content.
-- **Do** frame panels in the strong-rule colour (black by day, near-white by night).
-- **Do** size everything in rem so the text-size setting scales the whole interface, and keep targets at 3rem (48dp).
-- **Do** let every animation, including the split-flap count, collapse to instant under reduced motion.
-- **Do** register every screen in the navigation registry and build headers, rows and the bottom bar from the shared components in ui/src/nav/.
-
-### Don't:
-- **Don't** use gradients, glows, tinted brand washes or the previous teal and purple palette.
-- **Don't** introduce a third accent colour for actions; actions are black (near-white in dark mode).
-- **Don't** use emoji, icon fonts or stock icon libraries in place of the drawn pictogram set.
-- **Don't** use yellow as a decorative fill, a background for body content, or for anything that is not wayfinding.
-- **Don't** set labels or headings in all caps; signage here is sentence case.
-- **Don't** lift panels or notices with drop shadows; separate them with rules and outlines.
-- **Don't** float buttons over the list or the page.
-- **Don't** round panels, pills or buttons into capsules; outside chat bubbles and nested blocks (0.6rem) and the logo, corners stay at the sign radius or tighter.
+Coloured header bands, white outlines, gradients (other than the orb), shadows on cards, square badges, groups that hide
+what's inside them, an "Advanced" section, or a second place for the same setting.
