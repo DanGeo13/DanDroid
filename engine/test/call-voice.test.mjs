@@ -645,7 +645,7 @@ test("call: Natural Conversation on — fuller phrases, pauses between them, rep
     return { text: "ok" };
   });
   try {
-    await e.call("/api/settings/voice", "PUT", { speech: { naturalConversation: true, expressiveness: "balanced", responseLength: "adaptive" } });
+    await e.call("/api/settings/voice", "PUT", { speech: { naturalConversation: true, expressiveness: "balanced", responseLength: "adaptive", breaths: false } }); // (breaths sit inside the pauses measured here)
     assert.equal((await e.call("/api/settings")).data.voice.speech.naturalConversation, true);
     ph.st.heard.push("What's the weather like for the beach tomorrow?");
     const c = (await e.call("/api/calls/start", "POST", {})).data;
@@ -918,6 +918,20 @@ test("mute lets go of the microphone; unmute takes it back; dictation uses DanDr
     assert.equal(ph.st.listens.length, n, "not listening while muted");
     await e.call(`/api/calls/${c.id}/mute`, "POST", { on: false });
     await e.until(async () => ph.st.listens.length > n, "listening again");
+  } finally {
+    await done();
+  }
+});
+
+test("call: a reply that starts and then goes quiet still gets an update, and one 'let me check' is enough", async () => {
+  const { ph, e, done } = await callWith((last) => (last.includes("kettle") ? { chunks: ["I found a few of them. ", "The best one is the Breville."], chunkDelay: 4500 } : { text: "ok" }), { MAUSDROID_CALL_PROGRESS_MS: "3000" });
+  try {
+    ph.st.heard.push("Tell me about the kettle");
+    const c = (await e.call("/api/calls/start", "POST", {})).data;
+    await e.call(`/api/calls/${c.id}/run`, "POST", {});
+    const mine = async () => (await live(e, c.id)).lines.filter((x) => x.who === "maus").map((x) => x.text);
+    await e.until(async () => (await mine()).some((x) => /^Still /.test(x)), "an update after it went quiet", 9000);
+    await e.until(async () => (await mine()).some((x) => /Breville/.test(x)), "the rest of the answer", 9000);
   } finally {
     await done();
   }

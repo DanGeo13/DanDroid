@@ -697,7 +697,7 @@ route("PUT", "/api/settings/voice", (req) => {
     if ("assistantSpeak" in b) st.assistant.speak = Boolean(b.assistantSpeak);
     if (b.speech && typeof b.speech === "object") {
       const cur = { ...(st.voice.speech ?? {}) } as Record<string, unknown>;
-      for (const k of ["natural", "reactions", "smartWaiting", "interruptByVoice", "holdByVoice", "delegate", "humanStyle", "naturalConversation", "emotionalDelivery", "naturalPauses"]) if (k in b.speech) cur[k] = Boolean(b.speech[k]);
+      for (const k of ["natural", "reactions", "smartWaiting", "interruptByVoice", "holdByVoice", "delegate", "humanStyle", "naturalConversation", "emotionalDelivery", "naturalPauses", "breaths"]) if (k in b.speech) cur[k] = Boolean(b.speech[k]);
       if (["quick", "normal", "relaxed"].includes(b.speech.beat)) cur.beat = b.speech.beat;
       if (["brief", "adaptive", "detailed"].includes(b.speech.responseLength)) cur.responseLength = b.speech.responseLength;
       if (["subtle", "balanced", "expressive"].includes(b.speech.expressiveness)) cur.expressiveness = b.speech.expressiveness;

@@ -8,8 +8,9 @@ import { emit, subscribe } from "./events.ts";
 import { currentRunTags, onTurnEnd, sendToBot, stopBot } from "./agent.ts";
 import { getBot } from "./bots.ts";
 import { readMemory } from "./memory.ts";
-import { SPEECH_FALLBACK_NOTICE, say, speakable, voiceParams } from "./voice.ts";
-import { CUE_GUIDE, beatMs, heardText, interruptionKind, isHoldRequest, planPhrase, silenceFor, toolWords, stripCues, turnFinished, wakeFrom, type PlayItem } from "./speech-style.ts";
+import { firstWords, isPreamble, quietBefore, stillGoing } from "./thinking-aloud.ts";
+import { breathe, SPEECH_FALLBACK_NOTICE, say, speakable, voiceParams } from "./voice.ts";
+import { CUE_GUIDE, beatMs, heardText, interruptionKind, isHoldRequest, planPhrase, silenceFor, stripCues, turnFinished, wakeFrom, type PlayItem } from "./speech-style.ts";
 import { callSettings, endCall, getCall } from "./calls.ts";
 import { settings, speechPrefs } from "./settings.ts";
 import { MOOD_ENGINE, MOOD_GUIDE, deliver, feelingOf, type Said } from "./delivery.ts";
@@ -130,6 +131,8 @@ interface Hold {
   resumeSeq: number;
 }
 export interface Live {
+  /** Lately said while working ("let me check"), so it doesn't repeat itself. */
+  asides?: string[];
   callId: string;
   phase: Phase;
   /** Each line with when it was said, so overlapping speech keeps its order. */
@@ -346,6 +349,7 @@ export function allowListenSound(peek = false): boolean {
   return true;
 }
 
+let lungs = { turn: "", said: 0 };
 export async function play(l: Pick<Live, "player"> & Partial<Pick<Live, "note">>, turnId: string, phrases: Phrase[], opts: { flush?: boolean; leadMs?: number } = {}) {
   if (!phrases.length) return;
   if (!l.player) {
@@ -353,12 +357,14 @@ export async function play(l: Pick<Live, "player"> & Partial<Pick<Live, "note">>
     return;
   }
   const prefs = speechPrefs();
-  const items: (PlayItem & { seq: number })[] = withPace(phrases.flatMap((p) => p.items), prefs.paceVariety).filter((i) => {
+  // A reply arrives a phrase at a time: how much has been said since the last breath carries over.
+  if (lungs.turn !== turnId || opts.flush) lungs = { turn: turnId, said: 0 };
+  const items: (PlayItem & { seq: number })[] = breathe(withPace(phrases.flatMap((p) => p.items), prefs.paceVariety).filter((i) => {
     if (i.kind !== "clip") return true;
     if (!prefs.reactions) return false;
     // Laughs, sighs and breaths are part of what's said; listening sounds are rationed.
     return LISTEN_SOUNDS.has(i.name) ? allowListenSound() : true;
-  });
+  }), lungs);
   // The beat before answering is a timed silence at the front of the queue: the first phrase is
   // made during it, and if you start talking again it's cancelled with everything else.
   if (opts.leadMs && opts.leadMs > 30 && prefs.smartWaiting) items.unshift({ kind: "pause", ms: Math.round(Math.min(opts.leadMs, 1500)), seq: phrases[0].seq });
@@ -464,8 +470,13 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
   turn.timing = { heardMs: l.lastHeard?.tookMs, stt: l.lastHeard?.stt, silenceMs: l.lastHeard?.silenceMs, beatMs: Math.max(0, l.beatUntil - turn.startedAt), player: l.player };
   l.turn = turn;
   setPhase(l, "thinking");
+  let lastSound = Date.now();
+  let acked = false;
   const speakPiece = (piece: string, pauseMs = 0) => {
     if (turn.cancelled) return;
+    // It has just said this itself.
+    if (acked && !turn.phrases.length && !turn.done && isPreamble(stripCues(piece))) return;
+    lastSound = Date.now();
     const ph = makePhrase(turn.phrases.length, piece, l.player, nat && { ...nat, pauseMs: turn.phrases.length ? pauseMs : 0 }, turn.phrases.length && sp.naturalPauses ? pauseAfter(endOf(turn.phrases[turn.phrases.length - 1].text), sp.beat) : 0, moods);
     if (!ph.text && !ph.items.length) return;
     turn.phrases.push(ph);
@@ -501,6 +512,7 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     const msg = (e as any).message;
     if (e.type === "message" && msg?.role === "tool") turn.tool = String(msg.tool?.name ?? "");
     if (e.type !== "message.delta") return;
+    lastSound = Date.now();
     if (turn.timing && turn.timing.firstTokenAt === undefined && e.delta) turn.timing.firstTokenAt = Date.now();
     if (nat) {
       for (const p of nChunker.push(String(e.delta ?? ""))) speakNatural(p);
@@ -526,27 +538,41 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
   });
   // A slow job: say so quickly, keep working, and give a short progress update now and then.
   const prefs0 = speechPrefs();
-  const ackLines = ["Let me check.", "One sec, I'll look.", "Sure, checking now.", "On it."];
+  const said = l.asides ??= [];
+  const aside = (t: string) => {
+    said.push(t);
+    if (said.length > 8) said.shift();
+    lastSound = Date.now();
+    void sayAside(l, t);
+  };
   const ack = setTimeout(() => {
     if (turn.spoke || turn.done || turn.cancelled || turn.muted || !prefs0.delegate) return;
     turn.working = true;
-    void sayAside(l, ackLines[Math.floor(Math.random() * ackLines.length)]);
-  }, 2500);
+    acked = true;
+    aside(firstWords(text, said));
+  }, Math.max(1800, l.beatUntil - Date.now() + 1500));
   // A tiny "mm" shortly after you stop, only if the answer hasn't started yet (cancelled otherwise).
   const microAck = setTimeout(() => {
     if (turn.spoke || turn.done || turn.cancelled || turn.muted || !l.player || !allowListenSound()) return;
     void enqueueSpeech({ items: [{ kind: "clip", name: "hmm", seq: 0 }], turn: `micro:${id}`, ...voiceParams() }).catch(() => {});
   }, Math.max(1200, l.beatUntil - Date.now() + 900));
   const progressMs = Number(process.env.MAUSDROID_CALL_PROGRESS_MS ?? 15_000);
-  let progress: NodeJS.Timeout | null = null;
-  const firstProgress = setTimeout(() => {
-    const tick = () => {
-      if (turn.spoke || turn.done || turn.cancelled || turn.muted || !turn.working) return;
-      void sayAside(l, `Still ${toolWords(turn.tool ?? "")}.`);
-    };
-    tick();
-    progress = setInterval(tick, progressMs);
-  }, Math.round(progressMs / 2) + 2500);
+  // Quiet for too long and the answer isn't finished: say so. This counts real silence, so it also covers a reply that
+  // began ("Let me check.") and then went quiet while a tool ran.
+  let updates = 0;
+  let looking = false;
+  const progress = setInterval(async () => {
+    if (turn.done || turn.cancelled || turn.muted || !prefs0.delegate || looking) return;
+    if (!turn.working && !turn.spoke) return;
+    if (l.held || (l.turn && l.turn !== turn && !l.turn.done)) return void (lastSound = Date.now());
+    if (Date.now() - lastSound < quietBefore(updates) * (progressMs / 15_000)) return;
+    looking = true;
+    const st = await bridge<{ speaking?: boolean }>("/speech/state", {}, 3000).catch(() => null);
+    looking = false;
+    if (turn.done || turn.cancelled || turn.muted) return;
+    if (st?.speaking) return void (lastSound = Date.now());
+    aside(stillGoing(turn.tool ?? "", updates++, said));
+  }, Math.min(1000, progressMs / 5));
   const offEnd = onTurnEnd((b, reply, info) => {
     if (b !== botId || !(info?.tags ?? []).includes(id) || turn.done) return;
     turn.done = true;
@@ -582,8 +608,7 @@ function startTurn(l: Live, botId: string, text: string, name: string, note = ""
     clearTimeout(timer);
     clearTimeout(ack);
     clearTimeout(microAck);
-    clearTimeout(firstProgress);
-    if (progress) clearInterval(progress);
+    clearInterval(progress);
     if (earlyTimer) clearTimeout(earlyTimer);
     if (idleTimer) clearTimeout(idleTimer);
   };

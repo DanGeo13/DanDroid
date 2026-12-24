@@ -1616,7 +1616,7 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
   useEffect(() => {
     api("voice/engines").then((r) => setEngines(r.engines ?? [])).catch(() => setEngines([]));
   }, []);
-  const sp = { natural: true, reactions: true, smartWaiting: true, beat: "normal", interruptByVoice: true, holdByVoice: true, delegate: true, humanStyle: true, naturalConversation: false, responseLength: "adaptive", expressiveness: "balanced", emotionalDelivery: true, naturalPauses: true, ...(s.voice?.speech ?? {}) };
+  const sp = { natural: true, reactions: true, smartWaiting: true, beat: "normal", interruptByVoice: true, holdByVoice: true, delegate: true, humanStyle: true, breaths: true, naturalConversation: false, responseLength: "adaptive", expressiveness: "balanced", emotionalDelivery: true, naturalPauses: true, ...(s.voice?.speech ?? {}) };
   const set = (patch: object) => save({ speech: { ...sp, ...patch } });
   const phonon = (engines ?? []).find((e) => /phonon/i.test(`${e.name} ${e.label}`));
   const usingPhonon = Boolean(phonon && s.voice?.ttsEngine === phonon.name);
@@ -1673,6 +1673,7 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
       {row("humanStyle", "Human-sounding replies", "Every bot writes and speaks like a warm, direct person: no filler or fake empathy, matches your mood, has a view when you ask. Lists and steps only when they help. (Based on the Humanizer and behuman guides.)")}
       {row("natural", "Natural delivery", "Speaks phrase by phrase as replies arrive, with small changes in speed and pitch, and pauses where a person would pause. Calls, read-aloud replies and the assistant.")}
       {s.voice?.ttsEngine === "dandroid-warm" ? row("emotionalDelivery", "Tone that fits", "Pleased about good news, gentle when you've had a hard day, serious about a warning. Off = an even tone.") : null}
+      {row("breaths", "Breaths", "A soft breath now and then between sentences, where a person would take one, and never the same twice. Needs Natural delivery on.")}
       {row("reactions", "Expressive sounds", "Now and then, like a person: “mm-hmm”, a short laugh, a sigh or a breath, written by the AI where they fit and made in the same voice.")}
       {row("smartWaiting", "Wait when I pause mid-thought", "On calls, “the other thing is…” keeps listening instead of answering.")}
       <div class="field">
@@ -1692,7 +1693,7 @@ function NaturalSpeech({ s, save }: { s: any; save: (b: object) => void }) {
         </div>
       </div>
       {row("interruptByVoice", "Interrupt by talking", "On calls, just start talking: it stops at once and hears you from your first word. “Yeah” or “go on” lets it carry on; “wait, wait” stops it; it knows exactly what you'd heard.")}
-      {row("delegate", "“Let me check” and keep working", "On calls, slow jobs (email, calendar, research) get a quick “let me check”, a short progress update now and then, and keep running while you talk. Say “cancel that” to stop one.")}
+      {row("delegate", "“Let me check” and keep working", "On calls, slow jobs (email, calendar, research) get a few quick words that fit what you asked (“let me look at the forecast”), an update if it goes quiet for long, and keep running while you talk. Say “cancel that” to stop one.")}
       {row("holdByVoice", "“Hold on a sec”", "Puts the call on hold. It then listens on the phone only for the bot's name: “Maus, continue” or “Maus, what about…”. Side conversations stay private.")}
       <details class="field" open={Boolean(sp.naturalConversation)}>
         <summary>Natural conversation (new)</summary>

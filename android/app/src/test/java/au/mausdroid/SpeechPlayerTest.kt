@@ -224,6 +224,16 @@ class SpeechPlayerTest {
         f.delete()
     }
 
+    @Test fun breathsDifferInLengthLoudnessAndSound() {
+        fun peak(p: SpeechPlayer.Pcm) = p.samples.maxOf { kotlin.math.abs(it.toInt()) }
+        val a = SpeechPlayer.breath("breath", rate, 11, 220, 0.5f)
+        val b = SpeechPlayer.breath("breath", rate, 12, 400, 1f)
+        assertEquals(rate * 220 / 1000, a.samples.size)
+        assertEquals(rate * 400 / 1000, b.samples.size)
+        assertTrue(peak(a) in 100 until peak(b))
+        assertTrue(!SpeechPlayer.breath("breath", rate, 13, 400, 1f).samples.contentEquals(b.samples))
+    }
+
     @Test fun breathsAndSighsAreSoftShapedNoise() {
         val b = SpeechPlayer.breath("breath", rate)
         val s = SpeechPlayer.breath("sigh", rate)

@@ -23,7 +23,8 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
         abstract val tag: Tag?
         data class Speech(val text: String, val rate: Float = 1f, val pitch: Float = 1f, override val tag: Tag? = null, val mood: String? = null, val pace: List<Pair<Float, Float>> = emptyList()) : Item()
         data class Pause(val ms: Int, override val tag: Tag? = null) : Item()
-        data class Clip(val name: String, override val tag: Tag? = null) : Item()
+        /** [ms], [level] and [seed] shape a breath, so no two sound the same (0 = the usual one). */
+        data class Clip(val name: String, override val tag: Tag? = null, val ms: Int = 0, val level: Float = 1f, val seed: Int = 7) : Item()
         /** A recorded file (e.g. a podcast episode) from [startMs]; its position is reported while it plays. */
         data class Audio(val path: String, val startMs: Long = 0, override val tag: Tag? = null) : Item()
     }
@@ -181,7 +182,7 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
         }
         is Item.Pause -> Pcm(lastRate, ShortArray((lastRate.toLong() * item.ms.coerceIn(0, 5000) / 1000).toInt()))
         // A reaction that can't be made naturally becomes a short beat instead.
-        is Item.Clip -> synth.clip(item.name, voice)?.let { trimSilence(it) } ?: Pcm(lastRate, ShortArray(lastRate / 4))
+        is Item.Clip -> if (item.name == "breath" && item.ms > 0) breath("breath", lastRate, item.seed, item.ms.coerceIn(120, 700), item.level.coerceIn(0.2f, 1.2f)) else synth.clip(item.name, voice)?.let { trimSilence(it) } ?: Pcm(lastRate, ShortArray(lastRate / 4))
         is Item.Audio -> {
             val p = readWav(java.io.File(item.path).readBytes())
             val from = (item.startMs.coerceAtLeast(0) * p.rate / 1000).toInt().coerceAtMost(p.samples.size)
@@ -268,14 +269,14 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
         }
 
         /** A soft breath ("breath" = in-breath, "sigh" = out-breath): band-limited noise, breath-shaped, quiet. */
-        fun breath(kind: String, rate: Int, seed: Int = 7): Pcm {
-            val sec = if (kind == "sigh") 0.75 else 0.38
+        fun breath(kind: String, rate: Int, seed: Int = 7, ms: Int = 0, level: Float = 1f): Pcm {
+            val sec = if (ms > 0) ms / 1000.0 else if (kind == "sigh") 0.75 else 0.38
             val n = (sec * rate).toInt()
             val out = ShortArray(n)
             var x = seed.toLong() and 0xffffffffL
             var lp = 0.0
             var lp2 = 0.0
-            val a = Math.exp(-2 * Math.PI * (if (kind == "sigh") 1800 else 2600) / rate)
+            val a = Math.exp(-2 * Math.PI * (if (kind == "sigh") 1800 else 2600 + (if (ms > 0) seed % 7 * 120 - 360 else 0)) / rate)
             val b = Math.exp(-2 * Math.PI * 250 / rate)
             for (i in 0 until n) {
                 x = (x * 1664525 + 1013904223) and 0xffffffffL
@@ -285,7 +286,7 @@ class SpeechPlayer(private val synth: PhraseSynth, private val sink: AudioSink) 
                 val band = lp - lp2
                 val t = i.toDouble() / n
                 val env = if (kind == "sigh") minOf(1.0, t / 0.12) * Math.pow(1 - t, 1.6) else Math.pow(Math.sin(Math.PI * minOf(1.0, t * 1.1)), 1.5)
-                out[i] = (maxOf(-1.0, minOf(1.0, band * 9 * env)) * 2600).toInt().toShort()
+                out[i] = (maxOf(-1.0, minOf(1.0, band * 9 * env)) * 2600 * level).toInt().toShort()
             }
             return Pcm(rate, out)
         }

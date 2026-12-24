@@ -57,7 +57,7 @@ class BridgeServer(
         when (o.optString("kind")) {
             "speech" -> o.optString("text").takeIf { it.isNotBlank() }?.let { SpeechPlayer.Item.Speech(it, o.optDouble("rate", 1.0).toFloat(), o.optDouble("pitch", 1.0).toFloat(), tag, o.optString("mood").ifBlank { null }, pace(o.optJSONArray("pace"))) }
             "pause" -> SpeechPlayer.Item.Pause(o.optInt("ms", 300), tag)
-            "clip" -> SpeechPlayer.Item.Clip(o.optString("name"), tag)
+            "clip" -> SpeechPlayer.Item.Clip(o.optString("name"), tag, o.optInt("ms", 0), o.optDouble("level", 1.0).toFloat(), o.optInt("seed", 7))
             "audio" -> java.io.File(o.optString("path")).takeIf { it.isFile && it.canonicalPath.startsWith(ctx.filesDir.parentFile!!.canonicalPath) }?.let { SpeechPlayer.Item.Audio(it.path, o.optLong("startMs", 0), tag) }
             else -> null
         }
