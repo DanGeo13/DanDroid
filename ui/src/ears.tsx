@@ -10,7 +10,7 @@ const LATER = "ears-later";
 export const offerBetter = (e: Ears) => Boolean(e.better && !e.downloading && !localStorage.getItem(LATER));
 
 /** Asked once, before the first conversation: get DanDroid's own listener. */
-export function EarsSetup({ first, onReady, onSkip }: { first: Ears; onReady: () => void; onSkip: () => void }) {
+export function EarsSetup({ first, onReady, onSkip, brief }: { first: Ears; /** During a conversation: short, so the buttons fit under the orb. */ brief?: boolean; onReady: () => void; onSkip: () => void }) {
   const [e, setE] = useState(first);
   const [asked, setAsked] = useState(first.downloading);
   const [failed, setFailed] = useState("");
@@ -31,8 +31,8 @@ export function EarsSetup({ first, onReady, onSkip }: { first: Ears; onReady: ()
   const mb = Math.max(1, Math.round(first.bytes / 1e6));
   return (
     <div class="voice-setup">
-      <h2>{first.better ? "Hear you properly" : "Let DanDroid hear you"}</h2>
-      {first.better ? <p>A far more accurate listener, so you can just talk normally. It's one {mb} MB download, free, and what you say stays on your phone. Use Wi-Fi. You can talk while it downloads; it takes over by itself.</p> : <p>It has its own listener, so it no longer relies on Google's. {first.bytes ? `It's one ${mb} MB download, free, and what` : "What"} you say stays on your phone.</p>}
+      {brief ? null : <h2>{first.better ? "Hear you properly" : "Let DanDroid hear you"}</h2>}
+      {brief ? <p>I'm not catching your words. My better listener is a free {mb} MB download (use Wi-Fi).</p> : first.better ? <p>A far more accurate listener, so you can just talk normally. It's one {mb} MB download, free, and what you say stays on your phone. Use Wi-Fi. You can talk while it downloads; it takes over by itself.</p> : <p>It has its own listener, so it no longer relies on Google's. {first.bytes ? `It's one ${mb} MB download, free, and what` : "What"} you say stays on your phone.</p>}
       {asked ? (
         <>
           <progress max={1} value={e.progress ?? undefined} aria-label="Download" />

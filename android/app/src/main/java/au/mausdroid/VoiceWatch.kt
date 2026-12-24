@@ -3,7 +3,6 @@ package au.mausdroid
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -27,6 +26,23 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
     @Volatile var lastInterruptMs: Long = -1
         private set
     private var thread: Thread? = null
+    /** The listening that's going on now. A new one each time, so an old one that's slow to stop can never carry on beside it. */
+    @Volatile private var current: Any? = null
+    /** When something last wanted the sound. Looking at the level (the moving orb) doesn't count. */
+    @Volatile private var usedAt = 0L
+    /** Goes up each time it's told to stop, so a long wait elsewhere knows not to open the microphone again. */
+    @Volatile var stops = 0
+        private set
+    /** What the last listening was like, for "Check my hearing". */
+    @Volatile var loudest = -90.0
+        private set
+    @Volatile var heardVoice = false
+        private set
+    @Volatile var lastSource = -1
+        private set
+    /** Its audio session, to tell its own recording from other apps'. */
+    @Volatile var session: Int? = null
+        private set
     @Volatile var bargeIn = true
     /** Other speech that counts as DanDroid talking (the phrase player), and how to stop it. */
     @Volatile var otherSpeaking: () -> Boolean = { false }
@@ -119,7 +135,8 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
 
     private companion object {
         const val RATE = 16_000
-        const val NO_SOUND = "Your phone is blocking the microphone."
+        /** Nobody has listened for this long: the microphone is closed, whatever went wrong. */
+        const val UNUSED_MS = 15_000L
         const val RETRY_MS = 1_500L
         const val CALL = MediaRecorder.AudioSource.VOICE_COMMUNICATION
         const val PLAIN = MediaRecorder.AudioSource.VOICE_RECOGNITION
@@ -153,14 +170,10 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
     @Volatile private var callMicDead = false
     private fun sources() = if (plain || callMicDead) listOf(PLAIN, MediaRecorder.AudioSource.MIC) else listOf(CALL, PLAIN, MediaRecorder.AudioSource.MIC)
 
-    @SuppressLint("MissingPermission")
     private fun open(source: Int): AudioRecord? {
-        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = runCatching { AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(min, FRAME * 8)) }.getOrNull() ?: return null
-        if (rec.state == AudioRecord.STATE_INITIALIZED) {
-            runCatching { rec.startRecording() }
-            if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) return rec
-        }
+        val rec = Mic.open(source, RATE, FRAME * 8) ?: return null
+        runCatching { rec.startRecording() }
+        if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) return rec
         rec.release()
         return null
     }
@@ -169,6 +182,7 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
     @Synchronized
     private fun start(): String? {
         if (System.currentTimeMillis() < lentUntil) return "The microphone is being used for dictation."
+        usedAt = System.currentTimeMillis()
         if (running) return null
         problem?.let { if (System.currentTimeMillis() < retryAt) return it }
         problem = null
@@ -181,8 +195,14 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
         if (first == null) return "The microphone couldn't be opened (another app may be using it)."
         running = true
         speech = false
+        loudest = -90.0
+        heardVoice = false
+        val me = Any()
+        current = me
         thread = Thread({
             var rec: AudioRecord = first
+            lastSource = source
+            session = rec.audioSessionId
             var aec = echoCanceller(rec)
             val buf = ShortArray(FRAME)
             var floor = -60.0
@@ -192,28 +212,49 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
             // phone-call microphone doesn't work outside real calls. The next kind of microphone is tried before giving up.
             var bad = 0
             var zeros = 0
+            var frames = 0
+            var silent = 0
+            var reopened = false
             var anySound = false
             var fault: String? = null
             val test = runCatching { voiceTest() }.getOrNull()
-            fun next(why: String) {
+            fun next(why: String, dead: Boolean = true) {
                 Diag.log(ctx, "microphone $source: $why")
-                if (source == CALL) callMicDead = true
+                if (source == CALL && dead) callMicDead = true
                 runCatching { rec.stop() }
                 rec.release()
                 aec?.release(); aec = null
-                bad = 0; zeros = 0
+                bad = 0; zeros = 0; silent = 0
                 while (todo.isNotEmpty()) {
                     source = todo.removeFirst()
                     val r = open(source) ?: continue
                     rec = r
                     aec = echoCanceller(r)
+                    lastSource = source
+                    session = r.audioSessionId
                     return
                 }
                 callMicDead = false // none worked, so it wasn't that one's fault
                 fault = why
             }
             try {
-                while (running && fault == null) {
+                while (running && current === me && fault == null) {
+                    // Nobody is listening any more (a call that ended badly, say): never keep the microphone.
+                    if (feeds.isNotEmpty()) usedAt = System.currentTimeMillis()
+                    else if (System.currentTimeMillis() - usedAt > UNUSED_MS) synchronized(this@VoiceWatch) {
+                        if (current === me && feeds.isEmpty() && System.currentTimeMillis() - usedAt > UNUSED_MS) { running = false; current = null }
+                    }
+                    // Checked before the "no sound at all" test below can give up on it: is Android giving us silence because another app has the microphone?
+                    if (++frames % 15 == 0) { // 0.3 s
+                        silent = if (Mic.silenced(rec)) silent + 1 else 0
+                        if (silent >= 2) {
+                            val why = Mic.why(ctx, rec.audioSessionId)
+                            // The newest private recording wins, so opening it again usually takes it back.
+                            if (!reopened) { reopened = true; todo.addFirst(source) }
+                            next(why, dead = false)
+                            continue
+                        }
+                    }
                     val n = rec.read(buf, 0, FRAME)
                     if (n <= 0) {
                         if (n == AudioRecord.ERROR_DEAD_OBJECT || ++bad >= 50) next("The microphone stopped working.")
@@ -223,13 +264,14 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
                     bad = 0
                     if (!anySound) {
                         for (i in 0 until n) if (buf[i].toInt() != 0) { anySound = true; break }
-                        if (!anySound && ++zeros >= 40) { next(NO_SOUND); continue } // 0.8 s
+                        if (!anySound && ++zeros >= 40) { next(Mic.why(ctx, rec.audioSessionId)); continue } // 0.8 s
                     }
                     feed(buf, n)
                     var sum = 0.0
                     for (i in 0 until n) { val s = buf[i] / 32768.0; sum += s * s }
                     val db = 20 * log10(sqrt(sum / n) + 1e-9)
                     level = db
+                    if (db > loudest) loudest = db
                     val speaking = anySpeaking()
                     // Louder and longer while Maus is talking, so its own voice doesn't count.
                     val audible = speaking && anyAudible()
@@ -239,6 +281,7 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
                     // With the voice detector, a knock or a hum isn't you, and a soft voice is.
                     val said = test?.isVoice(buf, n)
                     human = said
+                    if (said == true) heardVoice = true
                     val hit = if (said == null) louder else said && (louder || !audible)
                     val need = if (said != null && !audible) 3 else if (audible) 9 else 7 // frames of 20 ms
                     if (hit) { if (loud == 0) onset = System.currentTimeMillis(); loud++ } else {
@@ -260,11 +303,12 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
                 runCatching { test?.release() }
                 // Say so (the call then uses the phone's own speech service), and open it afresh soon.
                 val f = fault
-                if (f != null && Thread.currentThread() === thread) {
+                if (f != null && current === me) {
                     Diag.log(ctx, "call microphone: $f")
                     problem = f
                     retryAt = System.currentTimeMillis() + RETRY_MS
                     running = false
+                    current = null
                     closeFeeds()
                     synchronized(lock) { lock.notifyAll() }
                 }
@@ -278,8 +322,10 @@ class VoiceWatch(private val ctx: Context, private val voice: Voice) {
 
     /** Frees the microphone (speech recognition needs it). */
     fun stop() {
+        stops++
         closeFeeds()
         running = false
+        current = null
         thread?.join(500)
         thread = null
         synchronized(lock) { lock.notifyAll() }

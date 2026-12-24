@@ -157,6 +157,8 @@ export interface Live {
   muted: boolean;
   /** The phone gives no sound from the microphone at all. */
   blocked: boolean;
+  /** Times in a row a voice was heard but no words came of it. */
+  unheard: number;
   /** Don't start playing a reply before this (the beat after you finish). */
   beatUntil: number;
   /** Woken by name alone: the next thing said may be "continue". */
@@ -187,7 +189,7 @@ export const anyLiveCall = () => live.size > 0;
 export const inCall = () => [...live.values()].some((l) => l.active);
 export const liveCall = (callId: string) => {
   const l = live.get(callId);
-  return l ? { callId, phase: l.phase, lines: l.lines.slice(-12), note: l.note, active: l.active, interruptions: l.interruptions, onHold: l.phase === "on-hold", canResumeByVoice: l.local, firstAudioMs: l.firstAudioMs.slice(-5), interruptMs: l.interruptMs.slice(-5), working: l.background.filter((t) => !t.done).length, canTypeReply: l.textReply, listenLog: l.listenLog.slice(-8), muted: l.muted, blocked: l.blocked } : null;
+  return l ? { callId, phase: l.phase, lines: l.lines.slice(-12), note: l.note, active: l.active, interruptions: l.interruptions, onHold: l.phase === "on-hold", canResumeByVoice: l.local, firstAudioMs: l.firstAudioMs.slice(-5), interruptMs: l.interruptMs.slice(-5), working: l.background.filter((t) => !t.done).length, canTypeReply: l.textReply, listenLog: l.listenLog.slice(-8), muted: l.muted, blocked: l.blocked, unheard: l.unheard } : null;
 };
 
 const changed = (l: Live) => emit("call.live", { callId: l.callId, phase: l.phase });
@@ -204,7 +206,7 @@ export function runCall(callId: string) {
   if (existing?.active) return existing;
   const c = getCall(callId);
   if (!c || c.state !== "active") throw new Error("This call isn't active.");
-  const l: Live = { callId, phase: "connecting", lines: [], note: "", active: true, interruptions: 0, turn: null, holds: new Map(), player: false, local: false, ears: false, canHold: false, held: false, muted: false, blocked: false, beatUntil: 0, woke: null, resumeAsked: false, firstAudioMs: [], interruptMs: [], background: [], botId: c.botId, textReply: false, listenFailures: 0, listenLog: [] };
+  const l: Live = { callId, phase: "connecting", lines: [], note: "", active: true, interruptions: 0, turn: null, holds: new Map(), player: false, local: false, ears: false, canHold: false, held: false, muted: false, blocked: false, unheard: 0, beatUntil: 0, woke: null, resumeAsked: false, firstAudioMs: [], interruptMs: [], background: [], botId: c.botId, textReply: false, listenFailures: 0, listenLog: [] };
   live.set(callId, l);
   void conversation(l, c.botId, c.direction === "incoming" ? c.openingLine || c.reason : "")
     .catch((e) => (l.note = (e as Error).message))
@@ -266,9 +268,9 @@ async function finish(l: Live) {
   cancelTurn(l);
   for (const h of l.holds.values()) if (h.turn) dropTurn(h.turn);
   l.holds.clear();
+  endCall(l.callId); // saved before anyone is told, so the two never disagree
   setPhase(l, "ended");
   await bridge("/voice/call-mode", { on: false }).catch(() => {});
-  endCall(l.callId);
   setTimeout(() => live.delete(l.callId), 10 * 60_000);
 }
 
@@ -912,6 +914,8 @@ async function conversation(l: Live, botId: string, reason: string) {
       // a job that finishes in the background can speak up. After a cut-in, a few seconds decide if it was really you.
       r = await listen(l, { preroll: w === "speech" ? 1000 : 300, timeoutSec: w === "speech" ? (gentle ? 1 : 3) : 8 });
       l.blocked = Boolean(r.blocked);
+      if ((r.text ?? "").trim()) l.unheard = 0;
+      else if (r.missed) l.unheard++, changed(l);
       if (l.blocked && l.active && !micLentSince(waitStart)) {
         l.note = r.error ?? "";
         changed(l);

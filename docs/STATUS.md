@@ -3,7 +3,29 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Built, waiting for review: jobs from messages go in Tasks
+## Built, waiting for review: a small message box, and hearing (again)
+
+Engine 0.18.18 and app 0.19.17 (**a new Android app**). On 24 Dec 2026, on engine 0.18.17, Dan said an empty message box is huge,
+swiping the chat doesn't shrink it, and neither voice mode nor the mic button turns his voice into words.
+
+- **Message box: cause found and fixed.** Its height was set while typing and never put back after sending. It's now measured from
+  its words each time, and one row when empty, also at large text. Not typing, a long draft shows two lines.
+- **Swipe the chat** and the keyboard goes away.
+- **Hearing: the cause on Dan's phone is still not confirmed.** Both ways in share the same microphone and listener. Fixed there:
+  - Two apps recording at once: Android gives one of them silence. Dan's screenshots show the green in-use dot all the time, in other apps too,
+    so something may be holding the microphone (or camera). DanDroid's recording is now marked private, which wins; it notices being silenced,
+    takes the microphone back, or says another app has it (`Mic.kt`).
+  - DanDroid could itself keep the microphone open for good: ending a call on hold opened it again. It now closes after 15 s unused.
+  - The small listener (Moonshine Tiny) misses clear speech, and the mic button never offered the better one. "Not now" in voice mode
+    also hid it for good. Both now offer it when no words come.
+  - If the big listener takes the engine down twice, the small one is used until the next app version.
+- **Settings → Voice & assistant → On-phone voice → Check my hearing** listens once and says what went wrong, with the numbers to send back.
+- An old "Unable to resolve host" no longer stays under Updates after a check that worked.
+
+**Not verified:** box, swipe and messages were tested in a desktop browser with a stand-in phone. The Android microphone changes compile and
+the unit tests pass, but they've run on no phone. Claude alone wrote it, and nobody else has reviewed it.
+
+## Released on 24 Dec 2026: jobs from messages go in Tasks
 
 Engine 0.18.17, no new Android app beyond 0.19.16. Dan asked that things like "remember to…", "can you go and get…" and "this needs to be
 done by…", from any messaging app, email or other system, end up in the to-do list.
@@ -22,7 +44,7 @@ Gmail's Promotions, Social and Forums tabs aren't read, and Outlook only through
 
 **Not verified:** tested with a stand-in phone, not with real messages on Dan's phone.
 
-## Built, waiting for review: the live browser and form filling
+## Released on 24 Dec 2026: the live browser and form filling
 
 Engine 0.18.16 and app 0.19.16 (**a new Android app**). Comes after the calmer DanDroid below. On 24 Dec 2026 Dan asked to see
 the page a bot is on and take over where needed, with forms filled in from saved details, tappable choices for the rest, and
@@ -46,7 +68,7 @@ inside apps. Cards say Closed after DanDroid restarts, because its pages close t
 **Not verified:** tried with a made-up form in desktop Chromium behind a stand-in phone. The Android app builds, but the
 full-screen page, its keyboard and menus, and real websites haven't been tried on a phone. Nobody else has reviewed it.
 
-## Built, waiting for review: breaths
+## Released on 24 Dec 2026: breaths
 
 In the same version as the live browser. On 24 Dec 2026 Dan asked for breaths in the voice. Plain code (`breaths.ts`) puts a soft
 in-breath in some of the gaps between sentences: only after enough has been said, only before a sentence worth one, and never
@@ -55,7 +77,7 @@ Settings → Voice & assistant. The voice and its pace aren't changed. The app b
 
 **Not verified:** the sound has been measured, not listened to, and not tried on a phone.
 
-## Built, waiting for review: no silent thinking
+## Released on 24 Dec 2026: no silent thinking
 
 Same version. Dan asked for "smart responses if extra thinking time is required instead of long pauses with no response".
 Plain code (`thinking-aloud.ts`), no AI. About 2 seconds into a slow answer on a call it says a few words that fit the question
@@ -65,7 +87,7 @@ says anything about the answer. The switch is the existing "Let me check" one. V
 
 **Not verified:** tested with a stand-in phone and AI, not on a real call.
 
-## Built, waiting for review: check a design before it's made
+## Released on 24 Dec 2026: check a design before it's made
 
 Same version, no new Android app needed for this part. Dan asked to see a rough mock-up and all the wording first, to save tokens.
 

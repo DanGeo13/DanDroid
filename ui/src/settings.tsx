@@ -1,4 +1,5 @@
 import { ConnectedApps, connectApp } from "./connected-apps.tsx";
+import { micAdvice } from "./dictate.ts";
 import { Learned } from "./learned.tsx";
 import { AiBrain } from "./ai-brain.tsx";
 import { lazyScreen } from "./lazy.tsx";
@@ -1964,6 +1965,7 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
             </p>
           ) : null}
           <div class="ov-list"><span>Listening with</span><strong>{listening ? "On-phone recognizer" : "The phone's speech service"}</strong></div>
+          <HearingCheck />
           <LastReply />
           {st.lastListenError ? <p class="help">Last on-phone listening problem: {st.lastListenError}</p> : null}
           {model("parakeet-en") && st.bigEarsFit !== false ? row("parakeet-en", <span class="muted">{listening ? "In use" : "Ready"}</span>) : null}
@@ -2008,6 +2010,39 @@ function OnPhoneVoice({ s, reloadSettings }: { s: any; reloadSettings: () => voi
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/** Listens once and says in plain words what happened, so "it can't hear me" has an answer. */
+function HearingCheck() {
+  const [state, setState] = useState<"" | "listening" | "done">("");
+  const [r, setR] = useState<{ text: string; error: string; d: any } | null>(null);
+  const check = async () => {
+    setState("listening");
+    setR(null);
+    const heard = await api<{ text?: string; error?: string; unavailable?: boolean }>("voice/listen", { body: { ownOnly: true } }).catch((e) => ({ error: (e as Error).message, text: "", unavailable: false }));
+    const d = await api<any>("voice/hearing").catch(() => ({ old: true }));
+    setR({ text: (heard.text ?? "").trim(), error: heard.unavailable ? "DanDroid's own listener isn't downloaded or isn't switched on. Do that below first." : heard.error ?? "", d });
+    setState("done");
+  };
+  const d = r?.d;
+  const verdict = !r ? "" : r.text ? `I heard: “${r.text}”` : r.error ? micAdvice(r.error)
+    : d.old ? "I heard no words. Install the newest DanDroid app and I can say why."
+    : d.permission === false ? "DanDroid isn't allowed to use the microphone. Turn it on in the phone's app permissions."
+    : d.muted ? "The phone's microphone is muted."
+    : d.voice ? (d.setAside || d.listener !== "parakeet-en" ? "I heard your voice but couldn't make out the words. The better listener below should help." : "I heard your voice but couldn't make out the words.")
+    : d.loudest < -60 ? "The microphone is on but almost silent. Something may be covering it, or another app has it."
+    : "There was sound, but I didn't notice a voice in it.";
+  return (
+    <div style={{ marginBottom: ".8rem" }}>
+      <button class="btn" disabled={state === "listening"} onClick={() => void check()}>{state === "listening" ? "Say a sentence now…" : "Check my hearing"}</button>
+      {r ? <p role="status"><b>{verdict}</b></p> : null}
+      {r && !d.old ? (
+        <p class="help">
+          Loudest sound {Math.round(d.loudest)} dB · voice {d.voice ? "yes" : "no"} · other apps recording {d.others} · microphone type {d.source} · listener {d.listener ?? "none"}{d.setAside ? " (the better one was set aside after it crashed)" : ""} · took {d.tookMs >= 0 ? `${(d.tookMs / 1000).toFixed(1)} s` : "?"}{d.stopped ? ` · DanDroid went down in the last hour (${d.stopped})` : ""}
+        </p>
+      ) : null}
     </div>
   );
 }
