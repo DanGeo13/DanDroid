@@ -1,0 +1,31 @@
+import { jobs as g1 } from "./catalogue/everyday-questions-thinking.ts";
+import { jobs as g2 } from "./catalogue/writing-school-work.ts";
+import { jobs as g3 } from "./catalogue/your-day-morning-brief.ts";
+import { jobs as g4 } from "./catalogue/calendar.ts";
+import { jobs as g5 } from "./catalogue/tasks-to-dos.ts";
+import { jobs as g6 } from "./catalogue/reminders-places.ts";
+import { jobs as g7 } from "./catalogue/messages-replies.ts";
+import { jobs as g8 } from "./catalogue/email.ts";
+import { jobs as g9 } from "./catalogue/money.ts";
+import { jobs as g10 } from "./catalogue/weather.ts";
+import { jobs as g11 } from "./catalogue/getting-around.ts";
+import { jobs as g12 } from "./catalogue/websites-forms.ts";
+import { jobs as g13 } from "./catalogue/files-photos-links.ts";
+import { jobs as g14 } from "./catalogue/designs.ts";
+import { jobs as g15 } from "./catalogue/talking-listening.ts";
+import { jobs as g16 } from "./catalogue/audio-overviews.ts";
+import { jobs as g17 } from "./catalogue/repeating-jobs.ts";
+import { jobs as g18 } from "./catalogue/workflows.ts";
+import { jobs as g19 } from "./catalogue/goals.ts";
+import { jobs as g20 } from "./catalogue/memory.ts";
+import { jobs as g21 } from "./catalogue/bots-helpers-bigger-jobs.ts";
+import { jobs as g22 } from "./catalogue/connected-apps.ts";
+import { jobs as g23 } from "./catalogue/skills.ts";
+import { jobs as g24 } from "./catalogue/notifications-check-ins.ts";
+import { jobs as g25 } from "./catalogue/settings-safety-usage.ts";
+import { jobs as g26 } from "./catalogue/looking-after-itself.ts";
+import { jobs as g27 } from "./catalogue/other-devices-technical-tools.ts";
+import type { Group } from "./types.ts";
+
+/** Every group in the job library, in the order the screen shows them. */
+export const GROUPS: Group[] = [g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17, g18, g19, g20, g21, g22, g23, g24, g25, g26, g27];

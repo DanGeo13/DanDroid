@@ -214,13 +214,14 @@ export async function createEvent(ev: NewEvent, target?: { accountId?: string; c
 }
 
 /** Reads one calendar's events between two moments (repeats expanded). Throws when it can't be read. */
-export async function listEvents(accountId: string, calendarId: string, from: Date, to: Date): Promise<any[]> {
+export async function listEvents(accountId: string, calendarId: string, from: Date, to: Date, max?: number): Promise<any[]> {
   const args = await argsFor(SLUGS.events, {
     cal: { names: ["calendarId", "calendar_id"], value: calendarId },
     min: { names: ["timeMin", "time_min"], value: from.toISOString() },
     max: { names: ["timeMax", "time_max"], value: to.toISOString() },
     single: { names: ["singleEvents", "single_events"], value: true },
     order: { names: ["orderBy", "order_by"], value: "startTime" },
+    count: { names: ["maxResults", "max_results"], value: max },
   });
   return findArray(await executeTool(SLUGS.events, args, accountId), ["items", "events"]);
 }

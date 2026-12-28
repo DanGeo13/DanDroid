@@ -1013,3 +1013,12 @@ html, body { overflow: hidden; }
 .mock-button, .mock-picture { display: flex; align-items: center; justify-content: center; }
 .mock-button { border-radius: 99px; border: 1px solid currentColor; font-weight: 600; }
 .mock-picture { padding: 2%; border: 1px dashed #77776f; color: #3b3b37; background: repeating-linear-gradient(45deg, #dcdcd6 0 10px, #e8e8e3 10px 20px); }
+
+/* Things to ask (job-library.tsx) */
+.job-row { border-bottom: 1px solid var(--panel2); }
+.job-list .set-row { padding-inline: .2rem; }
+.job-form { padding: 0 .2rem 1rem; display: grid; gap: .8rem; justify-items: start; }
+.job-form p { margin: 0; }
+.job-field { display: grid; gap: .3rem; width: 100%; }
+.job-field input, .job-field select, .job-field textarea { width: 100%; margin: 0; }
+.job-answer { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 .8rem; }

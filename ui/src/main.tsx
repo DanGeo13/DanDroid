@@ -24,6 +24,7 @@ import { applyAppearance, loadAppearance } from "./appearance.ts";
 import { fileIcon, type Attachment } from "./files.ts";
 import { Briefing } from "./briefing.tsx";
 import { Improve } from "./improve.tsx";
+const JobLibrary = lazyScreen(() => import("./job-library.tsx").then((m) => m.JobLibrary));
 const Jobs = lazyScreen(() => import("./jobs.tsx").then((m) => m.Jobs));
 const Tasks = lazyScreen(() => import("./tasks.tsx").then((m) => m.Tasks));
 const CallScreen = lazyScreen(() => import("./call.tsx").then((m) => m.CallScreen), true);
@@ -601,6 +602,8 @@ function Home({ poll }: { poll: boolean }) {
           <MyDetails onBack={goBack} />
         ) : view.kind === "hub" ? (
           <Hub onBack={goBack} go={setView} use={(text) => main && openBot(main.id, text)} />
+        ) : view.kind === "library" ? (
+          <JobLibrary onBack={goBack} use={(text) => main && openBot(main.id, text)} openLink={(link) => (window as any).mausdroidLink(link)} />
         ) : view.kind === "usage" ? (
           <Usage onBack={goBack} />
         ) : view.kind === "tasks" ? (

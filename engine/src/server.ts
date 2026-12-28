@@ -3,6 +3,8 @@ import { retryWriting } from "./routine-scripts.ts";
 import { enforce } from "./never.ts";
 import * as learned from "./recipes/store.ts";
 import { secret } from "./recipes/learn.ts";
+import { library, runJob } from "./job-library/index.ts";
+import { JobInputError } from "./job-library/read.ts";
 import { proposeSlots } from "./routing/fill.ts";
 import { saveSlots, slotsStatus, store as brainStore, clean as cleanModel } from "./routing/slots.ts";
 import { tiers as brainTiers } from "./routing/types.ts";
@@ -343,6 +345,10 @@ route("POST", "/api/browser-tab/:tab/back", async (_r, [tab]) => { await web.tab
 route("GET", "/api/my-details", () => json(detailsView()));
 route("PUT", "/api/my-details", async (req) => {
   try { return json(await saveDetails(req.body)); } catch (e) { throw new HttpError(400, errorText(e)); }
+});
+route("GET", "/api/job-library", () => json(library()));
+route("POST", "/api/job-library/run", async (req) => {
+  try { return json(await runJob(String(req.body?.id ?? ""), req.body?.values)); } catch (e) { throw new HttpError(e instanceof JobInputError ? 400 : 502, errorText(e)); }
 });
 const safeAnswerText = (s: string) => secret(s) ? "[hidden]" : s;
 route("GET", "/api/learned", () => json(learned.list().map(r => {

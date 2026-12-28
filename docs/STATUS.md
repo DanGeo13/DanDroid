@@ -3,6 +3,28 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
+## Built, waiting for review: Things to ask (the job library)
+
+Engine 0.18.20, no new Android app. On 28 Dec 2026 Dan asked for a full list of what DanDroid can do, five times more of it, and then TypeScript
+code for all of it. **Yours → Things to ask** lists 1,132 jobs in 27 groups, with search. Tap one to run it.
+
+| What the job's code does | Jobs | Uses AI? |
+| --- | --- | --- |
+| Works it out from what's typed (`sums.ts`) | 35 | No |
+| Reads calendar, tasks, bills, weather or routines, and changes nothing (`lookups.ts`) | 69 | No |
+| Sets a reminder that runs saved code | 26 | No |
+| Asks something DanDroid already answers with plain code | 14 | No |
+| Opens the screen where it's done, and says where to look | 235 | Opening it, no. Some screens do, such as reply drafts |
+| Puts a clear message in Main's message box, for Dan to read and send | 753 | Yes, when sent |
+
+- **Code:** `engine/src/job-library/`. The list is in `catalogue/`, one file per group. To add a job, add a line there.
+- **Nothing acts by itself.** Only the reminders save anything, when Dan taps Set reminder. Messages go through Main and the usual approvals.
+- The 753 messages add no new abilities. How well they go depends on the AI, the connected apps and the website.
+
+**Checked:** a test runs all 1,132 and checks that each gives an answer, a screen or a message. Sums are checked against answers worked out by hand,
+and lookups against a made-up calendar, tasks, bills and weather. **Not verified:** nothing has run on a phone, the 753 messages haven't been sent
+to a real AI, and the lookups haven't read Dan's real calendar. Claude alone wrote it, and nobody else has reviewed it.
+
 ## Built, waiting for review: more repeating jobs without AI
 
 Engine 0.18.19, no new Android app. On 28 Dec 2026 Dan chose to keep TypeScript for saved code (Blood and Rust can't be compiled on the

@@ -8,22 +8,30 @@ export async function readCalendarDay(value: unknown) {
       from.getMonth() + 1 !== Number(value.slice(5, 7)) || from.getDate() !== Number(value.slice(8))) throw new Error("Use a valid date.");
   const to = new Date(from);
   to.setDate(to.getDate() + 1);
+  const { events: all, calendarsRead, partial } = await readCalendars(from, to);
+  return { date: value, calendarsRead, partial, events: all.slice(0, 75).map(({ location: _where, ...e }) => e), truncated: all.length > 75 };
+}
+
+/** Every event between two moments, across the connected calendars (at most 12). */
+export async function readCalendars(from: Date, to: Date, max?: number) {
   const calendars = await discoverCalendars();
   const issues = calendars.problems.length;
   const selected = calendars.calendars.slice(0, 12);
+  let full = false;
   const batches = await Promise.allSettled(selected.map(async (entry) => {
-    const events = await listEvents(entry.accountId, entry.calendarId, from, to);
-    return events.filter((e) => e.status !== "cancelled").flatMap((e): CalendarEvent[] => {
+    const events = await listEvents(entry.accountId, entry.calendarId, from, to, max);
+    if (max && events.length >= max) full = true;
+    return events.filter((e) => e.status !== "cancelled").flatMap((e): (CalendarEvent & { location: string })[] => {
       const start = e.start?.dateTime ?? e.start?.date;
       const end = e.end?.dateTime ?? e.end?.date;
       if (typeof start !== "string" || typeof end !== "string") return [];
       const normalise = (part: string) => part.includes("T") && Number.isFinite(Date.parse(part)) ? new Date(part).toISOString() : part;
-      return [{ name: entry.name, title: String(e.summary ?? "Untitled event").slice(0, 160), start: normalise(start), end: normalise(end), allDay: !e.start.dateTime }];
+      return [{ name: entry.name, title: String(e.summary ?? "Untitled event").slice(0, 160), start: normalise(start), end: normalise(end), allDay: !e.start.dateTime, location: String(e.location ?? "").slice(0, 200) }];
     });
   }));
   const all = batches.flatMap((r) => r.status === "fulfilled" ? r.value : []);
   const partial = issues > 0 || batches.some((r) => r.status === "rejected") || calendars.calendars.length > selected.length;
-  return { date: value, calendarsRead: batches.filter((r) => r.status === "fulfilled").length, partial, events: all.slice(0, 75), truncated: all.length > 75 };
+  return { calendarsRead: batches.filter((r) => r.status === "fulfilled").length, partial: partial || full, events: all };
 }
 
 export async function calendarConflict(input: Record<string, unknown>) {

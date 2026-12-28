@@ -65,6 +65,14 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7k. Things to ask (engine 0.18.20)
+
+- [ ] Open **Yours → Things to ask**. Search "discount", fill in a price and a percent, tap **Work it out**. The answer is right.
+- [ ] Under Calendar, tap **Count how many meetings I have this week**, then **Check**. It matches your calendar.
+- [ ] Set a reminder a few minutes from now. It arrives, and it's listed in Routines & alerts.
+- [ ] Tap **Write a thank-you note**, fill it in, tap **Put it in the chat**. Nothing is sent until you tap Send.
+- [ ] Open two or three jobs that say "Opens a screen". The screen has what the note says.
+
 ## 7j. More jobs without AI (engine 0.18.19)
 
 - [ ] Ask Main "show my routines". Each one says "saved code, no AI", or "AI" with the reason when it has to stay on AI.

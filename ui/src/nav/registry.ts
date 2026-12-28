@@ -44,7 +44,8 @@ export type Route =
   | { kind: "memory" }
   | { kind: "details" }
   | { kind: "usage" }
-  | { kind: "hub" };
+  | { kind: "hub" }
+  | { kind: "library" };
 export type RouteKind = Route["kind"];
 
 /** Drawn pictograms (ui/src/icons.tsx). The component map lives in nav/components.tsx. */
@@ -147,6 +148,8 @@ export const FEATURES: Feature[] = [
 
   { id: "saved", name: "Saved", description: "Links and documents you've saved", category: "saved", parent: "more", icon: "link", route: { kind: "resources" }, owns: ["resources"], links: ["resources:"], keywords: ["saved", "links", "documents", "files", "bookmarks", "resources"], pinnable: true },
   { id: "memory", name: "Memory", description: "What your bots remember, and where it came from", category: "saved", parent: "more", icon: "memory", route: { kind: "memory" }, owns: ["memory"], keywords: ["memory", "remember", "notes", "facts", "loose ends"], pinnable: true },
+
+  { id: "library", name: "Things to ask", description: "A big list of jobs DanDroid can do, ready to run", category: "saved", parent: "more", icon: "search", route: { kind: "library" }, owns: ["library"], keywords: ["ideas", "jobs", "examples", "calculator", "what can you do", "help"], pinnable: true },
 
   { id: "details", name: "My details", description: "Your name, address and car, for filling in forms", category: "settings", parent: "settings-overview", icon: "memory", route: { kind: "details" }, owns: ["details"], links: ["details:"], keywords: ["details", "form", "forms", "fill in", "autofill", "name", "address", "phone number", "number plate", "date of birth"], pinnable: true },
 

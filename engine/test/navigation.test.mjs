@@ -51,7 +51,7 @@ test("no unreachable screens: every listed feature has one home and is within th
   assert.deepEqual(groups.map((g) => [g.name, g.items.map((f) => f.name)]), [
     ["Your day", ["Today", "Morning Brief", "Journeys", "Weather", "Places", "Arrange a time"]],
     ["Money", ["Tracker"]],
-    ["Saved and memory", ["Saved", "Memory", "Things I've learned"]],
+    ["Saved and memory", ["Saved", "Memory", "Things to ask", "Things I've learned"]],
     ["Goals and routines", ["Goals", "Automations", "Ongoing jobs", "What I did", "Routines & alerts"]],
   ]);
   // One Settings page: every settings screen in exactly one group, nothing hidden behind "Advanced".

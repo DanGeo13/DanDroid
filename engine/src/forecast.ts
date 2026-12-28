@@ -57,22 +57,32 @@ export function dayFor(day: string | undefined, at = new Date()): string {
   throw new Error('day must be today, tomorrow, a weekday or a date (YYYY-MM-DD)');
 }
 
+export interface DayForecast { date: string; min: number; max: number; rainChance: number | null; rainMm: number | null; windKmh: number | null; uv: number | null; code: number | null }
+/** Today and the next 7 days in one place. Days that came back without temperatures are left out. */
+export async function forecastDays(place?: string): Promise<{ place: string; days: DayForecast[] }> {
+  const where = await resolvePlace(place);
+  const url = `${API}/v1/forecast?latitude=${where.lat}&longitude=${where.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,uv_index_max&timezone=auto&forecast_days=8`;
+  const d = (await getJson(url))?.daily;
+  const days = (Array.isArray(d?.time) ? (d.time as string[]) : []).flatMap((date, i): DayForecast[] => {
+    const n = (k: string) => (Number.isFinite(d?.[k]?.[i]) ? Number(d[k][i]) : null);
+    const max = n("temperature_2m_max"), min = n("temperature_2m_min");
+    return max === null || min === null ? [] : [{ date, min, max, rainChance: n("precipitation_probability_max"), rainMm: n("precipitation_sum"), windKmh: n("wind_speed_10m_max"), uv: n("uv_index_max"), code: n("weather_code") }];
+  });
+  if (!days.length) throw new Error("The forecast came back without temperatures.");
+  return { place: where.name, days };
+}
+
 /** One day's forecast in a sentence, with the numbers. */
 export async function forecast(input: { place?: string; day?: string }, at = new Date()) {
-  const where = await resolvePlace(input.place);
   const ymd = dayFor(input.day, at);
-  const url = `${API}/v1/forecast?latitude=${where.lat}&longitude=${where.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,uv_index_max&timezone=auto&forecast_days=8`;
-  const data = await getJson(url);
-  const d = data?.daily;
-  const i = Array.isArray(d?.time) ? d.time.indexOf(ymd) : -1;
-  if (i < 0) throw new Error(`No forecast for ${ymd} (forecasts go up to 7 days ahead).`);
-  const n = (k: string) => (Number.isFinite(d?.[k]?.[i]) ? Number(d[k][i]) : null);
-  const max = n("temperature_2m_max"), min = n("temperature_2m_min"), rain = n("precipitation_probability_max"), mm = n("precipitation_sum"), wind = n("wind_speed_10m_max"), uv = n("uv_index_max"), code = n("weather_code");
-  if (max === null || min === null) throw new Error("The forecast came back without temperatures.");
+  const { place, days } = await forecastDays(input.place);
+  const d = days.find((x) => x.date === ymd);
+  if (!d) throw new Error(`No forecast for ${ymd} (forecasts go up to 7 days ahead).`);
+  const { min, max, rainChance: rain, rainMm: mm, windKmh: wind, uv, code } = d;
   const when = ymd === localParts(at).ymd ? "Today" : ymd === localParts(new Date(at.getTime() + 86_400_000)).ymd ? "Tomorrow" : ymd;
-  const parts = [`${when} in ${where.name}: ${code === null ? "" : `${describeCode(code)}, `}${Math.round(min)} to ${Math.round(max)}°C`];
+  const parts = [`${when} in ${place}: ${code === null ? "" : `${describeCode(code)}, `}${Math.round(min)} to ${Math.round(max)}°C`];
   if (rain !== null) parts.push(`${Math.round(rain)}% chance of rain${mm ? ` (about ${mm.toFixed(1)} mm)` : ""}`);
   if (wind !== null) parts.push(`wind up to ${Math.round(wind)} km/h`);
   if (uv !== null) parts.push(`UV ${Math.round(uv)}`);
-  return { text: `${parts.join(", ")}. (Forecast by Open-Meteo.)`, place: where.name, date: ymd, min, max, rainChance: rain, rainMm: mm, windKmh: wind, uv, summary: code === null ? null : describeCode(code) };
+  return { text: `${parts.join(", ")}. (Forecast by Open-Meteo.)`, place, date: ymd, min, max, rainChance: rain, rainMm: mm, windKmh: wind, uv, summary: code === null ? null : describeCode(code) };
 }
