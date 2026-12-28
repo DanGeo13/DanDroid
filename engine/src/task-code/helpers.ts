@@ -39,6 +39,14 @@ export interface Helpers {
   calendarEvents(fromISO: string, toISO: string, calendarName?: string): Promise<{ events: CalendarEvent[]; problems: string[] }>;
   /** Suggest a task in Tasks → Suggested; the person accepts or dismisses it. At most 3 a run. */
   suggestTask(title: string, why: string): Promise<"suggested" | "already on the list">;
+  /** The person's to-do list (open tasks and suggestions). Can't be used together with fetchText or fetchJson. */
+  tasks(): Promise<Task[]>;
+  /** Unpaid bills from Payday due up to `days` ahead (default 14), overdue ones included. Whole cents. Can't be used with fetchText or fetchJson. */
+  bills(days?: number): Promise<{ nextPayDate: string | null; bills: Bill[] }>;
+  /** One day's forecast: today, tomorrow, a weekday or YYYY-MM-DD, at home or a named place. At most 7 a run. */
+  forecast(day?: string, place?: string): Promise<Forecast>;
+  /** Official weather warnings that affect the person's plans (the last check; throws when there isn't a recent one). */
+  weatherWarnings(): Promise<{ checkedAt: string | null; warnings: string[] }>;
   /** For routines that run when an alert arrives: the alert's text (type, from, priority, title, body), or null. */
   alert(): Promise<string | null>;
 }
@@ -49,3 +57,6 @@ export interface Message { id: string; service: string; sender: string; conversa
 export interface PhoneNote { id: string; app: string; title: string; text: string; conversation: string; at: string }
 export interface Email { id: string; threadId: string; from: string; subject: string; text: string; at: string; unread: boolean }
 export interface CalendarEvent { calendar: string; title: string; start: string; end: string; allDay: boolean; location: string }
+export interface Task { title: string; due: string | null; important: boolean; group: "important" | "can wait" | "suggested" }
+export interface Bill { title: string; dueDate: string; amountCents: number; frequency: string }
+export interface Forecast { place: string; date: string; min: number; max: number; rainChance: number | null; rainMm: number | null; windKmh: number | null; uv: number | null; summary: string | null }

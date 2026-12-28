@@ -56,7 +56,8 @@ function Picture({ id, live, label, onOpen, stamp }: { id: string; live: boolean
 }
 
 /** The page a bot has open: what it looks like now, what's filled in, what's still needed, and Take control. */
-export function BrowserCard({ id }: { id: string }) {
+export function BrowserCard({ id, latest = true }: { id: string; latest?: boolean }) {
+  const [full, setFull] = useState(false);
   const [w, setW] = useState<Web | null | false>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [remember, setRemember] = useState(false);
@@ -103,6 +104,8 @@ export function BrowserCard({ id }: { id: string }) {
   if (w === false) return <div class="note">This page is gone.</div>;
   if (!w) return <div class="note">Loading…</div>;
   if (w.state === "closed") return <div class="note">Closed the page: {w.title || w.host}</div>;
+  // An earlier page is one line until it's tapped, unless it's waiting for the person.
+  if (!latest && !full && (w.state === "open" || w.state === "working")) return <button class="web-line" aria-expanded={false} onClick={() => setFull(true)}><strong>{w.host}</strong><span class={`web-state ${w.state}`}>{STATE[w.state]}</span></button>;
   const answer = (list: { q: Q; value: string }[]) => act("answer", { answers: list.map(({ q, value }) => ({ id: q.id, label: q.label, value })), remember });
   const typed = (w.questions ?? []).filter((q) => values[q.id]?.trim()).map((q) => ({ q, value: values[q.id] }));
   const mine = w.state === "yours";

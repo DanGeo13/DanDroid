@@ -186,9 +186,10 @@ const registry = [
     async run(_q, { use }) {
       const r = await use("routine_list", {});
       if (r.isError) throw new Error(r.text);
-      const list = JSON.parse(r.text) as { title: string; scheduleText: string; enabled: boolean; mode: string; nextRunAt: string | null }[];
+      const list = JSON.parse(r.text) as { title: string; scheduleText: string; enabled: boolean; mode: string; runLine?: string; nextRunAt: string | null }[];
+      const how = (x: (typeof list)[number]) => x.mode === "script" ? "saved code, no AI" : x.runLine?.startsWith("Runs by AI: ") ? `AI (${x.runLine.slice(12)})` : "AI";
       return list.length
-        ? `Your routines (${list.length}):\n${list.map((x) => `- ${x.title}: ${x.scheduleText}${x.enabled ? "" : " (paused)"} · ${x.mode === "script" ? "saved code, no AI" : "AI"}`).join("\n")}`
+        ? `Your routines (${list.length}):\n${list.map((x) => `- ${x.title}: ${x.scheduleText}${x.enabled ? "" : " (paused)"} · ${how(x)}`).join("\n")}`
         : "This bot has no routines yet.";
     },
   },

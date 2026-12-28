@@ -3,7 +3,69 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Built, waiting for review: a small message box, and hearing (again)
+## Built, waiting for review: 170 more jobs without AI, and a new look for the chat
+
+Engine 0.18.21, no new Android app. Dan asked on 28 Dec 2026.
+
+**Jobs.** 170 of the 753 jobs that were a message for the AI are now done by plain code (`actions.ts`, `watches.ts`):
+
+- **Reads:** Gmail searches and pulling out order, tracking and booking numbers; Drive files by name; today's notifications; who's waiting; leave
+  times, traffic and public transport; places ahead; term dates; old chats; web page tables and links.
+- **Saves, only when Dan taps the button:** tasks, a timed calendar event, place reminders, details to remember, links.
+- **Watches:** prices, stock, tickets, new notices, a website going down, emails, messages, clashes, bills, weather. Each is a routine that runs saved code.
+  A page that only draws itself with JavaScript can't be watched this way, and the run says so.
+
+583 still use the AI: writing, explaining, planning, understanding pictures and long emails, and acting on websites.
+
+**Look.** Smaller text and tighter spacing, bubbles on both sides, times only after a pause, a drawer for chats, and earlier web pages as one line. Colours,
+orb, typeface and pictograms are unchanged. See `DESIGN.md`. A text size above Default is set back to Default **once**; Settings still changes it.
+
+**Checked:** new tests run the jobs and every watch against made-up Gmail, Drive, Calendar and web pages, and the look in a desktop browser at phone size.
+**Not verified:** nothing has run on a phone or with Dan's real accounts. Driving, public transport and "ahead of me" jobs were only run with
+nothing set up; the engine code behind them has its own tests. Claude alone wrote it, and nobody else has reviewed it.
+
+## Built, waiting for review: Things to ask (the job library)
+
+Engine 0.18.20 (numbers here are for 0.18.21), no new Android app. On 28 Dec 2026 Dan asked for a full list of what DanDroid can do, five times more of it, and then TypeScript
+code for all of it. **Yours → Things to ask** lists 1,132 jobs in 27 groups, with search. Tap one to run it.
+
+| What the job's code does | Jobs | Uses AI? |
+| --- | --- | --- |
+| Works it out from what's typed (`sums.ts`) | 35 | No |
+| Reads calendar, tasks, bills, weather or routines, and changes nothing (`lookups.ts`) | 69 | No |
+| Reads email, Drive, messages, trips, web pages and more, saves something, or starts a watch (`actions.ts`, `watches.ts`) | 166 | No |
+| Sets a reminder that runs saved code | 30 | No |
+| Asks something DanDroid already answers with plain code | 14 | No |
+| Opens the screen where it's done, and says where to look | 235 | Opening it, no. Some screens do, such as reply drafts |
+| Puts a clear message in Main's message box, for Dan to read and send | 583 | Yes, when sent |
+
+- **Code:** `engine/src/job-library/`. The list is in `catalogue/`, one file per group. To add a job, add a line there.
+- **Nothing acts by itself.** A job saves something only when Dan taps its button. Messages go through Main and the usual approvals.
+- The 583 messages add no new abilities. How well they go depends on the AI, the connected apps and the website.
+
+**Checked:** a test runs all 1,132 and checks that each gives an answer, a screen or a message. Sums are checked against answers worked out by hand,
+and lookups against a made-up calendar, tasks, bills and weather. **Not verified:** nothing has run on a phone, the 583 messages haven't been sent
+to a real AI, and the lookups haven't read Dan's real calendar. Claude alone wrote it, and nobody else has reviewed it.
+
+## Built, waiting for review: more repeating jobs without AI
+
+Engine 0.18.19, no new Android app. On 28 Dec 2026 Dan chose to keep TypeScript for saved code (Blood and Rust can't be compiled on the
+phone) and asked for more jobs to run without AI. These kept jobs on AI for no good reason, and are fixed:
+
+- **One word** ("summary", "review", "reply") anywhere in the job. Now a summary of facts (calendar, bills, to-dos, weather) can be code.
+  Making up or weighing up words (drafts, advice, "summarise my emails") still uses the AI.
+- **Any condition.** Now "if a bill is due in the next 7 days" can be code. "If it looks urgent" still uses the AI.
+- **Saved code couldn't see** to-dos, Payday bills, the forecast or weather warnings. Now it can read them, and change nothing. Code that reads bills or
+  to-dos can't open web pages.
+- **One "no" from the AI was for good.** Jobs refused before are offered once more, now that saved code can do more.
+- "Show my routines" and the Automations screen say **why** a job still uses AI.
+
+**Checked:** on 30 made-up jobs written after the rules, 7 of the 16 that plain code can do were allowed before, and 16 are now. Of the 14 that need
+the AI, 13 were kept on it before and after (the AI can still refuse the other). That is which jobs may be *offered* to saved code.
+**Not verified:** how many of Dan's own routines move over, and how good the code is that his AI writes for them. The tests use a stand-in AI and
+nothing has run on a phone. Each job that moves costs one or two AI calls to write its code. Claude alone wrote it, and nobody else has reviewed it.
+
+## Released on 24 Dec 2026: a small message box, and hearing (again)
 
 Engine 0.18.18 and app 0.19.17 (**a new Android app**). On 24 Dec 2026, on engine 0.18.17, Dan said an empty message box is huge,
 swiping the chat doesn't shrink it, and neither voice mode nor the mic button turns his voice into words.

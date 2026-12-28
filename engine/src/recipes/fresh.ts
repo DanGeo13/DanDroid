@@ -17,7 +17,7 @@ export function forget(id: string) {
 export function fresh(r: Recipe, slots: Slots, at = Date.now()) {
   const event = r.freshness?.untilEvent;
   const minutes = Math.min(360, r.freshness?.minutes ?? (event ? 360 : 0));
-  if (!(minutes > 0) || r.tools.some((t) => t.startsWith("calendar_")) || (event && !changes.includes(event))) return;
+  if (!(minutes > 0) || r.tools.some((t) => t.startsWith("calendar_") || t === "task_list" || t === "upcoming_bills") || (event && !changes.includes(event))) return;
   const revision = event && revisions.get(event);
   const key = JSON.stringify([r.id, Object.entries(slots).sort(), localParts(new Date(at)).ymd]);
   const item = entries.get(key);

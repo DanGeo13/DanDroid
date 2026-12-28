@@ -65,6 +65,32 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7l. Smaller, calmer chat, and more jobs without AI (engine 0.18.21)
+
+- [ ] Text is smaller. If it's too small, Settings → Appearance → Text size puts it back.
+- [ ] The time shows only after a pause. Tap an older reply: Copy, Play and Share come up under it.
+- [ ] Scroll up a long way: Chat, Tasks and Yours fold into a button in the message box. Tap it, and they're back.
+- [ ] Tap the top left button: the chats slide in. Tap beside them, or press Back: they go away.
+- [ ] Things to ask → **Tell me how many unread emails I have** → **Check**. It matches Gmail.
+- [ ] **Remind me of something when I arrive at a saved place**: set one for Home. It arrives when you do.
+- [ ] **Tell me when a price drops below my limit**: set one, then **Run now** in Routines & alerts. It says the right price.
+
+## 7k. Things to ask (engine 0.18.20)
+
+- [ ] Open **Yours → Things to ask**. Search "discount", fill in a price and a percent, tap **Work it out**. The answer is right.
+- [ ] Under Calendar, tap **Count how many meetings I have this week**, then **Check**. It matches your calendar.
+- [ ] Set a reminder a few minutes from now. It arrives, and it's listed in Routines & alerts.
+- [ ] Tap **Write a thank-you note**, fill it in, tap **Put it in the chat**. Nothing is sent until you tap Send.
+- [ ] Open two or three jobs that say "Opens a screen". The screen has what the note says.
+
+## 7j. More jobs without AI (engine 0.18.19)
+
+- [ ] Ask Main "show my routines". Each one says "saved code, no AI", or "AI" with the reason when it has to stay on AI.
+- [ ] Leave the app open for 10 minutes or so and ask again. Some that said "AI" may now say "saved code".
+- [ ] Ask for a routine: "Every Monday at 7am give me a summary of the bills due this week". Tap **Run now** twice, a few minutes apart. The second
+      run's history says it used saved code, and the amounts match Payday.
+- [ ] If any answer gets worse, tick **Always use AI for this routine** on it, and tell Claude which one.
+
 ## 7i. Message box and hearing (engine 0.18.18, app 0.19.17)
 
 - [ ] Send a long message: the box goes back to one row.

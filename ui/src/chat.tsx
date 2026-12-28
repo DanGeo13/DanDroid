@@ -11,7 +11,7 @@ import { Markdown } from "./markdown.tsx";
 import { ResponseActions, toast } from "./actions.tsx";
 import { ReplyCard } from "./reply.tsx";
 import type { Bot, Card, Msg } from "./types.ts";
-import { IconArrow, IconBack, IconDown, IconMic, IconMicOff, IconMore, IconPlus, IconSend, IconStop, IconVoice, IconX, BotPicto } from "./icons.tsx";
+import { IconChat, IconArrow, IconBack, IconDown, IconMic, IconMicOff, IconMore, IconPlus, IconSend, IconStop, IconVoice, IconX, BotPicto } from "./icons.tsx";
 import type { VoiceControl } from "./call.tsx";
 import { DayCard } from "./day-card.tsx";
 import { lazyScreen } from "./lazy.tsx";
@@ -113,6 +113,7 @@ function dayLabel(iso: string) {
   const y = new Date(Date.now() - 86400_000);
   if (d.toDateString() === today.toDateString()) return "Today";
   if (d.toDateString() === y.toDateString()) return "Yesterday";
+  if (Date.now() - +d < 6 * 86400_000) return d.toLocaleDateString([], { weekday: "long" });
   return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 }
 
@@ -374,7 +375,17 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
   };
   const [sending, setSending] = useState(false);
   // Keeps the newest reply and the live activity in view unless the person has scrolled up to read (follow.ts).
-  const { scroller, content, away, toEnd } = useFollow(bot.id, messages[0]?.id);
+  const { scroller, content, away, far, toEnd } = useFollow(bot.id, messages[0]?.id);
+  /** The message whose time and buttons are showing. */
+  const [shown, setShown] = useState("");
+  // Reading back in Main's chat: Chat, Tasks and Yours fold into one button beside the message box (app.css).
+  const [bar, setBar] = useState(false);
+  useEffect(() => { if (!far) setBar(false); }, [far]);
+  useEffect(() => {
+    const folded = Boolean(tabs) && far && !bar;
+    document.documentElement.toggleAttribute("data-reading", folded);
+    return () => document.documentElement.removeAttribute("data-reading");
+  }, [Boolean(tabs), far, bar]);
   // Talking: the words arrive as messages, so show the newest.
   useEffect(() => void (talking && toEnd(false)), [talking]);
   useEffect(() => {
@@ -428,7 +439,12 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
   const doneTasks = new Map(tasks.filter((t) => t.replyId && DONE.includes(t.status)).map((t) => [t.replyId!, t] as const));
   const spans = tasks.filter((t) => t.steps.length).map((t) => [t.at, t.endedAt ?? "\uffff"] as const);
   const covered = (at: string) => spans.some(([a, b]) => at >= a && at <= b);
-  let lastDay = "";
+  let lastShown = "";
+  /** Messages this far apart get the day and time between them. */
+  const PAUSE = 30 * 60_000;
+  const hidden = (m: Msg) => (m.role === "tool" ? covered(m.at) : m.role === "assistant" && !m.text);
+  const lastReply = [...messages].reverse().find((m) => m.role === "assistant" && m.text)?.id;
+  const lastPage = [...messages].reverse().find((m) => m.browser)?.id;
   const callable = Boolean(!talking && (canCall || (tabs && !remote)) && onCall);
   const options = (
     <details class="chat-actions" onFocusOut={closeOnLeave} onKeyDown={closeOnEscape}>
@@ -441,7 +457,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
     </details>
   );
   // The day card goes where today starts: before today's first message, or at the end when there's none yet.
-  const firstToday = messages.find((m) => new Date(m.at).toDateString() === new Date().toDateString())?.id;
+  const firstToday = messages.find((m) => !hidden(m) && new Date(m.at).toDateString() === new Date().toDateString())?.id;
   const dayCard = tabs ? <DayCard go={go} key="day-card" /> : null;
   return (
     <>
@@ -493,15 +509,15 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
           </div>
         ) : null}
         {messages.map((m) => {
-          const d = dayLabel(m.at);
-          const line = d !== lastDay ? <div class="day">{d}</div> : null;
-          const sep = m.id === firstToday ? [line, dayCard] : line;
-          lastDay = d;
           // Tool work inside a request with live activity is shown there (with its source), not twice.
-          if (m.role === "tool") return covered(m.at) ? sep : [sep, <ToolLine m={m} key={m.id} />];
+          if (hidden(m)) return null;
+          const line = !lastShown || dayLabel(m.at) !== dayLabel(lastShown) || Date.parse(m.at) - Date.parse(lastShown) > PAUSE ? <div class="day">{dayLabel(m.at)} {time(m.at)}</div> : null;
+          const sep = m.id === firstToday ? [line, dayCard] : line;
+          lastShown = m.at;
+          if (m.role === "tool") return [sep, <ToolLine m={m} key={m.id} />];
           if (m.role === "note" && m.card?.kind === "reply") return [sep, <ReplyCard id={m.card.id} key={m.id} openBot={openBot} />];
           if (m.role === "note" && m.offer) return [sep, <ChatOffer id={m.offer.id} key={m.id} />];
-          if (m.role === "note" && m.browser) return [sep, <BrowserCard id={m.browser.id} key={m.id} />];
+          if (m.role === "note" && m.browser) return [sep, <BrowserCard id={m.browser.id} latest={m.id === lastPage} key={m.id} />];
           if (m.role === "note" && m.design) return [sep, <DesignCard id={m.design.id} key={m.id} />];
           if (m.role === "note" && m.remembered) return [sep, <RememberedRow m={m} key={m.id} />];
           if (m.role === "note")
@@ -511,12 +527,13 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
                 {m.text}
               </div>,
             ];
-          if (m.role === "assistant" && !m.text && m.status !== "streaming") return sep;
-          if (m.role === "assistant" && !m.text) return sep;
+          // Copy, Play and Share sit under the newest reply. Under an earlier one they come up when it's tapped.
+          const opened = m.id === lastReply || shown === m.id;
+          const more = m.role === "assistant" && !opened && m.status !== "error";
           return [
             sep,
             <div class={`msg ${m.role === "user" ? "mine" : ""}`} key={m.id}>
-              <div class={`bubble ${m.status === "error" ? "error" : ""}`}>
+              <div class={`bubble ${m.status === "error" ? "error" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("a, button, summary, audio, video") && !getSelection()?.toString()) setShown(shown === m.id ? "" : m.id); }}>
                 {m.replyTo ? <div class="source reply-to">About: {m.replyTo.text}</div> : null}
                 {m.source && m.source !== "you" ? <div class="source">⏰ {m.source}</div> : null}
                 {m.attachments?.length ? (
@@ -537,20 +554,21 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
               </div>
               {m.role === "user" && m.run ? <RunRow botId={bot.id} m={m} task={tasks.find((t) => t.requestId === m.id && !DONE.includes(t.status))} /> : null}
               {m.role === "user" && m.noted && m.noted.status !== "dismissed" ? <NotedRow botId={bot.id} m={m} /> : null}
-              {m.role === "assistant" && m.recipe && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
+              {more ? <button class="visually-hidden" onClick={() => setShown(m.id)}>Copy, play or share this reply</button> : null}
+              {opened && m.role === "assistant" && m.recipe && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
                 <summary style={{ minHeight: 48 }}>Answered without AI</summary>
                 <p>Used a saved answer: {m.recipe.title}.</p>
                 <p>Ask again within 2 minutes to have the AI answer instead.</p>
                 {openSettings && <button class="btn secondary" style={{ minHeight: 48, whiteSpace: "normal" }} onClick={() => openSettings("Things I've learned")}>See saved answers</button>}
               </details>}
-              {m.role === "assistant" && m.route && m.status !== "streaming" && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
+              {opened && m.role === "assistant" && m.route && m.status !== "streaming" && <details class="muted" style={{ fontSize: ".9rem", overflowWrap: "anywhere" }}>
                 <summary>Why this model?</summary>
                 {m.route.free ? `${m.route.free}, free · ${m.route.model} · ${m.route.reason}` : `${m.route.tier[0].toUpperCase() + m.route.tier.slice(1)} · ${m.route.effort || "automatic"} effort · ${m.route.reason}`}
                 {m.route.escalatedFrom && <div>Checked again with a stronger model{m.route.why && ": " + m.route.why}</div>}
               </details>}
-              {m.role === "assistant" && m.status !== "streaming" && m.status !== "error" ? <ResponseActions id={m.id} text={m.text} title={bot.name} openBot={openBot} /> : null}
+              {opened && m.role === "assistant" && m.status !== "streaming" && m.status !== "error" ? <ResponseActions id={m.id} text={m.text} title={bot.name} openBot={openBot} /> : null}
               {m.role === "assistant" && m.status !== "streaming" && doneTasks.get(m.id) ? <TaskDetails task={doneTasks.get(m.id)!} /> : null}
-              <div class="stamp">{time(m.at)}</div>
+              {shown === m.id ? <div class="stamp">{time(m.at)}</div> : null}
             </div>,
           ];
         })}
@@ -577,7 +595,7 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
         {away ? (
           <button class="to-live" onClick={() => toEnd(true)}>
             <IconDown />
-            {busy ? "Back to live activity" : "Back to latest"}
+            <span class="visually-hidden">{busy ? "Back to live activity" : "Back to latest"}</span>
           </button>
         ) : null}
       </div>
@@ -635,6 +653,11 @@ export function Chat({ bot, messages, tasks = [], cards, onBack, onEdit, refresh
         <input ref={photos} type="file" accept="image/*" multiple hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
         <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => (void addFiles((e.target as HTMLInputElement).files), ((e.target as HTMLInputElement).value = ""))} />
         {listening ? <DictationBar onCancel={() => stopTalking("drop")} onDone={() => stopTalking("keep")} onSend={() => stopTalking("send")} /> : null}
+        {tabs && far && !listening ? (
+          <button class="send mic bar-back" aria-label="Show Chat, Tasks and Yours" aria-expanded={bar} onClick={() => setBar(!bar)}>
+            <IconChat />
+          </button>
+        ) : null}
         <button class="send mic" aria-label="Add photos, files, apps or skills" onClick={() => setAdding(true)}>
           <IconPlus />
         </button>
