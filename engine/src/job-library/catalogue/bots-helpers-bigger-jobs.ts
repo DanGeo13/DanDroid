@@ -1,3 +1,4 @@
+import * as a from "../actions.ts";
 import { ask, open } from "../make.ts";
 import type { Group } from "../types.ts";
 
@@ -33,7 +34,7 @@ export const jobs: Group = {
     ["Send a helper to draft a long document", ask("What are the details? (what, and when)")],
     ["Send a helper to look through my emails", ask("What are the details? (what, and when)"), "S"],
     ["See what every helper is doing", open("feature:jobs", "Work under way is here.")],
-    ["Close a helper I don't need", ask("Anything to add?")],
+    ["Close a helper I don't need", a.endHelper],
     ["Chat about something else while a job runs", open("feature:home", "Just send another message.")],
     ["Ask for progress on a long job", ask("Anything to add?")],
     ["Join results from two helpers into one answer", ask("Anything to add?")],

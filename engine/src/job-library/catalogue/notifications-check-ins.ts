@@ -1,3 +1,4 @@
+import * as a from "../actions.ts";
 import { ask, open } from "../make.ts";
 import type { Group } from "../types.ts";
 
@@ -9,11 +10,11 @@ export const jobs: Group = {
     ["Turn on quiet check-ins for mail, events, failures and things waiting", ask("Anything to add?"), "F"],
     ["Keep to my quiet hours", open("settings:routines-alerts", "Quiet hours are here.")],
     ["Learn useful reminders and checks from Muse, Duet and Dots notifications", open("settings:phone", "Look under Notification reading."), "S"],
-    ["Tell me what notifications came in today", ask("Anything to add?"), "S"],
-    ["Tell me what one app has sent me", ask("Anything to add?"), "S"],
-    ["Tell me if the bank sent an alert, without showing codes", ask("Anything to add?"), "S"],
-    ["Tell me if a delivery app has an update", ask("Anything to add?"), "S"],
-    ["Tell me if the school app has a notice", ask("Anything to add?"), "S"],
+    ["Tell me what notifications came in today", a.notesToday, "S"],
+    ["Tell me what one app has sent me", a.notesFrom, "S"],
+    ["Tell me if the bank sent an alert, without showing codes", a.notesBank, "S"],
+    ["Tell me if a delivery app has an update", a.notesDelivery, "S"],
+    ["Tell me if the school app has a notice", a.notesSchool, "S"],
     ["Tell me which notifications matter", ask("Anything to add?"), "S"],
     ["Turn a notification into a task", ask("Anything to add?"), "S"],
     ["Turn a notification into a reminder", ask("Anything to add?"), "S"],

@@ -1,3 +1,5 @@
+import * as a from "../actions.ts";
+import * as w from "../watches.ts";
 import { ask, must, say, open } from "../make.ts";
 import type { Group } from "../types.ts";
 
@@ -14,17 +16,17 @@ export const jobs: Group = {
     ["Mark a message handled or no reply needed", open("feature:reply-desk", "Tap a message to mark it.")],
     ["Snooze a message for an hour, until this evening or until tomorrow", open("feature:reply-desk", "Tap a message, then snooze it.")],
     ["Tell me about missed calls", say("Any missed calls?"), "S"],
-    ["Watch for a reply from someone and tell me when it comes", ask("What are the details? (what, and when)"), "S"],
-    ["Nudge me about people who've waited too long", ask("Anything to add?"), "S"],
-    ["Write a \"running late\" message with my real arrival time", must("Who is it for, and what should it say?"), "S"],
+    ["Watch for a reply from someone and tell me when it comes", w.messageFrom("A reply"), "S"],
+    ["Nudge me about people who've waited too long", w.waitedTooLong, "S"],
+    ["Write a \"running late\" message with my real arrival time", a.lateText, "S"],
     ["Sum up what someone wants from a message preview", ask("Which one? (a name, a link or the words)"), "S"],
     ["Tell me which waiting message is most urgent", ask("Anything to add?"), "S"],
-    ["Tell me who's been waiting longest", ask("Anything to add?"), "S"],
-    ["Tell me if a certain person has messaged", ask("Anything to add?"), "S"],
-    ["Tell me what came in while I was busy", ask("Anything to add?"), "S"],
+    ["Tell me who's been waiting longest", a.waitingLongest, "S"],
+    ["Tell me if a certain person has messaged", a.messagedBy, "S"],
+    ["Tell me what came in while I was busy", a.cameIn, "S"],
     ["Tell me which messages are only information", ask("Anything to add?"), "S"],
-    ["Tell me which messages ask a question", ask("Anything to add?"), "S"],
-    ["Tell me which messages mention a date", ask("Anything to add?"), "S"],
+    ["Tell me which messages ask a question", a.questions, "S"],
+    ["Tell me which messages mention a date", a.withDate, "S"],
     ["Tell me which messages are from family", ask("Anything to add?"), "S"],
     ["Tell me which messages are about work", ask("Anything to add?"), "S"],
     ["Group waiting messages by app", say("Who's waiting on me?"), "S"],
@@ -65,7 +67,7 @@ export const jobs: Group = {
     ["Turn a message into a reminder", ask("Anything to add?")],
     ["Save a detail from a message to memory", ask("What are the details?")],
     ["Tell me if someone hasn't replied after a day", ask("Anything to add?"), "S"],
-    ["Tell me when a chosen person messages", ask("What are the details? (what, and when)"), "S"],
+    ["Tell me when a chosen person messages", w.messageFrom(), "S"],
     ["Suggest calling back after a missed call", ask("What should Main know first?"), "S"],
     ["Write a text to someone whose call I missed", must("Who is it for, and what should it say?")],
     ["Clear finished cards from the Reply Desk", open("feature:reply-desk", "Mark each one handled or no reply needed."), "S"],

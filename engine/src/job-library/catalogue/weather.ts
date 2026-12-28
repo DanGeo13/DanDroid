@@ -1,3 +1,4 @@
+import * as w from "../watches.ts";
 import * as look from "../lookups.ts";
 import { ask, say, open } from "../make.ts";
 import type { Group } from "../types.ts";
@@ -9,7 +10,7 @@ export const jobs: Group = {
     ["Show the week's weather for any town", look.weekAt],
     ["Tell me today's weather, so I can ask \"And Saturday?\" next", say("What's the weather today?")],
     ["Warn me about NSW Bureau of Meteorology warnings that affect my plans", open("feature:weather", "Warnings for places in your plans are here."), "S"],
-    ["Tell me at a set time if rain or heat passes a limit I choose", ask("Anything to add?")],
+    ["Tell me at a set time if rain or heat passes a limit I choose", w.weatherLimit],
     ["Tell me whether to take an umbrella", look.umbrella],
     ["Tell me whether to take a jacket", look.jacket],
     ["Tell me whether it's a good day to dry washing", look.washing],
@@ -26,8 +27,8 @@ export const jobs: Group = {
     ["Compare the weather in two towns", look.twoTowns],
     ["Compare Saturday with Sunday", look.satOrSun],
     ["Choose the best day this week for a walk", look.walkDay],
-    ["Warn me the night before a very hot day", ask("Anything to add?")],
-    ["Warn me the night before a frosty morning", ask("Anything to add?")],
+    ["Warn me the night before a very hot day", w.hotTomorrow],
+    ["Warn me the night before a frosty morning", w.frostTomorrow],
     ["Suggest clothes to suit the day", look.clothes],
     ["Suggest an indoor plan if rain is likely", ask("What should Main know first?")],
   ],

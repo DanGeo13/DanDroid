@@ -1,4 +1,6 @@
-import { ask, open } from "../make.ts";
+import * as a from "../actions.ts";
+import * as w from "../watches.ts";
+import { ask, open, once } from "../make.ts";
 import type { Group } from "../types.ts";
 
 export const jobs: Group = {
@@ -14,13 +16,13 @@ export const jobs: Group = {
     ["Make a trip checklist from a Virgin email", ask("Anything to add?"), "S"],
     ["Make a trip checklist from another airline's email", ask("Anything to add?"), "S"],
     ["Pull a flight number and times out of an email", ask("What exactly? (a name, a place or a link)"), "S"],
-    ["Pull a booking reference out of an email", ask("What exactly? (a name, a place or a link)"), "S"],
-    ["Remind me to check in before a flight", ask("Anything to add?"), "S"],
+    ["Pull a booking reference out of an email", a.bookingRef, "S"],
+    ["Remind me to check in before a flight", once("Check in for the flight"), "S"],
     ["Tell me when a flight clashes with an event", ask("What are the details? (what, and when)"), "S"],
-    ["Tell me when a certain kind of email arrives", ask("What are the details? (what, and when)"), "S"],
-    ["Tell me when an email from a certain sender arrives", ask("What are the details? (what, and when)"), "S"],
-    ["Tell me when a certain kind of event is added", ask("What are the details? (what, and when)"), "S"],
-    ["Tell me each morning about one kind of event", ask("Anything to add?"), "S"],
+    ["Tell me when a certain kind of email arrives", w.mailAbout, "S"],
+    ["Tell me when an email from a certain sender arrives", w.mailFrom(), "S"],
+    ["Tell me when a certain kind of event is added", w.eventAdded, "S"],
+    ["Tell me each morning about one kind of event", w.oneKind, "S"],
     ["Save a packing list when a trip is found", ask("What are the details?"), "S"],
     ["Save a party list with guest numbers and diets", ask("What are the details?"), "S"],
     ["Save a shopping list from items I give it", ask("What are the details?"), "S"],

@@ -1,3 +1,4 @@
+import * as w from "../watches.ts";
 import * as look from "../lookups.ts";
 import { ask, must, say, open } from "../make.ts";
 import * as sums from "../sums.ts";
@@ -46,7 +47,7 @@ export const jobs: Group = {
     ["Tell me which bill is due next", look.nextBill, "S"],
     ["Tell me what my next two weeks of bills add up to", look.twoWeeksBills, "S"],
     ["Tell me if a bill is overdue", look.overdueBills, "S"],
-    ["Tell me every Monday what's due", ask("Anything to add?"), "S"],
+    ["Tell me every Monday what's due", w.billsMonday, "S"],
     ["Work out what a loan costs in total", sums.loanCost],
     ["Work out interest on savings", sums.savingsInterest],
     ["Work out a budget from my pay and costs", sums.budget],

@@ -1,3 +1,4 @@
+import * as a from "../actions.ts";
 import { ask, must, say, open } from "../make.ts";
 import * as sums from "../sums.ts";
 import type { Group } from "../types.ts";
@@ -8,7 +9,7 @@ export const jobs: Group = {
     ["Answer a question in plain words", ask("Anything to add?")],
     ["Tell me today's date and the time", say("What's the date?")],
     ["Do sums, percentages and conversions", sums.arithmetic],
-    ["Search the web and give me links", ask("What exactly? (a name, a place or a link)")],
+    ["Search the web and give me links", a.webLinks],
     ["Read a web page or article and summarise it", ask("Which one? (a name, a link or the words)")],
     ["Do deeper research from several sources and write it up", ask("Anything to add?")],
     ["Compare 2 to 10 options against my budget, and show the working", must("What should be compared?")],

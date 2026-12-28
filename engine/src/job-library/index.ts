@@ -22,6 +22,7 @@ export const library = () => GROUPS.map((g) => ({
   jobs: JOBS.filter((j) => j.group === g.name).map((j) => ({
     id: j.id, title: j.title, kind: j.how.kind, marks: j.marks, noAi: noAi(j.how), fields: fieldsOf(j.how),
     ...(j.how.kind === "open" ? { link: j.how.link, note: j.how.note } : {}),
+    ...(j.how.kind === "do" ? { button: j.how.button } : {}),
     ...(j.how.kind === "ask" && j.how.attach ? { attach: true } : {}),
   })),
 }));
@@ -91,7 +92,13 @@ export async function runJob(id: string, input: unknown, now = new Date()): Prom
   const h = job.how;
   switch (h.kind) {
     case "sum": return { text: h.run(v, now) };
-    case "look": return { text: await h.run(v, now) };
+    case "do":
+    case "look":
+      try { return { text: await h.run(v, now) }; } catch (e) {
+        // The phone's own words for "no internet" mean nothing to a person.
+        if (/^(fetch failed|The operation was aborted)/.test((e as Error).message ?? "")) throw new Error("I couldn't connect. Check the internet and try again.");
+        throw e;
+      }
     case "remind": return { text: setReminder(v, now) };
     case "open": return { link: h.link, note: h.note };
     case "say": return { chat: h.text };

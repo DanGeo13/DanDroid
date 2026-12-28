@@ -1,3 +1,5 @@
+import * as a from "../actions.ts";
+import * as w from "../watches.ts";
 import * as look from "../lookups.ts";
 import { ask, must, say, open } from "../make.ts";
 import type { Group } from "../types.ts";
@@ -10,7 +12,7 @@ export const jobs: Group = {
     ["Prepare a Morning Brief each school day", open("feature:briefing", "Your briefs, and their schedule, are here."), "S"],
     ["Find this week's Staff Update in Google Drive and tell me the main points", ask("Anything to add?"), "S"],
     ["Show my Thursday sport rows from the sport sheet", ask("Anything to add?"), "S"],
-    ["Tell me the term dates and holidays you have saved", ask("Anything to add?"), "S"],
+    ["Tell me the term dates and holidays you have saved", a.termDates, "S"],
     ["List recent notices, deadlines and messages needing a reply", ask("Anything to add?")],
     ["Suggest calendar events from today's brief", ask("What should Main know first?"), "A"],
     ["Show what's waiting on my OK and what DanDroid is working on", open("feature:tasks", "What needs you, and what's under way, are at the top."), "F"],
@@ -30,8 +32,8 @@ export const jobs: Group = {
     ["Give me a spoken rundown while I get ready", ask("Anything to add?")],
     ["Give me just the school part of the day", ask("Anything to add?")],
     ["Give me just the family part of the day", ask("Anything to add?")],
-    ["Give me a Sunday look at the week ahead", ask("Anything to add?")],
-    ["Give me a preview of tomorrow each evening", ask("Anything to add?")],
+    ["Give me a Sunday look at the week ahead", w.weekAhead],
+    ["Give me a preview of tomorrow each evening", w.tomorrowNight()],
     ["Give me a plan for a day off", ask("Anything to add?")],
     ["Give me a lighter plan when I'm tired", ask("Anything to add?")],
     ["Reorder my day after something is cancelled", ask("Anything to add?")],
@@ -48,7 +50,7 @@ export const jobs: Group = {
     ["List decisions I need to make today", ask("Anything to add?")],
     ["List what I didn't finish yesterday", ask("Anything to add?")],
     ["List this week's birthdays from my calendar", look.birthdays(7)],
-    ["Remind me of playground or other duties on my calendar", ask("Anything to add?")],
+    ["Remind me of playground or other duties on my calendar", w.duties],
     ["Pull the key dates out of the Staff Update", ask("What exactly? (a name, a place or a link)"), "S"],
     ["Pull out Staff Update items that name my class or role", ask("What exactly? (a name, a place or a link)"), "S"],
     ["Pull out Staff Update items that need action", ask("What exactly? (a name, a place or a link)"), "S"],
@@ -59,8 +61,8 @@ export const jobs: Group = {
     ["Leave out calendars I don't want in the brief", ask("Anything to add?"), "S"],
     ["Choose which words mean \"this is about me\" in the brief", ask("Anything to add?"), "S"],
     ["Keep the brief short or make it fuller", ask("Anything to add?"), "S"],
-    ["Tell me which school week and term it is", ask("Anything to add?"), "S"],
-    ["Tell me how many school days are left this term", ask("Anything to add?"), "S"],
+    ["Tell me which school week and term it is", a.termWeek, "S"],
+    ["Tell me how many school days are left this term", a.schoolDaysLeft, "S"],
     ["Flag a public holiday or pupil-free day coming up", look.freeDays],
     ["Flag an early start tomorrow", look.earlyStart],
     ["Flag an event with no travel time before it", look.noTravelTime],

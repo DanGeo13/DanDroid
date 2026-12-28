@@ -1,3 +1,4 @@
+import * as a from "../actions.ts";
 import * as look from "../lookups.ts";
 import { ask, photo, say, open } from "../make.ts";
 import type { Group } from "../types.ts";
@@ -9,7 +10,7 @@ export const jobs: Group = {
     ["Tell me what's on this week across all my calendars", ask("Which one? (a name, a link or the words)"), "S"],
     ["Check whether a time clashes with something", look.amIFree, "S"],
     ["Find possible duplicate events today", say("Find duplicate calendar events today"), "S"],
-    ["Add an event to my calendar, then check it's there", ask("Anything to add?"), "SA"],
+    ["Add an event to my calendar, then check it's there", a.addEvent, "SA"],
     ["Copy my Compass classes into my main calendar and keep them matching", open("settings:connected-apps", "Timetable sync is here, with Sync now."), "S"],
     ["Tell me if a class's time or room differs from Compass", ask("Anything to add?"), "S"],
     ["Point out events that may need preparation", ask("Anything to add?"), "F"],
@@ -33,20 +34,20 @@ export const jobs: Group = {
     ["Add an appointment from a text I paste", ask("Anything to add?"), "SA"],
     ["Add an event from a photo of a flyer", photo("Anything to add?"), "SA"],
     ["Add an event from an email", ask("Anything to add?"), "SA"],
-    ["Add travel time before an event", ask("Anything to add?"), "SA"],
+    ["Add travel time before an event", a.travelBefore, "SA"],
     ["Add a whole list of dates in one go", ask("Anything to add?"), "SA"],
     ["Add a repeating event, such as weekly sport", ask("Anything to add?"), "SA"],
     ["Add a birthday that repeats each year", ask("Anything to add?"), "SA"],
     ["Add an address or notes to an event", ask("Anything to add?"), "SA"],
     ["Add a deadline as an all-day event", ask("Anything to add?"), "SA"],
-    ["Add time to prepare before a big meeting", ask("Anything to add?"), "SA"],
+    ["Add time to prepare before a big meeting", a.prepBefore, "SA"],
     ["Move an event to another time", ask("Anything to add?"), "SA"],
     ["Rename an event so it makes sense", ask("Anything to add?"), "SA"],
     ["Cancel an event I no longer need", ask("Anything to add?"), "SA"],
     ["Invite someone to an event", ask("Anything to add?"), "SA"],
     ["Check whether I'm free before I say yes", look.amIFree, "S"],
     ["Check whether two family events clash", look.clashes, "S"],
-    ["Check whether my holidays overlap a term date", ask("What are the details? (what, and when)"), "S"],
+    ["Check whether my holidays overlap a term date", a.holidayOverlap, "S"],
     ["Check whether a repeating event has ended", ask("What are the details? (what, and when)"), "S"],
     ["Check my calendar for missing timetable entries", ask("What are the details? (what, and when)"), "S"],
     ["Tell me which connected calendar can't be read, and why", open("settings:connected-apps", "Each connected account shows here, with any problem."), "S"],

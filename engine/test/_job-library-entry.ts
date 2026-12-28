@@ -1,6 +1,17 @@
 export * from "../src/job-library/index.ts";
 export * from "../src/job-library/groups.ts";
 export * from "../src/job-library/lookups.ts";
+export * as a from "../src/job-library/actions.ts";
+export * as w from "../src/job-library/watches.ts";
+export { runScript } from "../src/routine-scripts.ts";
+export { savePlace, setPlacePosition } from "../src/places.ts";
+export { listPlaceReminders } from "../src/place-reminders.ts";
+export { listResources } from "../src/resources.ts";
+export { listAlerts } from "../src/notify.ts";
+export { saveBriefSettings } from "../src/brief.ts";
+export { addIncoming } from "../src/phone-notifications.ts";
+export { getTodo } from "../src/todos.ts";
+export { setDestination } from "../src/calendar.ts";
 export * as sums from "../src/job-library/sums.ts";
 export { quickRequest } from "../src/quick/registry.ts";
 export { parseLink } from "../../ui/src/nav/registry.ts";

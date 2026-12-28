@@ -1,14 +1,15 @@
-import { ask, open, remind, once, daily, weekly, weekdays } from "../make.ts";
+import * as a from "../actions.ts";
+import { ask, open, remind, once, daily, weekdays, weekly } from "../make.ts";
 import type { Group } from "../types.ts";
 
 export const jobs: Group = {
   name: "Reminders and places",
   jobs: [
     ["Remind me at a time, on certain days or on dates I choose", remind("")],
-    ["Remind me of something when I arrive at a saved place", ask("Anything to add?"), "S"],
-    ["Remind me of something when I leave a saved place", ask("Anything to add?"), "S"],
-    ["Set a place reminder that repeats every weekday or every day", ask("Anything to add?"), "S"],
-    ["List or cancel my place reminders", ask("Anything to add?")],
+    ["Remind me of something when I arrive at a saved place", a.atPlace("arrive"), "S"],
+    ["Remind me of something when I leave a saved place", a.atPlace("leave"), "S"],
+    ["Set a place reminder that repeats every weekday or every day", a.atPlace("choose", "", "", "every weekday"), "S"],
+    ["List or cancel my place reminders", a.placeList],
     ["Save places such as home and work, with other names for them", open("feature:places", "Your saved places are here.")],
     ["Find where I am now", ask("What exactly? (a name, a place or a link)"), "A"],
     ["Remind me to take medicine at set times", daily("Take medicine", "08:00")],
@@ -33,10 +34,10 @@ export const jobs: Group = {
     ["Remind me on the first of each month", remind("", "First of each month")],
     ["Remind me only on weekdays", remind("", "Weekdays")],
     ["Remind me a week before a birthday", once("A birthday is in one week")],
-    ["Remind me to buy milk when I leave work", ask("Anything to add?"), "S"],
-    ["Remind me to sign a form when I get to work", ask("Anything to add?"), "S"],
-    ["Remind me to take the keys when I leave home", ask("Anything to add?"), "S"],
-    ["Remind me to check the mail when I get home", ask("Anything to add?"), "S"],
+    ["Remind me to buy milk when I leave work", a.atPlace("leave", "Buy milk", "Work"), "S"],
+    ["Remind me to sign a form when I get to work", a.atPlace("arrive", "Sign the form", "Work"), "S"],
+    ["Remind me to take the keys when I leave home", a.atPlace("leave", "Take the keys", "Home"), "S"],
+    ["Remind me to check the mail when I get home", a.atPlace("arrive", "Check the mail", "Home"), "S"],
     ["Change the time or wording of a reminder", open("settings:routines-alerts", "Tap a reminder to change it.")],
     ["Stop a reminder I no longer need", open("settings:routines-alerts", "Pause or delete a reminder here.")],
   ],

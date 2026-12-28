@@ -65,6 +65,16 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7l. Smaller, calmer chat, and more jobs without AI (engine 0.18.21)
+
+- [ ] Text is smaller. If it's too small, Settings → Appearance → Text size puts it back.
+- [ ] The time shows only after a pause. Tap an older reply: Copy, Play and Share come up under it.
+- [ ] Scroll up a long way: Chat, Tasks and Yours fold into a button in the message box. Tap it, and they're back.
+- [ ] Tap the top left button: the chats slide in. Tap beside them, or press Back: they go away.
+- [ ] Things to ask → **Tell me how many unread emails I have** → **Check**. It matches Gmail.
+- [ ] **Remind me of something when I arrive at a saved place**: set one for Home. It arrives when you do.
+- [ ] **Tell me when a price drops below my limit**: set one, then **Run now** in Routines & alerts. It says the right price.
+
 ## 7k. Things to ask (engine 0.18.20)
 
 - [ ] Open **Yours → Things to ask**. Search "discount", fill in a price and a percent, tap **Work it out**. The answer is right.

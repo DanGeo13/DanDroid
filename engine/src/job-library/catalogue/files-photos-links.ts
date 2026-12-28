@@ -1,3 +1,4 @@
+import * as a from "../actions.ts";
 import { ask, must, photo, open } from "../make.ts";
 import * as sums from "../sums.ts";
 import type { Group } from "../types.ts";
@@ -48,16 +49,16 @@ export const jobs: Group = {
     ["Fix a small piece of code", must("Anything to add?")],
     ["Explain a data file", must("What should be explained?")],
     ["Sum up a web page", ask("Which one? (a name, a link or the words)")],
-    ["Save a shared link to read later", ask("What are the details?")],
-    ["Save a shared recipe with keywords", ask("What are the details?")],
-    ["Save links for a trip under one keyword", ask("What are the details?")],
-    ["Save links for a present under one keyword", ask("What are the details?")],
-    ["Save links for a project under one keyword", ask("What are the details?")],
+    ["Save a shared link to read later", a.saveLink("read later")],
+    ["Save a shared recipe with keywords", a.saveLink("recipe")],
+    ["Save links for a trip under one keyword", a.saveLink("", "Which trip?")],
+    ["Save links for a present under one keyword", a.saveLink("", "Who is the present for?")],
+    ["Save links for a project under one keyword", a.saveLink("", "Which project?")],
     ["List everything saved under a keyword", open("feature:saved", "Tap a keyword.")],
     ["List what I saved this month", open("feature:saved", "Your saved links and files are here.")],
-    ["Remind me of a link I've forgotten about", ask("Anything to add?")],
-    ["Find a Drive file by a word in its name", ask("What exactly? (a name, a place or a link)"), "S"],
-    ["Find the newest version of a Drive file", ask("What exactly? (a name, a place or a link)"), "S"],
+    ["Remind me of a link I've forgotten about", a.oldLinks],
+    ["Find a Drive file by a word in its name", a.driveFind, "S"],
+    ["Find the newest version of a Drive file", a.driveNewest, "S"],
     ["Summarise a Google Doc", ask("Which one? (a name, a link or the words)"), "S"],
     ["Clear out saved links I'm finished with", open("feature:saved", "Tick the ones to delete.")],
   ],

@@ -84,17 +84,25 @@ test("every job runs: an answer, a screen, or a clear message, and never a crash
   const sample = (f) => f.value || ({ number: "10", date: "2027-01-15", time: "09:30", long: "Item,Amount\nBread 1,5\nMilk 2,3\nEggs 3,4\nRice 4,6\nTea 5,40", text: "3" }[f.type ?? "text"]);
   const known = { column: "Amount", place: "Orange", a: "Orange", b: "Parramatta", costs: "Rent 450\nFood 120.50", sum: "2+2", s1: "1", s2: "2", percent: "10", years: "2" };
   const seen = {};
+  let missing = 0;
   for (const j of m.JOBS) {
     const v = Object.fromEntries((j.how.fields ?? []).map((f) => [f.id, known[f.id] ?? sample(f)]));
-    const r = await m.runJob(j.id, v, NOW);
     seen[j.how.kind] = (seen[j.how.kind] ?? 0) + 1;
+    const r = await m.runJob(j.id, v, NOW).catch((e) => {
+      // Nothing is connected or saved here, so some jobs can only say what's missing, in plain words.
+      assert.ok(["do", "look"].includes(j.how.kind) && !(e instanceof TypeError || e instanceof ReferenceError), `${j.title}: ${e.stack}`);
+      assert.match(e.message, /^[A-Z"].*[.?)]$/s, `${j.title}: ${e.message}`);
+      missing++;
+      return { text: e.message };
+    });
     const out = r.text ?? r.chat ?? r.note;
     assert.ok(out && out.trim(), j.title);
     assert.doesNotMatch(out, /undefined|NaN|\[object|Infinity/, `${j.title}: ${out}`);
     if (j.how.kind === "ask") assert.ok(r.chat.startsWith(j.title), j.title);
     else assert.ok(j.how.kind === "say" ? r.chat : !r.chat, `${j.title} went to the AI`);
   }
-  assert.deepEqual(Object.keys(seen).sort(), ["ask", "look", "open", "remind", "say", "sum"]);
+  assert.deepEqual(Object.keys(seen).sort(), ["ask", "do", "look", "open", "remind", "say", "sum"]);
+  assert.ok(missing < 95, `${missing} jobs had something missing`);
 });
 
 test("sums give the answers worked out by hand", () => {
@@ -230,7 +238,7 @@ test("the real engine serves the list and runs a job, with a plain message for a
     assert.equal(list.data.flatMap((g) => g.jobs).length, 1132);
     assert.ok(!JSON.stringify(list.data).includes("run\":"), "no code in the list");
     const count = (f) => list.data.flatMap((g) => g.jobs).filter(f).length;
-    assert.deepEqual([count((j) => j.noAi), count((j) => j.kind === "open"), count((j) => j.kind === "ask")], [144, 235, 753], "docs/STATUS.md gives these numbers");
+    assert.deepEqual([count((j) => j.noAi), count((j) => j.kind === "open"), count((j) => j.kind === "ask")], [314, 235, 583], "docs/STATUS.md gives these numbers");
     const id = "everyday-questions-and-thinking/work-out-a-discount-or-sale-price";
     assert.equal((await e.call("/api/job-library/run", "POST", { id, values: { price: "50", off: "10" } })).data.text, "You pay $45.00 and save $5.00.");
     const bad = await e.call("/api/job-library/run", "POST", { id, values: { price: "x" } });

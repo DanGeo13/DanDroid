@@ -1,3 +1,4 @@
+import * as a from "../actions.ts";
 import * as look from "../lookups.ts";
 import { ask, must, photo, say, open } from "../make.ts";
 import type { Group } from "../types.ts";
@@ -13,14 +14,14 @@ export const jobs: Group = {
     ["Suggest the next steps for something, as a card where I tap each step", ask("What should Main know first?"), "A"],
     ["Turn on step-by-step cards from new emails", ask("Anything to add?"), "FA"],
     ["Turn on suggestions for loose ends in our chats", ask("Anything to add?"), "F"],
-    ["Add a task from something I say while busy", ask("Anything to add?")],
+    ["Add a task from something I say while busy", a.addTask],
     ["Add a task from a photo of a note", photo("Anything to add?")],
     ["Add several tasks from one long message", ask("Anything to add?")],
-    ["Add a shopping list as tasks", ask("Anything to add?")],
-    ["Add a task with a deadline of \"by Friday\"", ask("Anything to add?")],
+    ["Add a shopping list as tasks", a.taskList("Your shopping list, one thing per line")],
+    ["Add a task with a deadline of \"by Friday\"", a.taskByDay],
     ["Break a big task into small steps", ask("Anything to add?")],
     ["Turn a project into a list with dates", ask("Anything to add?")],
-    ["Turn an email into a task", ask("Anything to add?"), "S"],
+    ["Turn an email into a task", a.mailTask, "S"],
     ["Turn a letter or form into a task", ask("Anything to add?")],
     ["Turn a meeting's actions into tasks", ask("Anything to add?")],
     ["Tell me what's overdue", look.overdue],
@@ -35,8 +36,8 @@ export const jobs: Group = {
     ["Group tasks by home, work and errands", ask("Anything to add?")],
     ["Group errands by where they are", ask("Anything to add?")],
     ["Spot two tasks that are really the same", look.sameTasks],
-    ["Mark several tasks done at once", ask("Anything to add?")],
-    ["Push a task to next week", ask("Anything to add?")],
+    ["Mark several tasks done at once", a.tasksDone],
+    ["Push a task to next week", a.taskNextWeek],
     ["Rewrite a vague task so the next step is clear", must("Paste the words here")],
     ["Draft the email or message a task needs", ask("Anything to add?")],
     ["Look up the information a task needs", must("What exactly? (a name, a place or a link)")],

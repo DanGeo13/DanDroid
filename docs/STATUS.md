@@ -3,26 +3,48 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
+## Built, waiting for review: 170 more jobs without AI, and a new look for the chat
+
+Engine 0.18.21, no new Android app. Dan asked on 28 Dec 2026.
+
+**Jobs.** 170 of the 753 jobs that were a message for the AI are now done by plain code (`actions.ts`, `watches.ts`):
+
+- **Reads:** Gmail searches and pulling out order, tracking and booking numbers; Drive files by name; today's notifications; who's waiting; leave
+  times, traffic and public transport; places ahead; term dates; old chats; web page tables and links.
+- **Saves, only when Dan taps the button:** tasks, a timed calendar event, place reminders, details to remember, links.
+- **Watches:** prices, stock, tickets, new notices, a website going down, emails, messages, clashes, bills, weather. Each is a routine that runs saved code.
+  A page that only draws itself with JavaScript can't be watched this way, and the run says so.
+
+583 still use the AI: writing, explaining, planning, understanding pictures and long emails, and acting on websites.
+
+**Look.** Smaller text and tighter spacing, bubbles on both sides, times only after a pause, a drawer for chats, and earlier web pages as one line. Colours,
+orb, typeface and pictograms are unchanged. See `DESIGN.md`. A text size above Default is set back to Default **once**; Settings still changes it.
+
+**Checked:** new tests run the jobs and every watch against made-up Gmail, Drive, Calendar and web pages, and the look in a desktop browser at phone size.
+**Not verified:** nothing has run on a phone or with Dan's real accounts. Driving, public transport and "ahead of me" jobs were only run with
+nothing set up; the engine code behind them has its own tests. Claude alone wrote it, and nobody else has reviewed it.
+
 ## Built, waiting for review: Things to ask (the job library)
 
-Engine 0.18.20, no new Android app. On 28 Dec 2026 Dan asked for a full list of what DanDroid can do, five times more of it, and then TypeScript
+Engine 0.18.20 (numbers here are for 0.18.21), no new Android app. On 28 Dec 2026 Dan asked for a full list of what DanDroid can do, five times more of it, and then TypeScript
 code for all of it. **Yours → Things to ask** lists 1,132 jobs in 27 groups, with search. Tap one to run it.
 
 | What the job's code does | Jobs | Uses AI? |
 | --- | --- | --- |
 | Works it out from what's typed (`sums.ts`) | 35 | No |
 | Reads calendar, tasks, bills, weather or routines, and changes nothing (`lookups.ts`) | 69 | No |
-| Sets a reminder that runs saved code | 26 | No |
+| Reads email, Drive, messages, trips, web pages and more, saves something, or starts a watch (`actions.ts`, `watches.ts`) | 166 | No |
+| Sets a reminder that runs saved code | 30 | No |
 | Asks something DanDroid already answers with plain code | 14 | No |
 | Opens the screen where it's done, and says where to look | 235 | Opening it, no. Some screens do, such as reply drafts |
-| Puts a clear message in Main's message box, for Dan to read and send | 753 | Yes, when sent |
+| Puts a clear message in Main's message box, for Dan to read and send | 583 | Yes, when sent |
 
 - **Code:** `engine/src/job-library/`. The list is in `catalogue/`, one file per group. To add a job, add a line there.
-- **Nothing acts by itself.** Only the reminders save anything, when Dan taps Set reminder. Messages go through Main and the usual approvals.
-- The 753 messages add no new abilities. How well they go depends on the AI, the connected apps and the website.
+- **Nothing acts by itself.** A job saves something only when Dan taps its button. Messages go through Main and the usual approvals.
+- The 583 messages add no new abilities. How well they go depends on the AI, the connected apps and the website.
 
 **Checked:** a test runs all 1,132 and checks that each gives an answer, a screen or a message. Sums are checked against answers worked out by hand,
-and lookups against a made-up calendar, tasks, bills and weather. **Not verified:** nothing has run on a phone, the 753 messages haven't been sent
+and lookups against a made-up calendar, tasks, bills and weather. **Not verified:** nothing has run on a phone, the 583 messages haven't been sent
 to a real AI, and the lookups haven't read Dan's real calendar. Claude alone wrote it, and nobody else has reviewed it.
 
 ## Built, waiting for review: more repeating jobs without AI

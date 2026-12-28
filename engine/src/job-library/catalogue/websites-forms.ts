@@ -1,3 +1,5 @@
+import * as a from "../actions.ts";
+import * as w from "../watches.ts";
 import { ask, must, open } from "../make.ts";
 import type { Group } from "../types.ts";
 
@@ -12,8 +14,8 @@ export const jobs: Group = {
     ["Fill in a form and ask me for anything missing", ask("Anything to add?")],
     ["Remember a site's sign-in after I sign in myself", open("feature:home", "Ask Main to open the site, then tap Take control and sign in. The sign-in is kept for next time.")],
     ["Check an order or delivery status on a site I'm signed in to", ask("What are the details? (what, and when)"), "A"],
-    ["Watch a page for a change in price, stock or wording", ask("What are the details? (what, and when)")],
-    ["Find a contact form on a website", ask("What exactly? (a name, a place or a link)")],
+    ["Watch a page for a change in price, stock or wording", w.newOnPage("Page changed")],
+    ["Find a contact form on a website", a.contactPage],
     ["Fill in a contact form", must("Anything to add?"), "SA"],
     ["Fill in a school or club enrolment form", must("Anything to add?"), "SA"],
     ["Fill in an event registration", must("Anything to add?"), "SA"],
@@ -27,12 +29,12 @@ export const jobs: Group = {
     ["Tell me what's still missing on a form", ask("Anything to add?")],
     ["Tell me what a page's fine print says", ask("Anything to add?")],
     ["Tell me what changed on a page since last time", ask("Anything to add?")],
-    ["Tell me when something is back in stock", ask("What are the details? (what, and when)")],
-    ["Tell me when tickets go on sale", ask("What are the details? (what, and when)")],
-    ["Tell me when a price drops below my limit", ask("What are the details? (what, and when)")],
-    ["Tell me when a new job or rental is listed on a page", ask("What are the details? (what, and when)")],
-    ["Tell me when a website is down or back up", ask("What are the details? (what, and when)")],
-    ["Tell me when a new notice appears on a school or council page", ask("What are the details? (what, and when)")],
+    ["Tell me when something is back in stock", w.backInStock()],
+    ["Tell me when tickets go on sale", w.onSale()],
+    ["Tell me when a price drops below my limit", w.priceLimit],
+    ["Tell me when a new job or rental is listed on a page", w.newOnPage("New listing")],
+    ["Tell me when a website is down or back up", w.siteDown()],
+    ["Tell me when a new notice appears on a school or council page", w.newOnPage("New notice")],
     ["Look up a library book on the library's website", must("What exactly? (a name, a place or a link)")],
     ["Look up a product's size, colour or stock", must("What exactly? (a name, a place or a link)")],
     ["Look up appointment times on a booking page", must("What exactly? (a name, a place or a link)")],
@@ -42,8 +44,8 @@ export const jobs: Group = {
     ["Collect prices for one item from several sites", must("What exactly? (a name, a place or a link)")],
     ["Collect details of several rentals into one table", must("What exactly? (a name, a place or a link)")],
     ["Collect a list of events from a page", must("What exactly? (a name, a place or a link)")],
-    ["Collect links from a page and save them", must("What exactly? (a name, a place or a link)")],
-    ["Copy a table from a page into plain text", ask("Anything to add?")],
+    ["Collect links from a page and save them", a.keepLinks],
+    ["Copy a table from a page into plain text", a.pageTable],
     ["Summarise a long page in dot points", ask("Which one? (a name, a link or the words)")],
     ["Summarise the reviews on a page", ask("Which one? (a name, a link or the words)")],
     ["Show me a picture of a page", ask("Anything to add?")],

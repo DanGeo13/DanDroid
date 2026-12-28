@@ -8,8 +8,8 @@ import { copyText } from "./actions.tsx";
 import { IconArrow, IconSearch } from "./icons.tsx";
 import { ScreenHeader } from "./nav/header.tsx";
 
-type Field = { id: string; label: string; type?: string; choices?: string[]; value?: string; optional?: boolean };
-type Job = { id: string; title: string; kind: string; marks: string; noAi: boolean; fields: Field[]; link?: string; note?: string; attach?: boolean };
+type Field = { id: string; label: string; type?: string; choices?: string[]; value?: string; optional?: boolean; inDays?: number };
+type Job = { id: string; title: string; kind: string; marks: string; noAi: boolean; fields: Field[]; link?: string; note?: string; attach?: boolean; button?: string };
 type Group = { name: string; jobs: Job[] };
 
 // Kept while the app is open, so Back returns to the same place.
@@ -22,7 +22,7 @@ function JobRow({ job, use, openLink }: { job: Job; use: (text: string) => void;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [answer, setAnswer] = useState("");
-  const [v, setV] = useState<Record<string, string>>(() => Object.fromEntries(job.fields.map((f) => [f.id, f.value ?? (job.kind === "remind" && f.type === "date" ? ymd(new Date()) : "")])));
+  const [v, setV] = useState<Record<string, string>>(() => Object.fromEntries(job.fields.map((f) => [f.id, f.value ?? (job.kind === "remind" && f.type === "date" ? ymd(new Date(Date.now() + (f.inDays ?? 0) * 86_400_000)) : "")])));
   const run = async (e: Event) => {
     e.preventDefault();
     setBusy(true);
@@ -59,7 +59,7 @@ function JobRow({ job, use, openLink }: { job: Job; use: (text: string) => void;
         {job.attach ? <p class="help">Attach the picture in the chat before you send.</p> : null}
         {job.marks.includes("S") ? <p class="help">This needs something set up first, such as a connected app.</p> : null}
         {job.marks.includes("F") ? <p class="help">This starts switched off. Main can turn it on.</p> : null}
-        <button class="btn" disabled={busy}>{busy ? "Working…" : GO[job.kind]}</button>
+        <button class="btn" disabled={busy}>{busy ? "Working…" : job.button ?? GO[job.kind]}</button>
       </>}
       {error ? <p role="alert">{error}</p> : null}
       {answer ? <div role="status">
