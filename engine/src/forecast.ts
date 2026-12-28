@@ -21,7 +21,7 @@ export const describeCode = (code: number) => CODES.find(([c]) => c.includes(cod
 
 async function getJson(url: string): Promise<any> {
   const res = await nodeFetch(url, { signal: AbortSignal.timeout(12_000) });
-  if (!res.ok) throw new Error(`the weather service answered ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`the weather service answered ${res.status}`), { status: res.status });
   return res.json();
 }
 

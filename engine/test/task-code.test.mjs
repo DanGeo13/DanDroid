@@ -30,13 +30,17 @@ function fakeHelpers({ html = '<span class="price">$12.50</span>', json = { dail
     messages: async (o = {}) => msgs.filter((x) => !o.needsReply || x.needsReply),
     phoneNotifications: async () => phone,
     calendarEvents: async (from, to, name) => ({ events: events.filter((e) => !name || e.calendar.toLowerCase().includes(name.toLowerCase())), problems: [] }),
+    tasks: async () => [],
+    bills: async () => ({ nextPayDate: null, bills: [] }),
+    forecast: async () => ({ place: "Home", date: "2026-01-21", min: 12, max: 24, rainChance: 10, rainMm: 0, windKmh: 10, uv: 6, summary: "clear" }),
+    weatherWarnings: async () => ({ checkedAt: null, warnings: [] }),
     suggestTask: async (t, why) => (did.tasks.push(`${t} | ${why}`), "suggested"),
   };
   return { h, did };
 }
 
 test("every worked example runs in the real sandbox and returns a plain sentence", async () => {
-  assert.equal(m.EXAMPLES.length, 12);
+  assert.equal(m.EXAMPLES.length, 14);
   for (const e of m.EXAMPLES) {
     const { h } = fakeHelpers();
     const out = await m.runSandboxed(m.exampleBody(e), h);

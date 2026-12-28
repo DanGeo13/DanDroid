@@ -310,7 +310,58 @@ const timetableCheck: Example = {
   },
 };
 
-export const EXAMPLES: Example[] = [pageWatch, thresholdAlert, calendarCheck, conditionalReminder, fileDigest, deadlineWatch, replyWatch, waitingOnYou, securityNotice, automationFailure, missedCall, timetableCheck];
+/** The facts for a day in one note: events, to-dos and bills due, and the weather. Lists them as they are; no advice. */
+const daySummary: Example = {
+  id: "day-summary",
+  title: "Sum up a day: calendar, to-dos, bills and weather",
+  fits: /\b(summary|summari[sz]e|tomorrow|my day|agenda|to-?dos?|tasks?|calendar|weather)\b/i,
+  run: async ({ localParts, calendarEvents, tasks, bills, forecast, notify }) => {
+    const { ymd } = await localParts();
+    // The next calendar date, worked out on the date itself so daylight saving can't skip or repeat a day.
+    const day = new Date(Date.parse(`${ymd}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const cal = await calendarEvents(new Date(`${day}T00:00:00`).toISOString(), new Date(`${day}T23:59:00`).toISOString());
+    if (cal.problems.length && !cal.events.length) throw new Error(`couldn't read the calendar: ${cal.problems[0]}`);
+    const events = cal.events.slice().sort((a, b) => (a.allDay ? 0 : Date.parse(a.start)) - (b.allDay ? 0 : Date.parse(b.start)));
+    const times: string[] = [];
+    for (const e of events.slice(0, 6)) times.push(e.allDay ? e.title : `${(await localParts(e.start)).hm} ${e.title}`);
+    const due: string[] = [];
+    for (const t of await tasks()) if (t.due && t.group !== "suggested" && (await localParts(t.due)).ymd <= day) due.push(t.title);
+    const owing = (await bills(1)).bills;
+    const cents = owing.reduce((sum, b) => sum + b.amountCents, 0);
+    const w = await forecast("tomorrow");
+    const lines = [
+      events.length ? `Calendar (${events.length}): ${times.join(", ")}` : "Calendar: nothing on",
+      due.length ? `To do (${due.length}): ${due.slice(0, 5).join(", ")}` : "To do: nothing due",
+      owing.length ? `Bills due: ${owing.map((b) => b.title).join(", ")}, $${(cents / 100).toFixed(2)} in all` : "",
+      `Weather: ${w.summary ? `${w.summary}, ` : ""}${Math.round(w.min)} to ${Math.round(w.max)}°C${w.rainChance === null ? "" : `, ${Math.round(w.rainChance)}% chance of rain`}`,
+      cal.problems.length ? `(One calendar couldn't be read: ${cal.problems[0]})` : "",
+    ].filter(Boolean);
+    await notify("Tomorrow", lines.join("\n"));
+    return `Sent tomorrow's summary: ${events.length} event${events.length === 1 ? "" : "s"}, ${due.length} to do, ${owing.length} bill${owing.length === 1 ? "" : "s"}.`;
+  },
+};
+
+/** Bills coming up, with the total. Whole cents all the way, and each bill is mentioned once. */
+const billsAhead: Example = {
+  id: "bills-ahead",
+  title: "List the bills coming up and the total",
+  fits: /\b(bills?|due|payday|owing|owe|money|pay)\b/i,
+  run: async ({ bills, loadState, saveState, notify }) => {
+    const { bills: due } = await bills(7);
+    const told = (await loadState<string[]>()) ?? [];
+    const key = (b: { title: string; dueDate: string }) => `${b.title}|${b.dueDate}`;
+    const fresh = due.filter((b) => !told.includes(key(b)));
+    // Only bills still unpaid are remembered, so the saved state stays small.
+    await saveState(due.map(key).slice(0, 40));
+    if (!fresh.length) return due.length ? `No new bills in the next 7 days (${due.length} already mentioned).` : "No bills due in the next 7 days.";
+    const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+    const total = fresh.reduce((sum, b) => sum + b.amountCents, 0);
+    await notify(`Bills due: ${dollars(total)}`, fresh.slice(0, 6).map((b) => `${b.dueDate} ${b.title} ${dollars(b.amountCents)}`).join("\n"));
+    return `Told the person about ${fresh.length} bill${fresh.length === 1 ? "" : "s"}, ${dollars(total)} in all.`;
+  },
+};
+
+export const EXAMPLES: Example[] = [pageWatch, billsAhead, daySummary, thresholdAlert, calendarCheck, conditionalReminder, fileDigest, deadlineWatch, replyWatch, waitingOnYou, securityNotice, automationFailure, missedCall, timetableCheck];
 
 /** The example's code as text (TypeScript types are removed when DanDroid is built, so this is plain JavaScript). */
 export const exampleSource = (e: Example) => e.run.toString();

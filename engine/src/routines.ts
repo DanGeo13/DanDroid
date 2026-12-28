@@ -1,3 +1,4 @@
+import { alwaysAi } from "./task-code/judgement.ts";
 import { repairLine } from "./task-code/failure.ts";
 import { scriptState } from "./task-code/state.ts";
 import { collection } from "./store.ts";
@@ -78,6 +79,8 @@ export interface ScriptInfo {
   asked?: boolean;
   /** The AI said this job needs judgement, so it stays on AI. */
   notScriptable?: boolean;
+  /** What saved code could do when the AI said that (HELPER_SET in routine-scripts.ts); it is asked again when that grows. */
+  helperSet?: number;
   /** Waiting for a fresh rewrite. */
   locked?: boolean;
   /** Why the last script run failed; the next good AI run rewrites the script. */
@@ -365,7 +368,8 @@ export function routineDetails(r: Routine) {
     forceAi: !!r.forceAi,
     paused: !r.forceAi && !r.scriptInfo?.notScriptable && !!(r.scriptInfo?.locked || r.scriptInfo?.tries || r.scriptInfo?.pending),
     runLine: r.forceAi ? "Runs by AI: you chose this" :
-      r.scriptInfo?.notScriptable ? "Runs by AI: needs judgement" :
+      !r.system && alwaysAi(r) ? `Runs by AI: ${alwaysAi(r)}` :
+      r.scriptInfo?.notScriptable ? (r.scriptInfo.note?.startsWith("Runs by AI: ") ? r.scriptInfo.note : "Runs by AI: needs judgement") :
       r.scriptInfo?.locked || r.scriptInfo?.tries || r.scriptInfo?.pending ? repairLine(r.scriptInfo.nextTry) :
       r.mode === "script" && r.script ? "Runs by saved code, no AI" : "Runs by AI",
     scriptNote: r.scriptInfo?.note ?? null,

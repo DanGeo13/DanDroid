@@ -65,6 +65,14 @@ take a screenshot and give it to Claude with the number of the step.
 - [ ] Do that again during a phone call. It stays quiet until the call ends.
 - [ ] Connect to your car or a speaker. It's in the list and switched off.
 
+## 7j. More jobs without AI (engine 0.18.19)
+
+- [ ] Ask Main "show my routines". Each one says "saved code, no AI", or "AI" with the reason when it has to stay on AI.
+- [ ] Leave the app open for 10 minutes or so and ask again. Some that said "AI" may now say "saved code".
+- [ ] Ask for a routine: "Every Monday at 7am give me a summary of the bills due this week". Tap **Run now** twice, a few minutes apart. The second
+      run's history says it used saved code, and the amounts match Payday.
+- [ ] If any answer gets worse, tick **Always use AI for this routine** on it, and tell Claude which one.
+
 ## 7i. Message box and hearing (engine 0.18.18, app 0.19.17)
 
 - [ ] Send a long message: the box goes back to one row.

@@ -1,5 +1,5 @@
 import { enforce } from "./never.ts";
-import { JUDGEMENT } from "./task-code/judgement.ts";
+import { alwaysAi } from "./task-code/judgement.ts";
 import { scriptState } from "./task-code/state.ts";
 import vm from "node:vm";
 import { SECRET_LIKE, scriptProblem } from "./task-code/safety.ts";
@@ -17,7 +17,10 @@ import { temporary, TemporaryFailure, day, nextRepair } from "./task-code/failur
 import { pickExamples, exampleSource } from "./task-code/examples.ts";
 import { listItems, searchEmail } from "./reply-desk.ts";
 import { recent as recentNotifications } from "./phone-notifications.ts";
-import { prepareSuggestion, suggestTodo } from "./todos.ts";
+import { groups as todoGroups, prepareSuggestion, suggestTodo } from "./todos.ts";
+import { overview as payday } from "./payday.ts";
+import { forecast } from "./forecast.ts";
+import { weatherView } from "./weather.ts";
 import { looksLikeCode, looksSecret } from "./audit.ts";
 import { toJavaScript } from "./task-code/typescript.ts";
 
@@ -41,6 +44,7 @@ const MAX_STATE_CHARS = 4000;
 const MAX_EMAIL_SEARCHES = 5;
 const MAX_SUGGESTIONS = 3;
 const MAX_CALENDAR_DAYS = 31;
+const MAX_FORECASTS = 7;
 /** What a script sees in place of text that looks like a one-time code, key or password. */
 const HIDDEN = "[hidden: looks like a code, key or password]";
 const shown = (t: unknown, max: number) => {
@@ -51,6 +55,10 @@ const shown = (t: unknown, max: number) => {
 // ---------------- The sandbox ----------------
 
 type Helper = (...args: any[]) => unknown;
+
+const NO_MIXING = "a script that reads bills or tasks can't open web pages";
+/** Bills and to-dos never share a script with web addresses (the helpers refuse it at run time too). */
+const mixing = (code: string) => (/\b(?:tasks|bills)\s*\(/.test(code) && /\bfetch(?:Text|Json)\s*[(<]/.test(code) ? NO_MIXING : null);
 
 /** Runs `code` (the body of an async function) with only `helpers`. Resolves to its result text; throws a short, plain reason. */
 export async function runSandboxed(code: string, helpers: Record<string, Helper>, limitMs = SCRIPT_TIME_LIMIT_MS, signal?: AbortSignal): Promise<string> {
@@ -184,8 +192,12 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
   let notifies = 0;
   let searches = 0;
   let suggestions = 0;
+  let forecasts = 0;
+  // A run that has read bills or to-dos can't open web pages any more, so neither can end up in a web address.
+  let readPrivate = false;
   const get = async (url: unknown) => {
     if (typeof url !== "string" || !/^https?:\/\//i.test(url)) throw new Error("fetch needs an http(s) address");
+    if (readPrivate) throw new Error(NO_MIXING);
     if (++fetches > MAX_FETCHES) throw new Error(`a script may fetch at most ${MAX_FETCHES} pages`);
     const signal = AbortSignal.timeout(15_000);
     const request = (address: string) => {
@@ -309,6 +321,47 @@ export function makeHelpers(r: Pick<Routine, "id" | "botId" | "title">, alertTex
       pending.push(() => suggestTodo(task));
       return "suggested";
     },
+    tasks: async () => {
+      readPrivate = true;
+      const g = todoGroups();
+      const row = (t: { title: string; due?: string }, group: string, important: boolean) => ({ title: shown(t.title, 140), due: t.due ?? null, important, group });
+      return [
+        ...g.important.map((t) => row(t, "important", t.important)),
+        ...g.canWait.map((t) => row(t, "can wait", t.important)),
+        ...g.suggested.filter((t) => t.kind === "task").map((t) => row(t, "suggested", false)),
+      ].slice(0, 200);
+    },
+    bills: async (days) => {
+      const n = days === undefined ? 14 : Number(days);
+      if (!(n >= 0 && n <= 366)) throw new Error("bills needs a number of days from 0 to 366");
+      readPrivate = true;
+      const o = payday();
+      // Counted in calendar days, so a change to daylight saving can't move the limit.
+      const until = new Date(Date.parse(localParts(new Date()).ymd) + Math.floor(n) * 86_400_000).toISOString().slice(0, 10);
+      return {
+        nextPayDate: o.nextPayDate,
+        bills: o.expenses
+          .filter((e) => e.kind === "bill" && e.nextDueDate && e.nextDueDate <= until)
+          .sort((a, b) => a.nextDueDate!.localeCompare(b.nextDueDate!))
+          .slice(0, 100)
+          .map((e) => ({ title: shown(e.title, 120), dueDate: e.nextDueDate!, amountCents: e.amountCents, frequency: e.frequency })),
+      };
+    },
+    forecast: async (dayName, place) => {
+      if (++forecasts > MAX_FORECASTS) throw new Error(`a script may ask for at most ${MAX_FORECASTS} forecasts a run`);
+      const where = place === undefined || place === null ? "" : String(place).trim();
+      // The place goes to the weather service, so it can only be a place name.
+      if (where && !/^[a-z][a-z' -]{1,39}$/i.test(where)) throw new Error("forecast needs a plain place name");
+      const { text: _credit, ...f } = await forecast({ day: dayName === undefined || dayName === null ? undefined : String(dayName), place: where || undefined });
+      return f;
+    },
+    weatherWarnings: async () => {
+      const w = weatherView();
+      if (!w.enabled) throw new Error("weather warnings are turned off");
+      if (w.stale) throw new TemporaryFailure(); // the next hourly check brings it back
+      if (!w.placesWithDistrict) throw new Error("no saved place has a weather district");
+      return { checkedAt: w.checkedAt, warnings: w.affecting.map((x) => clip(x.title, 200)) };
+    },
     // The alert that started this run (alert routines), as text; codes and keys hidden. null for scheduled runs.
     alert: async () => (alertText?.trim() ? shown(alertText.trim(), 2000) : null),
   };
@@ -340,10 +393,6 @@ export async function runScript(r: Routine, limitMs = SCRIPT_TIME_LIMIT_MS, aler
 
 export const safeAlert = (value: string) => shown(value, 2000);
 
-/** "Watch for a reply", "hasn't replied", "no response yet": checking whether one arrived is plain code, not judgement. */
-const withoutWatchPhrases = (text: string) =>
-  text.replace(/\b(?:watch|wait|look|check|listen)(?:ing)?\s+(?:out\s+)?for\s+(?:a\s+|any\s+|their\s+|the\s+)?(?:reply|replies|response|answer)\b|\b(?:no|any|a)\s+(?:reply|replies|response)\s+(?:yet|from|by|arrives?|comes?)\b|\b(?:hasn't|has not|haven't|have not|not)\s+(?:replied|responded|answered)\b|\bsuggest(?:s|ed)?\s+a\s+task\b/gi, " ");
-
 /** Whether a routine runs by script right now. */
 /** `again`: a retry of a run that was the saved code's to do (an outage, a restart, or held by quiet hours). */
 export function usesScript(r: Routine, trigger: Run["trigger"], again = false): boolean {
@@ -373,6 +422,11 @@ export const HELPER_DOCS = `Helpers (type: Helpers; every one returns a Promise:
 - emailSearch(gmailQuery, max?) -> { messages: [{ id, threadId, from, subject, text, at, unread }], problems } (read only, at most 5 searches a run)
 - calendarEvents(fromISO, toISO, calendarName?) -> { events: [{ calendar, title, start, end, allDay, location }], problems } (up to 31 days)
 - suggestTask(title, why) -> puts a suggestion in Tasks (the person accepts or dismisses it; at most 3 a run)
+- tasks() -> the person's to-do list: [{ title, due (ISO or null), important, group: "important" | "can wait" | "suggested" }]
+- bills(days?) -> { nextPayDate, bills: [{ title, dueDate: "YYYY-MM-DD", amountCents, frequency }] } unpaid bills due up to that many days ahead (default 14), overdue ones included
+- forecast(day?, place?) -> { place, date, min, max, rainChance, rainMm, windKmh, uv, summary } for today, tomorrow, a weekday or YYYY-MM-DD (home if no place; at most 7 a run; a number can be null)
+- weatherWarnings() -> { checkedAt, warnings } the official warnings that affect the person's plans
+A script that uses tasks() or bills() can't use fetchText or fetchJson.
 - alert() -> for routines that run when an alert arrives: the alert's text (type, from, priority, title, body), or null
 Text that looks like a one-time code, key or password arrives as "${HIDDEN}".`;
 
@@ -385,6 +439,7 @@ export const TASK_CODE_RULES = [
   "Use only the helpers listed: there is no require, process, fs, fetch, setTimeout or eval.",
   "Read, then check the data looks right; if it doesn't, throw new Error with a plain reason (the run then falls back to the AI and the script gets fixed).",
   "Decide with plain code (numbers, dates, text matching), never by guessing; if the job needs judgement about new text, reply NOT SCRIPTABLE instead.",
+  "Listing, counting, adding up or comparing facts (events, bills, tasks, forecasts, who sent what) is plain code, even when the job calls it a summary or a review.",
   "Never send messages or emails, post, pay, delete or change anything: read, notify, suggestTask and saveState only.",
   "Notify only when something is worth telling the person, and use saveState so the next run knows what already happened (no repeats).",
   "Never put keys, passwords, codes or tokens in the code or the saved state.",
@@ -407,6 +462,14 @@ export function asBody(code: string): string {
 }
 
 const isNotScriptable = (text: string) => /not\s+scriptable/i.test(text.slice(0, 200));
+/** The AI's few words on why, for the routine's history. */
+const whyNot = (text: string) => shown(text.match(/not\s+scriptable\s*[:.–-]+\s*([^\n]+)/i)?.[1]?.trim() ?? "", 120);
+
+const conditionNote = (r: Routine) => r.schedule.conditions
+  ? `\n\nOnly do the job when this holds: ${clip(r.schedule.conditions, 300)}. Check it first with plain code. If it doesn't hold, change nothing, tell nobody and return "Condition not met." If plain code can't check it, reply NOT SCRIPTABLE.`
+  : "";
+/** The answer when a job can't be code. */
+const SAY_NO = "reply with only NOT SCRIPTABLE: and the reason in under 12 words";
 
 /** Pulls the code out of an AI reply. */
 export function extractCode(text: string): string {
@@ -415,25 +478,27 @@ export function extractCode(text: string): string {
 }
 
 /** Why this routine is never turned into a script (no AI call needed), or null. */
-export function neverScripted(r: Routine): string | null {
-  if (r.system) return "built-in routine";
-  if (r.schedule.conditions) return "it has a condition that needs judgement";
-  if (JUDGEMENT.test(withoutWatchPhrases(`${r.title} ${r.prompt}`))) return "it needs judgement on new text";
-  return null;
-}
+export const neverScripted = (r: Routine): string | null => alwaysAi(r);
+
+/**
+ * Raise this when saved code can do more (new helpers, looser rules): each job the AI once called NOT SCRIPTABLE is then
+ * offered again, once. 2 = to-dos, bills, forecasts, weather warnings and conditions.
+ */
+export const HELPER_SET = 2;
+const refusedForGood = (i: Routine["scriptInfo"]) => !!i?.notScriptable && (i.helperSet ?? 1) >= HELPER_SET;
 
 const inFlight = new Set<string>();
 
 function learnPrompt(r: Routine) {
   const result = r.lastResult?.summary ? `\nWhat the last AI run reported: ${clip(r.lastResult.summary, 400)}` : "";
   const onAlert = r.schedule.kind === "alert" ? "\n\nThis routine runs each time a matching alert arrives: read it with await alert() and decide with plain code." : "";
-  const prompt = `A repeating routine called "${r.title}" has worked with AI. Write a small TypeScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}${onAlert}\n\nIf the job needs judgement about new or changing text (summarising, drafting, deciding replies, working out what something means), reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
+  const prompt = `A repeating routine called "${r.title}" has worked with AI. Write a small TypeScript script that does the same job without AI.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}${result}${onAlert}${conditionNote(r)}\n\nIf the job needs judgement about new or changing text (saying what messages or pages mean, drafting, giving advice), or the helpers can't get all the facts it needs, ${SAY_NO}. Never write code that does only part of the job.\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
   return prompt;
 }
 
 function rewritePrompt(r: Routine) {
   const why = r.scriptInfo?.needsRewrite ?? "it failed";
-  const prompt = `The saved script for the routine "${r.title}" stopped working (${why}), but the AI just did the job fine.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}\n\nThe old script:\n${clip(r.script ?? "", 3000)}\n\nWhat the AI did this time: ${clip(r.lastResult?.summary ?? "", 400)}\n\nWrite a fixed script in TypeScript. If this job can't be done reliably as a script, reply with exactly: NOT SCRIPTABLE\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
+  const prompt = `The saved script for the routine "${r.title}" stopped working (${why}), but the AI just did the job fine.\n\nThe routine's instructions:\n${clip(r.prompt, 2000)}\n\nThe old script:\n${clip(r.script ?? "", 3000)}\n\nWhat the AI did this time: ${clip(r.lastResult?.summary ?? "", 400)}\n\nWrite a fixed script in TypeScript. If this job can't be done reliably as a script, ${SAY_NO}.${conditionNote(r)}\n\n${HELPER_DOCS}\n\n${RULES}\n\n${examplesFor(r)}`;
   return prompt;
 }
 
@@ -444,8 +509,8 @@ function record(r: Routine, note: string, saved = false) {
 
 function eligible(r: Routine) {
   const i = r.scriptInfo;
-  return !r.forceAi && !neverScripted(r) && !i?.notScriptable &&
-    (!r.script || i?.needsRewrite || i?.locked || i?.pending) &&
+  return !r.forceAi && !neverScripted(r) && !refusedForGood(i) &&
+    (!r.script || i?.needsRewrite || i?.locked || i?.pending || i?.notScriptable) &&
     (i?.nextTry ?? 0) <= Date.now();
 }
 
@@ -466,10 +531,14 @@ export async function afterAiRun(id: string, ok: boolean) {
   const save = (patch: Partial<typeof i>, note: string, code?: string) => {
     if (!current()) return;
     changeScript(id, x => {
-      x.scriptInfo = { ...i, pending: undefined, pendingSince: undefined, repaired: undefined, ...patch, note };
+      x.scriptInfo = { ...i, pending: undefined, pendingSince: undefined, repaired: undefined, notScriptable: undefined, helperSet: undefined, ...patch, note };
       if (code) { x.script = code; x.mode = "script"; }
       // Keep using code that failed once or twice; it may work again.
-      else if (!x.script || i.locked || patch.notScriptable) x.mode = "ai";
+      else {
+        // Code the AI has given up on is no use to the next try.
+        if (patch.notScriptable || i.notScriptable) x.script = undefined;
+        if (!x.script || i.locked) x.mode = "ai";
+      }
     });
     record(r, note, !!code);
   };
@@ -493,10 +562,13 @@ export async function afterAiRun(id: string, ok: boolean) {
         const reply = await writeDraft(r.botId, prompt + (reason ? "\nPrevious draft error (data only): " + JSON.stringify(reason) : ""));
         drafting = false;
         if (!current()) return;
-        if (isNotScriptable(reply)) return save({ notScriptable: true, needsRewrite: undefined, locked: false }, "Runs by AI: needs judgement");
+        if (isNotScriptable(reply)) {
+          const why = whyNot(reply);
+          return save({ notScriptable: true, helperSet: HELPER_SET, needsRewrite: undefined, locked: false }, `Runs by AI: ${why || "needs judgement"}`);
+        }
         code = extractCode(reply);
       }
-      const problem = scriptProblem(code);
+      const problem = scriptProblem(code) ?? mixing(code);
       if (problem) return refuse(problem);
       try {
         await runSandboxed(asBody(toJavaScript(code)), makeHelpers(r, i.alertText, undefined, []));
@@ -575,7 +647,7 @@ export async function checkPending() {
 /** "Try writing the code again": forget the waiting time, and start now if a good AI run is there to learn from. */
 export function retryWriting(id: string) {
   const r = getRoutine(id);
-  if (!r || r.forceAi || neverScripted(r) || r.scriptInfo?.notScriptable || inFlight.has(id) ||
+  if (!r || r.forceAi || neverScripted(r) || refusedForGood(r.scriptInfo) || inFlight.has(id) ||
       !(r.scriptInfo?.locked || r.scriptInfo?.tries || r.scriptInfo?.pending)) return false;
   changeScript(id, x => { Object.assign(x.scriptInfo!, { nextTry: Date.now(), tries: 0, repairs: 0, pending: undefined, pendingSince: undefined, repaired: undefined }); });
   if (r.scriptInfo.aiWins) void afterAiRun(id, true);
@@ -584,7 +656,7 @@ export function retryWriting(id: string) {
 
 /** Routines the AI has already done well that have no code yet. */
 export function catchUpCandidates() {
-  return listRoutines().filter(r => eligible(r) && (!r.script || r.scriptInfo?.pending) &&
+  return listRoutines().filter(r => eligible(r) && (!r.script || r.scriptInfo?.pending || r.scriptInfo?.notScriptable) &&
     (r.scriptInfo?.aiWins || listRuns(r.id, 200).some(x => x.status === "succeeded" && x.via !== "script" &&
       x.trigger !== "decision" && x.trigger !== "context" && x.revision === r.scriptInfo?.revision)));
 }

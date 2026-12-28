@@ -34,6 +34,10 @@ export const allowed = new Map<string, string[]>([
   ["calendar_day", ["calendarEvents"]],
   ["reply_desk_list", ["messages"]],
   ["phone_notifications", ["phoneNotifications"]],
+  ["task_list", ["tasks"]],
+  ["upcoming_bills", ["bills"]],
+  ["weather_forecast", ["forecast"]],
+  ["weather_warnings", ["weatherWarnings"]],
 ]);
 export const common = ["now", "localParts", "fmtLong", "loadState", "saveState", "notify", "suggestTask"];
 

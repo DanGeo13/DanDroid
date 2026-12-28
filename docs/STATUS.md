@@ -3,7 +3,25 @@
 The current version numbers are in [`version.json`](../version.json). Update this file in the same PR as the work
 it describes.
 
-## Built, waiting for review: a small message box, and hearing (again)
+## Built, waiting for review: more repeating jobs without AI
+
+Engine 0.18.19, no new Android app. On 28 Dec 2026 Dan chose to keep TypeScript for saved code (Blood and Rust can't be compiled on the
+phone) and asked for more jobs to run without AI. These kept jobs on AI for no good reason, and are fixed:
+
+- **One word** ("summary", "review", "reply") anywhere in the job. Now a summary of facts (calendar, bills, to-dos, weather) can be code.
+  Making up or weighing up words (drafts, advice, "summarise my emails") still uses the AI.
+- **Any condition.** Now "if a bill is due in the next 7 days" can be code. "If it looks urgent" still uses the AI.
+- **Saved code couldn't see** to-dos, Payday bills, the forecast or weather warnings. Now it can read them, and change nothing. Code that reads bills or
+  to-dos can't open web pages.
+- **One "no" from the AI was for good.** Jobs refused before are offered once more, now that saved code can do more.
+- "Show my routines" and the Automations screen say **why** a job still uses AI.
+
+**Checked:** on 30 made-up jobs written after the rules, 7 of the 16 that plain code can do were allowed before, and 16 are now. Of the 14 that need
+the AI, 13 were kept on it before and after (the AI can still refuse the other). That is which jobs may be *offered* to saved code.
+**Not verified:** how many of Dan's own routines move over, and how good the code is that his AI writes for them. The tests use a stand-in AI and
+nothing has run on a phone. Each job that moves costs one or two AI calls to write its code. Claude alone wrote it, and nobody else has reviewed it.
+
+## Released on 24 Dec 2026: a small message box, and hearing (again)
 
 Engine 0.18.18 and app 0.19.17 (**a new Android app**). On 24 Dec 2026, on engine 0.18.17, Dan said an empty message box is huge,
 swiping the chat doesn't shrink it, and neither voice mode nor the mic button turns his voice into words.

@@ -49,7 +49,9 @@ The result is faster, cheaper and the same every time.
 | Quiet hours, a restart | The held or interrupted run comes back as saved code, not as an AI run. |
 | The job is edited or deleted | A new title or time keeps the code. New instructions, conditions or alert mean its old code, saved state, waiting retries and half-written drafts are dropped. |
 | Routines that react to alerts | Also get code (engine 0.17.86). The code reads the alert with `alert()`. |
-| Never | Built-in routines, routines with a judgement condition, jobs about new text (summarise, draft, reply, review…) and routines you set to "Always use AI" (`neverScripted`). |
+| A job with a condition | Gets code when plain code can check the condition ("a bill is due in the next 7 days", "rain chance is below 20%"). |
+| The AI says plain code can't do it | It stays on AI, with the reason shown. It's asked once more when saved code learns to do more (`HELPER_SET`). |
+| Never | Built-in routines, conditions only a reader can judge ("looks urgent"), jobs that make or weigh up words (draft, reply, translate, recommend, "summarise my emails") and routines you set to "Always use AI" (`task-code/judgement.ts`). A summary or review of facts (calendar, bills, to-dos, weather) isn't one of these. |
 
 How DanDroid tells an outage from broken code: only the error from its own helper counts (no connection, a time-out, or
 HTTP 408, 425, 429 or 5xx), never text a script made (`engine/src/task-code/failure.ts`). When unsure, it's broken.
@@ -80,6 +82,7 @@ These are the same lines as `TASK_CODE_RULES` in `engine/src/routine-scripts.ts`
 - Use only the helpers listed: there is no require, process, fs, fetch, setTimeout or eval.
 - Read, then check the data looks right; if it doesn't, throw new Error with a plain reason (the run then falls back to the AI and the script gets fixed).
 - Decide with plain code (numbers, dates, text matching), never by guessing; if the job needs judgement about new text, reply NOT SCRIPTABLE instead.
+- Listing, counting, adding up or comparing facts (events, bills, tasks, forecasts, who sent what) is plain code, even when the job calls it a summary or a review.
 - Never send messages or emails, post, pay, delete or change anything: read, notify, suggestTask and saveState only.
 - Notify only when something is worth telling the person, and use saveState so the next run knows what already happened (no repeats).
 - Never put keys, passwords, codes or tokens in the code or the saved state.
@@ -104,7 +107,14 @@ helper returns a Promise, so always `await` it.
 | `emailSearch(query, max?)` | A read-only Gmail search using Gmail's own search words (at most 5 a run, 20 results each). Nothing is marked read or moved. |
 | `calendarEvents(fromISO, toISO, calendarName?)` | Events in a window of up to 31 days, from every calendar or the ones whose name contains `calendarName`. |
 | `suggestTask(title, why)` | Put a suggestion in Tasks → Suggested; Dan accepts or dismisses it (at most 3 a run). |
+| `tasks()` | Dan's to-do list: title, due date, important or not, and its group. |
+| `bills(days?)` | Unpaid bills in Payday due up to that many days ahead (14 if not said), overdue ones included, in whole cents, plus the next payday. |
+| `forecast(day?, place?)` | One day's forecast in numbers, at home or a named place (at most 7 a run). Uses the same weather service as chat. |
+| `weatherWarnings()` | The Bureau's warnings that affect Dan's plans, from DanDroid's own last check. |
 | `alert()` | For routines that run when an alert arrives: the alert's text (type, from, priority, title, body), or `null`. |
+
+**Bills and to-dos never mix with web pages.** Code that reads `tasks()` or `bills()` can't use `fetchText` or `fetchJson`,
+so neither can end up in a web address. Such a draft isn't saved, and the helpers refuse it at run time too.
 
 **Codes and keys never reach code.** Any text that looks like a one-time code, PIN, key or password arrives as
 `[hidden: looks like a code, key or password]` (`looksLikeCode` and `looksSecret` in `engine/src/audit.ts`). Phone
@@ -132,6 +142,8 @@ When DanDroid writes code, it's given the one or two examples closest to the rou
 | Report a failed automation once | Search for failure emails; a failed release says "don't approve it yet". |
 | Follow up a missed call | Find missed calls in notifications, check whether the caller also messaged, suggest calling back. |
 | Check the timetable against the calendar | Compare a view-only calendar with the rest; list what's missing; change nothing. |
+| Sum up a day: calendar, to-dos, bills and weather | Put facts from several places in one note, with no advice. |
+| List the bills coming up and the total | Add up whole cents, and mention each bill once. |
 
 ## Jobs from the Muse and Claude process logs
 
