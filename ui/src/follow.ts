@@ -55,6 +55,9 @@ export function useFollow(resetKey: string, first?: string) {
   // Following the newest content. Starts true: opening a chat shows its latest messages.
   const following = useRef(true);
   const [away, setAway] = useState(false);
+  // Well up in the chat, reading: the bottom bar can fold away. It comes back only at the end again, so the room it
+  // gives and takes can never make it flicker.
+  const [far, setFar] = useState(false);
 
   // Set by sending: hold the coming reply at its start (see above). "Back to latest" and opening a chat clear it.
   const pinning = useRef(false);
@@ -86,7 +89,9 @@ export function useFollow(resetKey: string, first?: string) {
     let lastTop = el.scrollTop;
     let wasNear = true;
     const onScroll = () => {
-      const near = distanceFromEnd(el) <= NEAR_END;
+      const left = distanceFromEnd(el), near = left <= NEAR_END;
+      if (near) setFar(false);
+      else if (left > el.clientHeight / 2 && !following.current) setFar(true);
       // Moving up away from the end is the person reading back; reaching the end again resumes following.
       if (near) following.current = true;
       else if (el.scrollTop < lastTop) following.current = false;
@@ -132,5 +137,5 @@ export function useFollow(resetKey: string, first?: string) {
     };
   }, [resetKey, first]);
 
-  return { scroller, content, away, toEnd };
+  return { scroller, content, away, far, toEnd };
 }

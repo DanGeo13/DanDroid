@@ -16,10 +16,10 @@ colors:
   day-text: "#141413"
   day-muted: "#5c5c56"
 typography:
-  body: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1.03rem", fontWeight: 400, lineHeight: 1.45 }
-  title: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1.3rem", fontWeight: 650 }
-  greeting: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1.6rem", fontWeight: 600 }
-  help: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "0.92rem", fontWeight: 400 }
+  body: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1rem", fontWeight: 400, lineHeight: 1.45 }
+  title: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1.2rem", fontWeight: 650 }
+  greeting: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "1.35rem", fontWeight: 600 }
+  help: { fontFamily: "Figtree, Roboto, Noto Sans, sans-serif", fontSize: "0.88rem", fontWeight: 400 }
 rounded: { inside: "0.8rem", card: "1.25rem", sheet: "1.6rem", control: "999px" }
 spacing: { sm: "0.6rem", md: "1.1rem", lg: "1.6rem" }
 ---
@@ -38,6 +38,9 @@ run or throw away. We follow that approach. We don't copy that app's logo, pictu
 
 What stays DanDroid's own: the orb, the hand-drawn pictograms, signal yellow, Main and its helpers, and never sending,
 paying or deleting without Dan's OK.
+
+On 28 Dec 2026 he asked for that app's style, formatting and text size too, with DanDroid's own colours and some of its look.
+So the chat has quiet bubbles on both sides, smaller text, the day and time only where there's a pause, and a drawer for the chats.
 
 ## Rules
 
@@ -63,7 +66,10 @@ paying or deleting without Dan's OK.
 - **Orb:** `.orb` in app.css. Still when idle, moving while it thinks, following your voice while you talk.
 - **Header of the three tabs:** `TabHeader`. Chats and bots on the left; the orb with one line about what it's doing, or the
   title, in the middle; Apps and skills and Settings on the right. Other screens use `ScreenHeader`, with Back.
-- **Bottom bar:** `PrimaryNav`, one floating pill with Chat, Tasks and Yours.
+- **Chat:** both sides are bubbles, text at 1rem. Dan's are a step lighter. The day and time sit in the middle after a pause of 30 minutes. Copy,
+  Play and Share are under the newest reply; tap an earlier one for its own. An earlier web page is one line. The chat fades out under the header.
+- **Chats and bots:** a drawer over Main's chat on a phone. New chat and New bot are plain rows.
+- **Bottom bar:** `PrimaryNav`, one floating pill with Chat, Tasks and Yours. Scrolled well up in Main's chat, it folds into a button in the message box.
 - **Day card:** `day-card.tsx`, at the start of the day in Main's chat. A greeting, one sentence made from real counts, up to
   two suggestions, and links to the Morning Brief and Tasks. Plain code writes it, not AI.
 - **Helpers:** a small strip above the message box in Main's chat, one pill per bot that Main has set to work.
@@ -80,5 +86,5 @@ paying or deleting without Dan's OK.
 
 ## Not this
 
-Coloured header bands, white outlines, gradients (other than the orb), shadows on cards, square badges, groups that hide
+Coloured header bands, white outlines, gradients (other than the orb and the fade under the chat's header), shadows on cards, square badges, groups that hide
 what's inside them, an "Advanced" section, or a second place for the same setting.

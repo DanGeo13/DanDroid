@@ -72,7 +72,7 @@ function closesText(h: NonNullable<Bot["helper"]>) {
 type View = Route;
 
 const TAB_HOMES = new Set(PRIMARY.map((f) => f.route!.kind));
-const showingChat = (v: View, mainId?: string) => v.kind === "list" ? mainId : v.kind === "chat" ? v.botId : v.kind === "call" && !v.callId ? v.botId ?? mainId : undefined;
+const showingChat = (v: View, mainId?: string) => v.kind === "list" || v.kind === "chats" ? mainId : v.kind === "chat" ? v.botId : v.kind === "call" && !v.callId ? v.botId ?? mainId : undefined;
 const viewKey = (v: View) => JSON.stringify(v);
 /** The scrolling area of a screen: the chat list, the page on other screens (chats scroll themselves). */
 const scroller = (v: View): HTMLElement | null =>
@@ -410,6 +410,8 @@ function Home({ poll }: { poll: boolean }) {
     replaceView({ kind: "chat", botId });
   };
   const badges = { tasks: tasksNeedYou, "reply-desk": pendingReplies, notifications: unreadAlerts, approvals: cards.length };
+  /** Chats and bots slide in over Main's chat, which stays where it was. */
+  const drawer = view.kind === "chats" && Boolean(main);
   const tabs: TabLinks = { openChats: () => setView({ kind: "chats" }), openHub: () => setView({ kind: "hub" }), openSettings: () => setView({ kind: "settings", tab: "Overview" }) };
   const tabBadges = { tasks: waitingCount(cards.length, pendingReplies, tasksNeedYou) };
   const goPrimary = (f: Feature) => {
@@ -473,22 +475,16 @@ function Home({ poll }: { poll: boolean }) {
   ) : null;
 
   return (
-    <div class={`layout ${TAB_HOMES.has(view.kind) ? "tab-home" : ""} ${view.kind === "chats" || (view.kind === "list" && loaded.current && !main) ? "" : "in-chat"}`}>
+    <div class={`layout ${drawer || TAB_HOMES.has(view.kind) ? "tab-home" : ""} ${drawer ? "in-chat drawer" : view.kind === "chats" || (view.kind === "list" && loaded.current && !main) ? "" : "in-chat"}`}>
       {locBanner}
       {shareSheet}
       <div class="sidebar">
         {view.kind === "chats" ? <ScreenHeader title="Chats" onBack={goBack} /> : null}
         <div class="home-scroll">
         <div class="list">
-          <div class="list-head">
-            <h2>{view.kind === "chats" ? "Your bots" : "Chats"}</h2>
-            {main ? (
-              <button class="btn small" onClick={() => void newChat()}>
-                <IconPlus /> New chat
-              </button>
-            ) : null}
-          </div>
+          {view.kind === "chats" ? null : <div class="list-head"><h2>Chats</h2></div>}
           {main ? botRow(main) : null}
+          {main ? <button class="row add-row" onClick={() => void newChat()}><IconPlus /> New chat</button> : null}
           {chats.length ? (
             <>
               <div class="list-label">Earlier chats</div>
@@ -520,15 +516,12 @@ function Home({ poll }: { poll: boolean }) {
             <summary class="list-label">Other bots ({otherBots.length})</summary>
             {otherBots.map((b) => botRow(b))}
           </details> : null}
-          <div class="other-bots-foot">
-            <button class="btn secondary small" onClick={() => setView({ kind: "edit", botId: null })}>
-              <IconPlus /> New bot
-            </button>
-          </div>
+          <button class="row add-row" onClick={() => setView({ kind: "edit", botId: null })}><IconPlus /> New bot</button>
         </div>
         </div>
       </div>
-      <div class="main">
+      {drawer ? <button class="drawer-shade" aria-label="Close the list of chats" onClick={goBack} /> : null}
+      <div class="main" inert={drawer && window.matchMedia("(max-width: 800px)").matches}>
         {current ? (
           <Chat
             key={current.id}

@@ -48,7 +48,7 @@ test("message box: small when empty, swipe closes it; hearing nothing gets an an
     await e.call("/api/settings/general", "PUT", { onboardingDone: true });
     // Large text on a narrow phone, where the box used to stay huge.
     const cx = await browser.newContext({ viewport: { width: 385, height: 836 }, hasTouch: true, extraHTTPHeaders: { authorization: "Bearer t" } });
-    await cx.addInitScript(() => localStorage.setItem("mausdroid.appearance", JSON.stringify({ scale: 1.3, theme: "dark" })));
+    await cx.addInitScript(() => localStorage.setItem("mausdroid.appearance", JSON.stringify({ scale: 1.3, theme: "dark", sizes: 2 })));
     const page = await cx.newPage();
     page.setDefaultTimeout(8000);
     const errors = [];

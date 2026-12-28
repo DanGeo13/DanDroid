@@ -9,7 +9,7 @@
   --sign: #ffcc00; --on-sign: #0b0b0b; --picto-bg: #eaeae6; --picto-fg: #141413;
   --accent: #141413; --accent-strong: #000000; --accent2: #141413; --accent-soft: rgba(11, 11, 11, .06); --accent-text: #ffffff;
   --attention: #ffcc00; --on-attention: #0b0b0b;
-  --mine: #e4e4df; --mine-text: #141413; --theirs: transparent;
+  --mine: #e4e4df; --mine-text: #141413; --theirs: var(--panel);
   --danger: #bf222a; --ok: #146c42; --warn: #8a5000;
   --shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .12);
   --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--text);
@@ -23,7 +23,7 @@
   --bg: #0b0b0b; --panel: #1b1b1a; --panel2: #2b2b29; --raised: #1b1b1a; --float: #262624; --text: #f4f4f0; --muted: #a8a8a1; --line: #30302d;
   --picto-bg: #2b2b29; --picto-fg: #f4f4f0;
   --accent: #f4f4f0; --accent-strong: #ffffff; --accent2: #f4f4f0; --accent-soft: rgba(255, 255, 255, .07); --accent-text: #0b0b0b;
-  --mine: #2b2b29; --mine-text: #f4f4f0; --theirs: transparent;
+  --mine: #2b2b29; --mine-text: #f4f4f0; --theirs: var(--panel);
   --danger: #ff7a7a; --ok: #58d19b; --warn: #f5b84b;
   --shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .45); color-scheme: dark;
   }
@@ -32,7 +32,7 @@
   --bg: #0b0b0b; --panel: #1b1b1a; --panel2: #2b2b29; --raised: #1b1b1a; --float: #262624; --text: #f4f4f0; --muted: #a8a8a1; --line: #30302d;
   --picto-bg: #2b2b29; --picto-fg: #f4f4f0;
   --accent: #f4f4f0; --accent-strong: #ffffff; --accent2: #f4f4f0; --accent-soft: rgba(255, 255, 255, .07); --accent-text: #0b0b0b;
-  --mine: #2b2b29; --mine-text: #f4f4f0; --theirs: transparent;
+  --mine: #2b2b29; --mine-text: #f4f4f0; --theirs: var(--panel);
   --danger: #ff7a7a; --ok: #58d19b; --warn: #f5b84b;
   --shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .45); color-scheme: dark;
 }
@@ -54,7 +54,7 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .btn:active { transform: scale(.97); }
 .btn.secondary { background: var(--panel2); color: var(--text); }
 .btn.danger { background: var(--danger); color: #fff; }
-.btn.small { padding: .45rem 1rem; min-height: 2.6rem; font-size: .92rem; }
+.btn.small { padding: .4rem .85rem; min-height: 2.6rem; font-size: .88rem; }
 .btn:disabled { opacity: .45; }
 .icon-btn { border: 0; background: transparent; width: 3rem; height: 3rem; border-radius: var(--round); display: inline-grid; place-items: center; color: var(--text); position: relative; flex: none; }
 .icon-btn:active { background: var(--panel2); }
@@ -66,23 +66,23 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .main { min-height: 0; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
 @media (max-width: 800px) { .sidebar { width: 100%; border: 0; } .layout.in-chat .sidebar { display: none; } .layout:not(.in-chat) .main { display: none; } }
 
-.topbar { display: flex; align-items: center; gap: .4rem; padding: calc(.6rem + var(--safe-top)) .8rem .6rem; min-height: 4.2rem; flex: none; }
-.topbar h1 { font-size: 1.3rem; margin: 0 0 0 .3rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; display: flex; align-items: center; gap: .45rem; }
+.topbar { display: flex; align-items: center; gap: .4rem; padding: calc(.4rem + var(--safe-top)) .8rem .4rem; min-height: 3.8rem; flex: none; }
+.topbar h1 { font-size: 1.2rem; margin: 0 0 0 .3rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; display: flex; align-items: center; gap: .45rem; }
 .topbar .sub { display: block; font-size: .84rem; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search { margin: .6rem .8rem .2rem; position: relative; }
 .search input { padding-left: 2.8rem; border-radius: var(--round); background: var(--panel); }
 .search svg { position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); width: 1.15rem; height: 1.15rem; color: var(--muted); }
 .list { overflow-y: auto; flex: 1; padding-bottom: 5rem; }
-.list-label { font-size: .92rem; font-weight: 600; color: var(--muted); padding: 1.1rem 1.4rem .3rem; }
+.list-label { font-size: .84rem; font-weight: 600; color: var(--muted); padding: 1.1rem 1.4rem .3rem; }
 .row { display: flex; gap: .9rem; align-items: center; padding: .7rem .8rem; margin: 0 .6rem; border: 0; background: transparent; width: calc(100% - 1.2rem); text-align: left; border-radius: var(--radius-in); }
 .row:active, .row.active { background: var(--accent-soft); }
 .avatar { width: 3rem; height: 3rem; border-radius: 50%; display: grid; place-items: center; font-size: 1.45rem; flex: none; color: var(--picto-fg); position: relative; background: var(--picto-bg); }
 .avatar .live { position: absolute; right: -1px; bottom: -1px; width: .8rem; height: .8rem; border-radius: 50%; background: var(--ok); border: 2px solid var(--panel); animation: pulse 1.2s infinite; }
 .row .meta { flex: 1; min-width: 0; }
 .row .top { display: flex; align-items: baseline; gap: .4rem; }
-.row .name { font-weight: 600; font-size: 1.05rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .name { font-weight: 600; font-size: 1rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .time { font-size: .8rem; color: var(--muted); flex: none; }
-.row .preview { color: var(--muted); font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .preview { color: var(--muted); font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .preview.working { color: var(--accent); }
 .badge { background: var(--attention); color: var(--on-attention); border-radius: var(--round); font-size: .8rem; padding: .05rem .5rem; font-weight: 700; min-width: 1.4rem; text-align: center; }
 .badge.warn { background: var(--warn); }
@@ -93,19 +93,22 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .expert-file { overflow-wrap: anywhere; }
 .expert-file select { max-width: 100%; }
 .expert-file summary { min-height: 3rem; display: list-item; align-content: center; }
-.messages { flex: 1; min-height: 0; overflow-y: auto; padding: .6rem 1.1rem 1.2rem; display: flex; flex-direction: column; gap: .5rem; }
-.day { align-self: center; font-size: .84rem; color: var(--muted); margin: .9rem 0 .4rem; }
+.messages { flex: 1; min-height: 0; overflow-y: auto; padding: .9rem .9rem 1rem; display: flex; flex-direction: column; gap: .5rem; }
+.day { align-self: center; font-size: .82rem; color: var(--muted); margin: .9rem 0 .4rem; }
 .msg { display: flex; flex-direction: column; max-width: min(42rem, 100%); }
 .msg.mine { align-self: flex-end; align-items: flex-end; max-width: min(36rem, 85%); }
-.bubble { background: var(--theirs); overflow-wrap: anywhere; font-size: 1.08rem; }
-.msg.mine .bubble { background: var(--mine); color: var(--mine-text); padding: .7rem 1.05rem; border-radius: 1.4rem; }
-.bubble.error { background: color-mix(in srgb, var(--danger) 13%, transparent); padding: .8rem 1rem; border-radius: var(--radius); }
+.bubble { background: var(--theirs); overflow-wrap: anywhere; font-size: 1rem; padding: .7rem 1rem; border-radius: 1.4rem; max-width: 100%; align-self: flex-start; }
+.msg.mine .bubble { align-self: flex-end; }
+.msg.mine .bubble { background: var(--mine); color: var(--mine-text); }
+.bubble.error { background: color-mix(in srgb, var(--danger) 13%, transparent); }
 .bubble p { margin: 0 0 .7rem; } .bubble p:last-child { margin: 0; }
 .bubble ul, .bubble ol { margin: .2rem 0 .4rem; padding-left: 1.3rem; }
 .bubble pre { background: rgba(127,127,127,.14); padding: .55rem; border-radius: var(--radius-in); overflow-x: auto; font-size: .82rem; }
 .bubble code { font-family: ui-monospace, monospace; font-size: .85em; }
 .msg.mine .bubble a { color: inherit; }
-.stamp { font-size: .8rem; color: var(--muted); margin: .1rem 0 0; }
+.stamp { font-size: .8rem; color: var(--muted); margin: .15rem .6rem .2rem; }
+/* A reply after your message (or yours after a reply) stands a little apart; several in a row sit close, as one thought. */
+.msg:not(.mine) + .msg.mine, .msg.mine + .msg:not(.mine) { margin-top: .5rem; }
 .noted { font-size: .8rem; margin: .3rem .5rem 0; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; justify-content: flex-end; }
 .run-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem .6rem; margin: .3rem .5rem 0; font-size: .85rem; }
 .run-row details { flex: 1 1 12rem; min-width: 0; }
@@ -124,7 +127,7 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .typing i { width: .45rem; height: .45rem; border-radius: 50%; background: var(--muted); animation: typing-dot 1.2s var(--ease-out) infinite; }
 .typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
 @keyframes typing-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-.25rem); opacity: 1; } }
-.card { align-self: stretch; background: var(--raised); border-radius: var(--radius); padding: 1.1rem; margin: .3rem 0; overflow: hidden; }
+.card { align-self: stretch; background: var(--raised); border-radius: var(--radius); padding: 1rem; margin: .3rem 0; overflow: hidden; }
 /* The chat is a column that fits its items: cards must never be squeezed (that hid the Approve / Deny buttons). */
 .messages > * { flex-shrink: 0; }
 .approval-tray { position: fixed; left: .8rem; right: .8rem; bottom: calc(5.6rem + var(--safe-bottom)); z-index: 40; max-height: 60vh; overflow-y: auto; background: var(--float); border-radius: var(--radius); box-shadow: var(--shadow); padding: .9rem 1rem .3rem; }
@@ -132,14 +135,14 @@ input[type="range"] { padding: 0; accent-color: var(--accent); background: trans
 .approval-tray .card { margin: 0 0 .6rem; padding: 0; background: none; }
 .approval-tray .actions .btn { min-height: 2.8rem; flex: 1; }
 @media (min-width: 900px) { .approval-tray { left: auto; right: 1rem; bottom: 1rem; width: 26rem; } }
-.card h3 { margin: 0 0 .5rem; font-size: 1.08rem; font-weight: 600; }
+.card h3 { margin: 0 0 .5rem; font-size: 1rem; font-weight: 600; }
 .card pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .95rem; max-height: 14rem; overflow: auto; background: var(--panel2); padding: .8rem .9rem; border-radius: var(--radius-in); margin: .5rem 0; }
 .card .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .6rem; }
 .chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
-.chip { border: 0; background: var(--panel); border-radius: var(--round); padding: .6rem 1.05rem; min-height: 3rem; font-size: .95rem; text-align: left; }
+.chip { border: 0; background: var(--panel); border-radius: var(--round); padding: .5rem 1rem; min-height: 3rem; font-size: .92rem; text-align: left; }
 .chip:active { background: var(--accent-soft); }
-.composer { position: relative; display: flex; align-items: flex-end; gap: .15rem; margin: .3rem .9rem calc(.7rem + var(--safe-bottom)); padding: .4rem; background: var(--panel); border-radius: 1.9rem; flex: none; }
-.composer textarea { flex: 1 1 auto; min-width: 0; min-height: 3rem; max-height: min(10rem, 30dvh); padding: .78rem .3rem; border: 0; border-radius: 0; resize: none; background: transparent; font-size: 1.05rem; line-height: 1.4; }
+.composer { position: relative; display: flex; align-items: flex-end; gap: .15rem; margin: .3rem .9rem calc(.6rem + var(--safe-bottom)); padding: .15rem; background: var(--panel); border-radius: 1.65rem; flex: none; }
+.composer textarea { flex: 1 1 auto; min-width: 0; min-height: 3rem; max-height: min(10rem, 30dvh); padding: .78rem .3rem; border: 0; border-radius: 0; resize: none; background: transparent; font-size: 1rem; line-height: 1.4; }
 .send { position: relative; width: 3rem; height: 3rem; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; flex: none; }
 .send:disabled { opacity: .4; }
 .send svg { width: 1.2rem; height: 1.2rem; }
@@ -355,10 +358,10 @@ h1, h2, h3, .topbar h1 { text-wrap: balance; letter-spacing: -.01em; }
 .share-menu .avatar { display: inline-grid; vertical-align: middle; margin-right: .3rem; }
 
 /* The bottom bar: Chat · Tasks · Yours (nav/registry.ts) in one floating pill. */
-.signnav { display: flex; justify-content: center; padding: .1rem .9rem calc(.7rem + var(--safe-bottom)); }
-.nav-tabs { display: flex; width: 100%; max-width: 24rem; gap: .2rem; padding: .3rem; background: var(--panel); border-radius: 2rem; }
-.signnav button { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; font-size: .82rem; font-weight: 600; min-height: 3.3rem; padding: .3rem 0; border-radius: 1.7rem; transition: background .2s var(--ease-out), color .2s; }
-.signnav button svg { width: 1.55rem; height: 1.55rem; }
+.signnav { display: flex; justify-content: center; padding: 0 .9rem calc(.5rem + var(--safe-bottom)); }
+.nav-tabs { display: flex; width: 100%; max-width: 24rem; gap: .2rem; padding: .2rem; background: var(--panel); border-radius: 2rem; }
+.signnav button { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; font-size: .8rem; font-weight: 600; min-height: 3rem; padding: .2rem 0; border-radius: 1.7rem; transition: background .2s var(--ease-out), color .2s; }
+.signnav button svg { width: 1.35rem; height: 1.35rem; }
 .signnav button.on { background: var(--panel2); color: var(--text); }
 .signnav button:active { background: var(--panel2); }
 
@@ -376,7 +379,7 @@ html, body { overflow: hidden; }
 
 /* Earlier chats with Main: one line each (the title is what was asked), lighter than a bot row. */
 .chat-row { min-height: 48px; padding: .55rem .9rem .55rem .7rem; }
-.chat-row .name { font-weight: 500; font-size: .98rem; }
+.chat-row .name { font-weight: 500; font-size: .95rem; }
 .list-more { display: block; min-height: 3rem; margin: 0 1.4rem; padding: .6rem 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; }
 /* Bots other than Main stay out of the way until opened. */
 .other-bots { margin-top: .4rem; }
@@ -384,7 +387,6 @@ html, body { overflow: hidden; }
 .other-bots > summary::-webkit-details-marker { display: none; }
 .other-bots > summary::after { content: ""; width: .5rem; height: .5rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform 160ms cubic-bezier(.23, 1, .32, 1); }
 .other-bots[open] > summary::after { transform: rotate(225deg); }
-.other-bots-foot { padding: .6rem 1.1rem 1rem; }
 @media (prefers-reduced-motion: reduce) { .other-bots > summary::after, .fold > summary::after { transition: none; } }
 /* Settings: one page of grouped rows, each with its pictogram and what it's set to now. */
 .set-title, .plan-links > h2, .section-head h2 { font-size: 1.05rem; font-weight: 600; color: var(--muted); margin: 1.5rem .3rem .6rem; }
@@ -393,8 +395,8 @@ html, body { overflow: hidden; }
 .set-row:active, .set-tell:active { background: var(--panel2); }
 .set-row > .picto { width: 1.6rem; height: 1.6rem; flex: none; }
 .set-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .1rem; overflow-wrap: anywhere; }
-.set-what .name { font-size: 1.05rem; font-weight: 550; }
-.set-what small { color: var(--muted); font-size: .92rem; }
+.set-what .name { font-size: 1rem; font-weight: 550; }
+.set-what small { color: var(--muted); font-size: .88rem; }
 .set-row .chev, .set-tell .chev { width: 1.25rem; height: 1.25rem; color: var(--muted); flex: none; }
 .set-tell { display: flex; align-items: center; gap: 1rem; width: 100%; padding: 1rem 1.1rem; border: 0; border-radius: var(--radius); background: var(--raised); text-align: left; }
 .set-tell .orb { width: 2.4rem; }
@@ -502,7 +504,7 @@ html, body { overflow: hidden; }
 .sign-sq { width: 3rem; height: 3rem; border-radius: 50%; background: var(--picto-bg); color: var(--picto-fg); display: grid; place-items: center; flex: none; }
 .sign-sq svg { width: 52%; height: 52%; }
 .sign-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .05rem; }
-.sign-what strong { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; font-size: 1.05rem; font-weight: 600; line-height: 1.25; }
+.sign-what strong { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; font-size: 1rem; font-weight: 600; line-height: 1.25; }
 .sign-what small { color: var(--muted); font-size: .92rem; }
 .sign-go { width: 1.4rem; height: 1.4rem; color: var(--muted); flex: none; }
 .plan-page .inline + .help { margin-top: .6rem; }
@@ -644,10 +646,10 @@ html, body { overflow: hidden; }
    stays above the composer, so nothing new is ever hidden behind it. The browser's own scroll anchoring is off here:
    follow.ts decides when to stay at the end, and the two fighting caused jumps. */
 
-.msg-list { display: flex; flex-direction: column; gap: .35rem; }
+.msg-list { display: flex; flex-direction: column; gap: .25rem; }
 .msg-list > * { flex-shrink: 0; }
-.to-live { position: sticky; bottom: .6rem; align-self: flex-end; margin-top: -3rem; z-index: 2; display: inline-flex; align-items: center; gap: .45rem; min-height: 3rem; padding: 0 1.1rem; border: 0; border-radius: var(--round); background: var(--float); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: .92rem; font-weight: 600; }
-.to-live .picto { width: 1.2rem; height: 1.2rem; }
+.to-live { position: sticky; bottom: .4rem; align-self: center; flex: none; margin-top: -3rem; z-index: 2; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; border: .2rem solid transparent; border-radius: 50%; background: var(--panel2) padding-box; color: var(--text); filter: drop-shadow(0 .1rem .4rem rgba(0, 0, 0, .35)); }
+.to-live .picto { width: 1.25rem; height: 1.25rem; }
 
 /* Live activity (activity.tsx): the real steps of the current request, each in a black sign square with its source. */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -862,7 +864,7 @@ html, body { overflow: hidden; }
 .head-card { background: var(--raised); border-radius: var(--radius); padding: 1.1rem; margin-bottom: .6rem; }
 .head-card p { margin: .3rem 0 0; }
 .head-card small { color: var(--muted); font-size: .92rem; }
-.head-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+.head-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
 .head-actions .btn { min-height: max(48px, 3rem); }
 .offer-card { overflow-wrap: anywhere; }
 .offer-card ul { margin: .1rem 0 .3rem; padding-left: 1.2rem; }
@@ -883,7 +885,7 @@ html, body { overflow: hidden; }
 .presence { border: 0; background: none; padding: 0; color: var(--text); display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .orb.still, .orb.still::before, .orb.still::after { animation: none; }
 .presence .orb, .set-tell .orb { box-shadow: none; transform: none; }
-.presence .orb { width: 2.5rem; }
+.presence .orb { width: 2.7rem; }
 .presence .orb::before, .presence .orb::after, .set-tell .orb::before, .set-tell .orb::after, .speak .orb::before, .speak .orb::after { filter: blur(.3rem); }
 .presence-words { max-width: 100%; margin-top: -.35rem; padding: .1rem .75rem; border-radius: var(--round); background: var(--float); font-size: .84rem; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
 .send.speak { background: none; color: #0b0b0b; }
@@ -895,11 +897,11 @@ html, body { overflow: hidden; }
 /* The start of the day in Main's chat (day-card.tsx). */
 .day-card { margin: .4rem 0 1rem; overflow-wrap: anywhere; max-width: 42rem; animation: day-in .45s var(--ease-out); }
 @keyframes day-in { from { opacity: 0; transform: translateY(.6rem); } }
-.day-card h2 { font-size: 1.6rem; font-weight: 600; margin: 0 0 .3rem; }
-.day-card > p { margin: 0 0 1rem; font-size: 1.08rem; }
+.day-card h2 { font-size: 1.35rem; font-weight: 600; margin: 0 0 .3rem; }
+.day-card > p { margin: 0 0 .8rem; font-size: 1rem; }
 .day-card > p.help { font-size: .92rem; margin: 0 0 .8rem; }
-.day-pick { background: var(--raised); border-radius: var(--radius); padding: 1.1rem; margin-bottom: .6rem; }
-.day-pick strong { font-size: 1.08rem; font-weight: 600; }
+.day-pick { background: var(--raised); border-radius: var(--radius); padding: .9rem 1rem; margin-bottom: .6rem; }
+.day-pick strong { font-size: 1rem; font-weight: 600; }
 .day-pick p { margin: .25rem 0 .3rem; color: var(--muted); }
 .day-card > p.day-done { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: 1rem; margin: 0 0 .5rem; }
 .day-done svg { width: 1.2rem; height: 1.2rem; color: var(--ok); flex: none; }
@@ -976,12 +978,12 @@ html, body { overflow: hidden; }
 .web-card > header { flex-wrap: wrap; }
 .web-big .btn { flex: none; }
 .web-card p { margin: .6rem 0 0; }
-.web-card small { color: var(--muted); font-size: .92rem; }
+.web-card small { color: var(--muted); font-size: .88rem; }
 .web-site { flex: 1 1 9rem; min-width: 0; }
 .web-site strong, .web-site small { display: block; }
 .web-state { flex: none; font-size: .9rem; font-weight: 600; }
 .web-state.working::before, .web-state.open::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--ok, #4caf7a); margin-right: .4rem; }
-.web-shot { display: block; width: 100%; max-height: 17rem; overflow: hidden; margin-top: .7rem; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--muted); }
+.web-shot { display: block; width: 100%; max-height: 12rem; overflow: hidden; margin-top: .7rem; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--muted); }
 .web-shot img { display: block; width: 100%; }
 .web-shot span { display: block; padding: 3rem 1rem; }
 .web-shot:focus-visible { box-shadow: var(--focus); }
@@ -1022,3 +1024,28 @@ html, body { overflow: hidden; }
 .job-field { display: grid; gap: .3rem; width: 100%; }
 .job-field input, .job-field select, .job-field textarea { width: 100%; margin: 0; }
 .job-answer { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 .8rem; }
+
+/* The chat's look, 28 Dec 2026: quiet bubbles for both sides, the day and time between them, and a chat that runs under the bars. */
+.tab-top, .chat-top { position: relative; z-index: 3; background: var(--bg); }
+.tab-top::after, .chat-top::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 1rem; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
+.tab-right { justify-self: end; gap: 0; background: var(--panel); border-radius: var(--round); }
+.tab-right .icon-btn { background: none; }
+.tab-right .icon-btn:active { background: var(--panel2); }
+/* Earlier web pages, one line each. */
+.web-line { align-self: stretch; display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 3rem; padding: .4rem 1rem; border: 0; border-radius: var(--radius); background: var(--raised); color: var(--text); font-size: .92rem; text-align: left; }
+.web-line strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+/* New chat and New bot: plain rows, like the chats they add to. */
+.row.add-row { min-height: 3rem; padding-top: .4rem; padding-bottom: .4rem; font-weight: 550; }
+.row.add-row svg { width: 1.3rem; height: 1.3rem; color: var(--muted); }
+.sidebar .row.active { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.drawer-shade, .bar-back { display: none; }
+@media (max-width: 800px) {
+  /* Chats and bots: a drawer over Main's chat. */
+  .layout.drawer .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 51; width: min(86vw, 23rem); border-radius: 0 var(--radius) var(--radius) 0; animation: drawer-in .22s var(--ease-out); }
+  .drawer-shade { display: block; position: fixed; inset: 0; z-index: 50; width: 100%; padding: 0; border: 0; background: rgba(0, 0, 0, .55); }
+  /* Reading back: the three tabs fold into the first button of the message box. */
+  .bar-back { display: grid; }
+  [data-reading] .layout > .signnav { display: none; }
+}
+@keyframes drawer-in { from { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) { .layout.drawer .sidebar { animation: none; } }

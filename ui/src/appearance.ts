@@ -3,13 +3,24 @@
 export interface Appearance {
   scale: number;
   theme: "system" | "light" | "dark";
+  /** Which set of sizes the scale was chosen for. */
+  sizes?: number;
 }
 const KEY = "mausdroid.appearance";
-const DEFAULT: Appearance = { scale: 1, theme: "system" };
+/** 2: the smaller chat text Dan asked for on 28 Dec 2026. A bigger size saved before it goes back to Default once. */
+const SIZES = 2;
+const DEFAULT: Appearance = { scale: 1, theme: "system", sizes: SIZES };
 
 export function loadAppearance(): Appearance {
   try {
-    return { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    if (!saved) return DEFAULT;
+    const a: Appearance = { ...DEFAULT, ...saved, sizes: SIZES };
+    if (saved.sizes !== SIZES) {
+      a.scale = Math.min(1, a.scale);
+      localStorage.setItem(KEY, JSON.stringify(a));
+    }
+    return a;
   } catch {
     return DEFAULT;
   }
