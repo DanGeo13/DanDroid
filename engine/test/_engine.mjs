@@ -39,9 +39,14 @@ export async function fakeModel(handler, opts = {}) {
   return { url: `http://127.0.0.1:${server.address().port}/v1`, seen, close: () => server.close() };
 }
 
+/** The port if nothing uses it, or 0. Without this, test files running side by side could talk to each other's engine. */
+const free = (port) => new Promise((done) => {
+  const probe = http.createServer().once("error", () => done(0)).listen(port, "127.0.0.1", () => probe.close(() => done(port)));
+});
+
 export async function startEngine({ dir, port, env = {} } = {}) {
   dir ??= fs.mkdtempSync(path.join(os.tmpdir(), "md-eng-"));
-  port ??= 22000 + Math.floor(Math.random() * 3000);
+  while (!port) port = await free(22000 + Math.floor(Math.random() * 8000));
   const proc = spawn(process.env.ENGINE_NODE ?? process.execPath, [...(process.env.ENGINE_NODE_ARGS ? process.env.ENGINE_NODE_ARGS.split(" ") : []), "dist/engine.cjs"], {
     env: { ...process.env, MAUSDROID_DATA_DIR: dir, MAUSDROID_PORT: String(port), MAUSDROID_TOKEN: "t", MAUSDROID_UI_DIR: "dist/ui", ...env },
     stdio: ["ignore", "pipe", "pipe"],
