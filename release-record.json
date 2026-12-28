@@ -1,53 +1,45 @@
 {
  "gate": 1,
- "version": "0.18.18",
- "sourceCommit": "3b9bb4cd42469893a645f2f2471bda23438ae76a",
+ "version": "0.18.21",
+ "sourceCommit": "afd64d795eb68292850a118885c9c03dddd69f07",
  "bundle": {
-  "name": "engine-0.18.18.zip",
-  "sha256": "a2027b3a6c5147206431ac43d10f4103f2bb8cfd38f96d2cd3c07fba0a63d8e5",
-  "size": 854252
+  "name": "engine-0.18.21.zip",
+  "sha256": "2694238e2a1b99e3db30d8579c68596715bcfd318c2770c5978f06746d8cfa16",
+  "size": 923446
  },
- "apk": {
-  "name": "DanDroid-0.19.17.apk",
-  "versionName": "0.19.17",
-  "versionCode": 1917,
-  "unsignedSha256": "29d2d4a1aa28aa8ed1672a312592e1155e50627b60cc1ecd03bcab7b367ba635",
-  "size": 42687140,
-  "sha256": "6bb1d10763046a110cc1d0ce74e245ac49a9c8a4a3c33ff8955ad1e4ac637e3e",
-  "certSha256": "0032fbd16c53a2c9a62b9519c91ffb63b1a4824f5f60a1802135f9d594e87de8"
- },
+ "apk": null,
  "destination": {
   "channel": "live",
   "repository": "DanGeo13/DanDroid",
   "branch": "updates",
   "file": "update.json"
  },
- "previousChannelRevision": "3660c6b025e24f4fc7f1a12df2f6381aee32a419",
+ "previousChannelRevision": "3a227c8c154d5881d920a1fb6f98c4a511ee12c9",
  "previous": {
-  "version": "0.18.17",
-  "sourceCommit": "b2a553ac7d75918a31fad690cd00e76c35cd07fe"
+  "version": "0.18.18",
+  "sourceCommit": "3b9bb4cd42469893a645f2f2471bda23438ae76a"
  },
- "approvalCode": "gate-861d80e5c8b1e3a8",
+ "approvalCode": "gate-5e6feea122886440",
  "approval": {
   "by": "DanGeo13",
   "environment": "release-signing",
-  "code": "gate-861d80e5c8b1e3a8",
+  "code": "gate-5e6feea122886440",
   "label": "single-person approval (not independent review)"
  },
  "tests": {
-  "tests": 800,
-  "pass": 794,
+  "tests": 831,
+  "pass": 824,
   "fail": 0,
   "cancelled": 0,
-  "skipped": 6,
+  "skipped": 7,
   "todo": 0
  },
- "changes": 2,
- "preparedAt": "2026-12-24T06:46:26.292Z",
- "signedAt": "2026-12-24T06:47:50.298Z",
- "manifestSha256": "9ba0abaf1565e3b5760f26a3e8328c276bd4b7014ad3073e8f4dbe1d106ae2f4",
+ "changes": 6,
+ "preparedAt": "2026-12-28T15:47:56.455Z",
+ "signedAt": "2026-12-28T15:51:35.971Z",
+ "manifestSha256": "6d4fd4a9e91a6e1a9570aaf744f950c15f5a0c36d0e222d9a9ad5ad3cf1fb4cd",
  "run": {
-  "id": "51527997195",
+  "id": "52328031914",
   "attempt": "1",
   "triggeredBy": "DanGeo13",
   "workflowRef": "DanGeo13/DanDroid/.github/workflows/release.yml@refs/heads/main"
